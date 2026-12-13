@@ -197,3 +197,82 @@ func TestTimepiecePublication(t *testing.T) {
 		t.Fatal("mutable publication")
 	}
 }
+
+func TestCenterPublication(t *testing.T) {
+	defer releaseGlass()
+	p := new(glassPage)
+	now := time.Date(2026, 12, 9, 23, 58, 0, 0, time.UTC)
+	d := glass.Daily{Connected: true, ClockValid: true}
+	m := glass.Model{Page: "Notifications"}
+	m.ObserveDay(&d, now)
+	p.upload(m, now, true)
+	frame := p.noticeFrame
+	old, _ := gg.LookupImage(p.src)
+	saved := bytes.Clone(old.Pix)
+	next := d
+	next.Times[0].Seconds = 1
+	m.ObserveDay(&next, now)
+	if !samePresentation(p.last, m) || publicationTime(m, now) != publicationTime(m, now.Add(time.Minute)) || publicationTime(m, now) == publicationTime(m, now.Add(2*time.Minute)) {
+		t.Fatal("idle redraw")
+	}
+	updated := next
+	updated.Weather.WarningID = "a"
+	m.ObserveDay(&updated, now)
+	if samePresentation(p.last, m) {
+		t.Fatal("missed update")
+	}
+	p.upload(m, now, true)
+	m.ObserveDay(&updated, now)
+	if !samePresentation(p.last, m) || frame == p.noticeFrame || !bytes.Equal(saved, old.Pix) {
+		t.Fatal("replacement")
+	}
+	p.suspendHouse()
+	if p.view != nil || gg.HasImage(baseKey) || !bytes.Equal(saved, old.Pix) {
+		t.Fatal("suspension")
+	}
+}
+
+func TestCenterOwnership(t *testing.T) {
+	old := terminal.Snapshot{State: terminal.Connected, Config: terminal.Config{Room: "A"}}
+	for _, next := range []terminal.Snapshot{{State: terminal.Revoked, Config: old.Config}, {State: terminal.Connected, Config: terminal.Config{Room: "B"}}} {
+		m := glass.Model{Page: "Notifications", Management: next}
+		d := glass.Daily{Weather: glass.Conditions{WarningID: "example"}}
+		m.ObserveDay(&d, time.Unix(20, 0))
+		m.Apply("View/1.1")
+		resetNoticeOwner(&m, old)
+		if m.Tools.SelectedNotice != "" || m.Tools.Inbox != (glass.Demo{}) {
+			t.Fatal("retained selection")
+		}
+		m.ObserveDay(&d, time.Unix(22, 0))
+		prior := m.Tools.Inbox
+		m.Apply("Dismiss/1.1")
+		if m.Tools.NextID != 2 || m.Tools.Inbox != prior {
+			t.Fatal("reused occurrence")
+		}
+	}
+}
+
+func BenchmarkCenterSuppression(b *testing.B) {
+	now := time.Unix(120, 0)
+	d := glass.Daily{ClockValid: true, Weather: glass.Conditions{WarningID: "example", Warning: "Wind"}}
+	m := glass.Model{Page: "Notifications"}
+	m.ObserveDay(&d, now)
+	b.Run("same", func(b *testing.B) {
+		next := m
+		for i := 0; i < b.N; i++ {
+			next.ObserveDay(&d, now)
+			if !samePresentation(m, next) {
+				b.Fatal("duplicate redraw")
+			}
+		}
+	})
+	b.Run("hidden", func(b *testing.B) {
+		old := assistant.GlassVisible.Swap(false)
+		defer assistant.GlassVisible.Store(old)
+		for i := 0; i < b.N; i++ {
+			if _, ok := visibleSample(func() glass.Model { b.Fatal("sampled"); return m }); ok {
+				b.Fatal("visible")
+			}
+		}
+	})
+}

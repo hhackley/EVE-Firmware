@@ -44,7 +44,7 @@ const (
 
 type notice struct {
 	nativeID                          string
-	viewed                            bool
+	viewed, important, unstamped      bool
 	key                               uint32
 	occurrence                        uint32
 	source, title, body               string

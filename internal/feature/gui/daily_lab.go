@@ -4,7 +4,6 @@ package gui
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"github.com/ygelfand/LANovo/internal/feature/apps"
 	shared "github.com/ygelfand/libcountertop/pkg/display/shell"
@@ -22,7 +21,6 @@ import (
 	"github.com/ygelfand/LANovo/internal/feature/dashboard"
 	ha "github.com/ygelfand/LANovo/internal/feature/homeassistant"
 	"github.com/ygelfand/LANovo/internal/feature/lock"
-	"github.com/ygelfand/LANovo/internal/feature/message"
 	"github.com/ygelfand/LANovo/internal/feature/nws"
 	"github.com/ygelfand/LANovo/internal/feature/radar"
 	"github.com/ygelfand/LANovo/internal/feature/settings"
@@ -209,19 +207,10 @@ func (s *dailySource) read() glass.Daily {
 		d.Alarms[d.AlarmCount] = w
 		d.AlarmCount++
 	}
-	if msg, ok := message.Get().Current(); ok {
-		// Do not copy free-form messages, images or actionable keys into history.
-		d.MessageID = fmt.Sprintf("%x", messageKey(msg.Title, msg.Body, string(msg.Tone)))
-		d.MessageTitle = "Device message"
-		d.MessageBody = "Original message on the display"
-		d.MessageUrgent = msg.Tone == schema.ToneAlert || msg.Tone == schema.ToneWarning
-		if d.MessageUrgent {
-			d.MessageTitle = "Device alert"
-		}
-	}
+	// Native free-form messages have no shared-display audience contract.
+	// Leave even their presence and severity with the native overlay.
 	return d
 }
-func messageKey(parts ...string) [32]byte { return sha256.Sum256([]byte(strings.Join(parts, "\x00"))) }
 
 // The sampler is the sole publisher. Keep unchanged snapshots pointer-stable
 // so neither idle minutes nor voice animation re-upload a full surface.
@@ -238,8 +227,6 @@ func (s *dailySource) run(ctx context.Context) {
 		default:
 		}
 	}
-	unmsg := message.Get().Changed.Listen(func(bool) { wake() })
-	defer unmsg()
 	unt := timer.Get().Changed.Listen(func(timerapi.Card) { wake() })
 	defer unt()
 	una := alarm.Get().Changed.Listen(func(struct{}) { wake() })
@@ -415,7 +402,7 @@ func (p *glassPage) dailyEffect(a string) bool {
 		page, nav := m.Page, m.Nav
 		snapshot := m.Day
 		lock.Get().Gate().Open(func() {
-			if shell.Get().Top() != p || p.reset.Load() || (page == "clock" || page == "timers") && (m.Page != page || m.Nav != nav) {
+			if shell.Get().Top() != p || p.reset.Load() || (page == "clock" || page == "timers" || page == "Notifications") && (m.Page != page || m.Nav != nav) {
 				return
 			}
 			switch a {

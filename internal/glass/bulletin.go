@@ -14,6 +14,14 @@ type Bulletin struct {
 
 func (m *Model) ObserveBulletins(b Bulletin, now time.Time) {
 	m.Bulletins = b
+	m.dropSource("Announcements", func(id string) bool {
+		for _, r := range b.History {
+			if r.ID == id {
+				return true
+			}
+		}
+		return false
+	})
 	q := &m.Tools.Inbox
 	for i := len(b.History) - 1; i >= 0; i-- {
 		r := b.History[i]
@@ -28,17 +36,21 @@ func (m *Model) ObserveBulletins(b Bulletin, now time.Time) {
 			}
 		}
 		if n == nil {
-			m.Tools.NextID++
-			q.count = min(len(q.items), q.count+1)
-			copy(q.items[1:q.count], q.items[:q.count-1])
-			n = &q.items[0]
-			*n = notice{source: "Announcements", key: m.Tools.NextID, occurrence: 1, nativeID: r.ID, at: now, kind: choose(r.Priority >= 3, urgent, banner)}
+			n = m.insertNotice(now, "Announcements", r.ID)
+			if n == nil {
+				continue
+			}
 		}
+		n.important = r.Priority == 2
+		n.kind = choose(r.Priority >= 3, urgent, banner)
 		n.title = r.Title + "  /  " + r.State
 		if b.Health != "Current" && r.ID != "local-test" {
 			n.title = b.Health + " / " + r.Title
 		}
-		n.body = b.Health + "  /  " + r.Body
+		n.body = r.Body
+		if len(n.body) > 1024 {
+			n.body = n.body[:1021] + "..."
+		}
 		n.resolved = r.Resolved || r.State == "Expired" || r.State == "Cancel" || r.State == "Superseded"
 	}
 }

@@ -295,7 +295,7 @@ func BenchmarkAdmin(b *testing.B) {
 	bench("Filter", func() { m.Admin.events(now) })
 	bench("Diagnostics", func() { v.Draw(m, now) })
 	m.Media.Active = true
-	m.Day = &Daily{MessageID: "lab", MessageTitle: "Test"}
+	m.Day = &Daily{SyntheticMessage: true, MessageID: "lab", MessageTitle: "Test"}
 	bench("MediaNotice", func() { m.ObserveDay(m.Day, now); v.Draw(m, now) })
 }
 func TestAdminInventoryAndTouches(t *testing.T) {

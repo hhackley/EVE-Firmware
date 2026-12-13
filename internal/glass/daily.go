@@ -33,17 +33,19 @@ type Wake struct {
 	Snoozed                 string
 }
 type Daily struct {
-	Weather                              Conditions
-	Zone, Face                           string
-	ClockValid, Hours24, Connected       bool
-	Times                                [24]Countdown
-	Count                                int
-	Alarms                               [24]Wake
-	AlarmCount                           int
-	Upcoming, NextName, NextID           string
-	Ring                                 Wake
-	AlarmRinging, TimerRinging           bool
-	TimerName, TimerKey                  string
+	Weather                        Conditions
+	Zone, Face                     string
+	ClockValid, Hours24, Connected bool
+	Times                          [24]Countdown
+	Count                          int
+	Alarms                         [24]Wake
+	AlarmCount                     int
+	Upcoming, NextName, NextID     string
+	Ring                           Wake
+	AlarmRinging, TimerRinging     bool
+	TimerName, TimerKey            string
+	// Synthetic examples only. The native sampler never projects free-form messages.
+	SyntheticMessage                     bool
 	MessageID, MessageTitle, MessageBody string
 	MessageUrgent                        bool
 }
@@ -93,15 +95,26 @@ func (m *Model) ObserveDay(d *Daily, now time.Time) {
 		m.Nav.Offset = 0
 		m.Nav.Sheet = ""
 	}
+	if d != nil && !d.SyntheticMessage && (d.MessageID != "" || d.MessageTitle != "" || d.MessageBody != "" || d.MessageUrgent) {
+		safe := *d
+		safe.MessageID, safe.MessageTitle, safe.MessageBody, safe.MessageUrgent = "", "", "", false
+		d = &safe
+	}
 	m.Day = d
 	if d == nil {
+		m.Tools.Inbox = Demo{}
+		m.Tools.SelectedNotice = ""
 		return
 	}
 	m.reconcileTimer(now)
-	m.syncEvent(now, "System", d.MessageID, d.MessageTitle, d.MessageBody, choose(d.MessageUrgent, urgent, banner))
+	if d.SyntheticMessage {
+		m.syncEvent(now, "System", d.MessageID, d.MessageTitle, d.MessageBody, choose(d.MessageUrgent, urgent, banner))
+	} else {
+		m.dropSource("System", nil)
+	}
 	m.syncEvent(now, "Weather", d.Weather.WarningID, d.Weather.Warning, d.Weather.Headline, urgent)
-	m.syncEvent(now, "Timers", choose(d.TimerRinging, "timer/"+d.TimerKey, ""), "Timer complete", d.TimerName, urgent)
-	m.syncEvent(now, "Alarms", choose(d.AlarmRinging, "alarm/"+d.Ring.ID, ""), "Alarm ringing", d.Ring.Name, urgent)
+	m.syncEvent(now, "Timers", choose(d.TimerRinging, "timer/"+d.TimerKey, ""), "Timer complete", "The countdown ended on this display.", urgent)
+	m.syncEvent(now, "Alarms", choose(d.AlarmRinging, "alarm/"+d.Ring.ID, ""), "Alarm", "An alarm rang on this display.", urgent)
 	if m.alerting() {
 		m.Nav.Sheet = ""
 	}
@@ -157,6 +170,14 @@ func (m *Model) dailyAction(a string) string {
 	t.Hint = ""
 	if m.Page == "timers" && n.route() == "New timer" && t.Pending && a != "Home" && a != "Back" && a != "Apps" {
 		return ""
+	}
+	if m.Page == "Notifications" && n.Depth == 0 {
+		switch a {
+		case "All", "Unread", "Acknowledged":
+			n.Selected = a
+			n.Offset = 0
+			return ""
+		}
 	}
 	if m.Page == "Notifications" && m.Bulletins.Health != "" {
 		switch a {
@@ -247,8 +268,18 @@ func (m *Model) dailyAction(a string) string {
 	case "Prior text":
 		n.Offset = max(0, n.Offset-1)
 	case "Earlier":
+		if m.Page == "Notifications" {
+			n.Offset = m.notices().offset
+		}
 		n.Offset = max(0, n.Offset-4)
 	case "More":
+		if m.Page == "Notifications" {
+			p := m.notices()
+			if p.offset+4 >= p.total {
+				return ""
+			}
+			n.Offset = p.offset
+		}
 		n.Offset += 4
 	default:
 		op, value, ok := strings.Cut(a, "/")
@@ -289,7 +320,7 @@ func (m *Model) dailyAction(a string) string {
 		if m.Page == "Notifications" {
 			for j := 0; j < t.Inbox.count; j++ {
 				item := &t.Inbox.items[j]
-				if value != item.id() {
+				if value != item.id() || !m.noticeAllowed(*item, op) {
 					continue
 				}
 				switch op {
@@ -315,6 +346,12 @@ func (m *Model) dailyAction(a string) string {
 }
 
 func (m *Model) syncEvent(now time.Time, source, id, title, body string, k mode) {
+	if len(body) > 1024 {
+		body = body[:1021] + "..."
+	}
+	if len(title) > 128 {
+		title = title[:125] + "..."
+	}
 	t := &m.Tools
 	// Acknowledgment and dismissal only change the local record. Native
 	// conditions resolve independently, even after the card is dismissed.
@@ -327,6 +364,7 @@ func (m *Model) syncEvent(now time.Time, source, id, title, body string, k mode)
 			continue
 		}
 		if id != "" && n.nativeID == id {
+			n.kind = k
 			n.title = title
 			n.body = body
 			found = true
@@ -337,20 +375,30 @@ func (m *Model) syncEvent(now time.Time, source, id, title, body string, k mode)
 	if id == "" || found {
 		return
 	}
-	t.NextID++
+	if n := m.insertNotice(now, source, id); n != nil {
+		n.title, n.body, n.kind = title, body, k
+	}
+}
+
+func (m *Model) insertNotice(now time.Time, source, id string) *notice {
+	t := &m.Tools
+	q := &t.Inbox
 	if q.count < len(q.items) {
 		q.count++
 	} else {
-		// Evict history before a still-active condition.
-		for i := q.count - 1; i >= 0; i-- {
-			if q.items[i].resolved {
-				copy(q.items[i:], q.items[i+1:])
-				break
-			}
+		i := q.count - 1
+		for i >= 0 && !q.items[i].resolved {
+			i--
 		}
+		if i < 0 {
+			return nil
+		}
+		copy(q.items[i:], q.items[i+1:])
 	}
+	t.NextID++
 	copy(q.items[1:q.count], q.items[:q.count-1])
-	q.items[0] = notice{source: source, key: t.NextID, occurrence: 1, title: title, body: body, kind: k, at: now, nativeID: id}
+	q.items[0] = notice{source: source, key: t.NextID, occurrence: 1, at: now, nativeID: id, unstamped: m.Day == nil || !m.Day.ClockValid}
+	return &q.items[0]
 }
 
 func nextLabel(name string) string {

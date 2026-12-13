@@ -144,6 +144,12 @@ func (v *View) primary(m Model, now time.Time, level float64) *View {
 	} else {
 		v.mark(582, 54, "bell", ink)
 		v.hit(550, 22, 64, 64, "Notifications")
+		if m.Day != nil {
+			if _, count := m.Tools.Inbox.pending(""); count > 0 {
+				v.box(591, 18, 30, 30, 15, violet, 1, false)
+				v.text(606, 33, 16, white, 30, true, strconv.Itoa(count))
+			}
+		}
 		if m.Demo.Enabled && m.Day == nil {
 			v.text(286, 54, 16, ink, 148, true, "SYNTHETIC")
 		}

@@ -126,6 +126,9 @@ var font = sync.OnceValue(func() *image.Gray {
 })
 
 func (c canvas) text(x, y, size, n, limit int, bold bool, s string) {
+	c.aligned(x, y, size, n, limit, bold, s, false)
+}
+func (c canvas) aligned(x, y, size, n, limit int, bold bool, s string, leading bool) {
 	if len(s) > 128 {
 		s = s[:125] + "..."
 	}
@@ -155,6 +158,9 @@ func (c canvas) text(x, y, size, n, limit int, bold bool, s string) {
 		s += "..."
 	}
 	left := float64(x - width()/2)
+	if leading {
+		left = float64(x)
+	}
 	a := font()
 	for _, r := range s {
 		k := glyph(r)

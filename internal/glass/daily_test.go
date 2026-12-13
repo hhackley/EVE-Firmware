@@ -43,7 +43,7 @@ func TestDailyTouchPaths(t *testing.T) {
 	}
 }
 func TestDailyNotificationsAndPriority(t *testing.T) {
-	d := Daily{Weather: Conditions{WarningID: "w", Warning: "Wind"}, MessageID: "m", MessageTitle: "Update"}
+	d := Daily{Weather: Conditions{WarningID: "w", Warning: "Wind"}, SyntheticMessage: true, MessageID: "m", MessageTitle: "Update"}
 	m := Model{Page: "weather", Phase: "Listening", Voice: true, Known: true}
 	m.ObserveDay(&d, instant)
 	m.ObserveDay(&d, instant)

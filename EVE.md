@@ -205,3 +205,7 @@ In eve_synthetic the visible animated orb samples authorized speech or uniquely 
 ## P3C.3 host review
 
 The synthetic Glass bridge keeps native clock, alarm, timer and ring owners. Clock uses the shared layer cache. Timer controls wait for observed state. No new scheduler, audio path, provider or deployment. Use eve-preview clock for silent synthetic scenes. See Core docs/P3C3_REVIEW.md for offline validation and remaining gates.
+
+## P3C.4 host review
+
+Use the existing synthetic tags and frozen environment. Run eve-preview notifications in an empty scratch directory. The daily inbox admits public weather and generic terminal time events. Free-form native messages remain solely with the native owner. Never set Daily.SyntheticMessage in an adapter. The flag is only for explicit host examples. Local acknowledgment, dismissal and viewing do not control the underlying source. See Core docs/P3C4_REVIEW.md for tests, limitations and the private P3C.3 checkpoint.

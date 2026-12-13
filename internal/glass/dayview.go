@@ -120,7 +120,9 @@ func (v *View) dayView(m Model, now time.Time) *View {
 	if m.Page == "weather" && (m.Nav.route() == "" || m.Nav.route() == "Daily forecast") {
 		v.weatherBackground(m.Day.Weather, m.Nav.route() == "Daily forecast")
 	} else {
-		if timePage(m.Page) {
+		if m.centerOpen() {
+			v.centerBackground(m)
+		} else if timePage(m.Page) {
 			v.timeBackground(m)
 		} else {
 			v.background(plain, 0)
@@ -218,8 +220,12 @@ func (v *View) daily(m Model) {
 		}
 		v.segment(rect(c-choose(m.Portrait, 200, 280), 32, choose(m.Portrait, 326, 560), 74), tabs)
 	} else if m.Bulletins.Health != "" && m.Page == "Notifications" && m.Nav.route() == "" {
-		v.text(c, 36, 23, ink, w-390, true, title)
-		v.button(c-164, 59, 328, "Announcements / "+m.Bulletins.Health, "Announcements")
+		v.text(c, 32, 31, ink, w-390, true, title)
+		caption := "Announcements"
+		if m.Bulletins.Health != "Current" {
+			caption += " / " + strings.TrimPrefix(m.Bulletins.Health, "Feed ")
+		}
+		v.button(c-190, 59, 380, caption, "Announcements")
 	} else {
 		if m.Portrait && m.Page == "weather" {
 			v.text(c-36, 69, 26, ink, w-476, true, title)
@@ -242,7 +248,7 @@ func (v *View) daily(m Model) {
 		v.weatherOverview(m.Day.Weather)
 		return
 	}
-	if !timePage(m.Page) && (m.Page != "weather" || m.Nav.route() != "Daily forecast") {
+	if !m.centerOpen() && !timePage(m.Page) && (m.Page != "weather" || m.Nav.route() != "Daily forecast") {
 		v.panel(l.x-22, l.y-23, l.w+44, 615, 48)
 	}
 	switch m.Page {
@@ -497,45 +503,5 @@ func (l dayLayout) notifications(m Model) {
 			return
 		}
 	}
-	q := m.Tools.Inbox
-	if m.Nav.route() == "Details" {
-		for _, n := range q.items[:q.count] {
-			if n.id() != m.Tools.SelectedNotice {
-				continue
-			}
-			l.label(71, 24, violet, true, n.source+"   /   "+n.state())
-			l.label(145, 32, ink, true, n.title)
-			l.paragraph(n.body, 222)
-			if n.pending() {
-				l.pair(487, "Acknowledge", choose(n.acknowledged, "", "Ack/"+n.id()), "Dismiss", "Dismiss/"+n.id())
-			}
-			return
-		}
-		l.label(225, 22, secondary, false, "Notification expired")
-		return
-	}
-	if q.count == 0 {
-		l.label(231, 29, secondary, true, "No notifications")
-	}
-	for i, n := range q.items[:q.count] {
-		if i < m.Nav.Offset || i >= m.Nav.Offset+4 {
-			continue
-		}
-		y := l.y + (i-m.Nav.Offset)*117
-		l.panel(l.x, y, l.w, 102, 28)
-		w := l.w - 342
-		l.text(l.x+w/2, y+34, 22, ink, w-24, true, n.title)
-		l.text(l.x+w/2, y+71, 17, choose(n.kind == urgent && n.pending(), red, secondary), w-20, false, n.source+"   /   "+n.state())
-		l.hit(l.x, y, w, 102, "View/"+n.id())
-		if n.pending() {
-			if !n.acknowledged {
-				l.button(l.x+w, y+20, 174, "Acknowledge", "Ack/"+n.id())
-			}
-			l.button(l.x+w+185, y+20, 142, "Dismiss", "Dismiss/"+n.id())
-		} else {
-			l.text(l.x+w+160, y+50, 19, secondary, 280, false, n.at.Format("Mon 15:04"))
-		}
-	}
-	l.button(l.c-145, l.y+503, 290, "Alert settings", "Alert sounds")
-	l.pages(m, q.count)
+	l.center(m)
 }

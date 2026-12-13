@@ -233,6 +233,7 @@ func daily() {
 	snap("NotificationAlarm", "Alarm record", al)
 	multi := route(warn, "Notifications")
 	events := warn
+	events.SyntheticMessage = true
 	events.MessageID = "device"
 	events.MessageTitle = "Device message"
 	events.MessageBody = "Original message on the display"

@@ -47,6 +47,7 @@ var labVideo = house.VideoFixture()
 
 type glassPage struct {
 	receiverSerial   uint64
+	noticeFrame      uint64
 	lab              *house.Lab
 	catalog          atomic.Pointer[house.Catalog]
 	unsubscribe      func()
@@ -184,6 +185,15 @@ func (m *management) sample() glass.Model {
 	}
 	return a
 }
+func resetNoticeOwner(a *glass.Model, previous terminal.Snapshot) {
+	revoked := a.Management.State == terminal.Revoked || a.Management.State == terminal.Unenrolled
+	if a.Management.Config.Room != previous.Config.Room || revoked && a.Management.State != previous.State {
+		// Retain the serial so old detail actions cannot select a replacement.
+		a.Tools.Inbox = glass.Demo{}
+		a.Tools.SelectedNotice = ""
+	}
+}
+
 func (p *glassPage) build(w *gg.Window) gg.View {
 	generation := p.generation.Load()
 	if p.reset.Swap(false) {
@@ -254,6 +264,7 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 	}
 	p.houseMu.Unlock()
 	a.Observe(line)
+	resetNoticeOwner(&a, p.model.Management)
 	a.ObserveDay(p.daily.value.Load(), time.Now())
 	a.CheckTask(time.Now())
 	a.Advance(p.lab)
@@ -313,7 +324,7 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 	if !clock.Get().Valid() {
 		now = time.Time{}
 	}
-	minute, frame := now.Unix()/60, a.Frame(now)
+	minute, frame := publicationTime(a, now), a.Frame(now)
 
 	native := int(width) == glass.W && int(height) == glass.H || int(width) == glass.H && int(height) == glass.W
 	if p.view == nil || !samePresentation(p.last, a) || minute != p.minute || frame != p.frame || !gg.HasImage(baseKey) || p.orb != "" && (!native || !gg.HasImage(orbKey)) {
@@ -326,6 +337,7 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 		r := glass.AnimationBounds(a.Portrait)
 		content = append(content, widgets.Placed(ui.Rect{X: r.Min.X, Y: r.Min.Y, W: orbW, H: orbH}, gg.Image(gg.ImageCfg{Src: p.orb, Width: orbW, Height: orbH})))
 	}
+	noticeFrame := p.noticeFrame
 	page, nav, portrait, day := a.Page, a.Nav, a.Portrait, a.Day
 	return gg.Column(gg.ContainerCfg{ID: "eve-glass", Sizing: gg.FillFill, Padding: gg.NoPadding,
 		Content: content,
@@ -335,7 +347,9 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 			}
 			x, y := e.Event.MouseX-e.Layout.Shape.X, e.Event.MouseY-e.Layout.Shape.Y
 			p.houseMu.Lock()
-			if p.view == nil || generation != p.generation.Load() || p.model.Page != page || p.model.Nav != nav || p.model.Portrait != portrait || p.model.Day != day {
+			staleNotice := noticeFrame != p.noticeFrame || page == "Notifications" && p.model.Tools.Inbox != p.last.Tools.Inbox
+			if staleNotice || p.reset.Load() || p.view == nil || generation != p.generation.Load() ||
+				p.model.Page != page || p.model.Nav != nav || p.model.Portrait != portrait || p.model.Day != day {
 				p.houseMu.Unlock()
 				return
 			}
@@ -403,7 +417,7 @@ func samePresentation(a, b glass.Model) bool {
 	if a.Page != "" && a.Page != "Conversation" && a.Page != "house" && a.House.Catalog != nil && b.House.Catalog != nil {
 		a.House.Catalog = b.House.Catalog
 	}
-	if a.Page == b.Page && a.Day != nil && b.Day != nil && a.Day != b.Day && a.IgnoreCountdown() && b.IgnoreCountdown() {
+	if a.Page == b.Page && a.Day != nil && b.Day != nil && a.Day != b.Day && (a.Page == "Notifications" || a.IgnoreCountdown() && b.IgnoreCountdown()) {
 		x, y := *a.Day, *b.Day
 		for i := range x.Times {
 			x.Times[i].Seconds = y.Times[i].Seconds
@@ -431,10 +445,20 @@ func visibleMedia(m glass.Model) glass.Playback {
 
 func releaseGlass() { gg.DropImage(orbKey); gg.DropImage(baseKey) }
 
+func publicationTime(m glass.Model, now time.Time) int64 {
+	if m.Page == "Notifications" && m.Day != nil && m.Line.State == "" && !m.Day.AlarmRinging && !m.Day.TimerRinging {
+		return int64(now.Year()*1000 + now.YearDay())
+	}
+	return now.Unix() / 60
+}
+
 // The registry owns each published byte slice indefinitely, including
 // across DropImage. Never publish the mutable drawing surface itself.
 func (p *glassPage) upload(a glass.Model, now time.Time, native bool) {
-	minute := now.Unix() / 60
+	if a.Page == "Notifications" || p.last.Page == "Notifications" {
+		p.noticeFrame++
+	}
+	minute := publicationTime(a, now)
 	partial := native && p.view != nil && a.FrameActive() && a == p.last && minute == p.minute && gg.HasImage(baseKey)
 	if p.view == nil {
 		p.view = new(glass.View)

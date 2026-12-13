@@ -22,6 +22,7 @@ const (
 	musicShell
 	timeShell
 	clockShell
+	centerShell
 )
 
 type layerKey struct {
@@ -102,6 +103,8 @@ func (l *layerCache) load(k layerKey) *image.RGBA {
 		c.Rect, c.Stride = l.base.Rect, l.base.Stride
 		copy(c.Pix, l.base.Pix)
 		switch k.layout {
+		case centerShell:
+			c.centerBase(k.cards)
 		case timeShell, clockShell:
 			c.timeBase(k.layout, k.cards)
 		case chrome:
