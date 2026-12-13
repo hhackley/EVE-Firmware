@@ -26,6 +26,10 @@ func save(name string, img image.Image) {
 	must(f.Close())
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "primary" {
+		primaryPreview()
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "foundation" {
 		var v glass.View
 		for i, name := range []string{"components", "icons", "fields", "accessible", "dialog"} {

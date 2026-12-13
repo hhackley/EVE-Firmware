@@ -14,6 +14,7 @@ const (
 	plain recipe = iota
 	chrome
 	homeShell
+	launcherShell
 	grid
 	showcase
 )
@@ -96,11 +97,10 @@ func (l *layerCache) load(k layerKey) *image.RGBA {
 		c.Rect, c.Stride = l.base.Rect, l.base.Stride
 		copy(c.Pix, l.base.Pix)
 		switch k.layout {
-		case chrome, homeShell:
+		case chrome:
 			paintChrome(c)
-			if k.layout == homeShell {
-				paintHome(c)
-			}
+		case homeShell, launcherShell:
+			c.primaryBase(k)
 		case showcase:
 			c.sheetBase(k.sheet, k.opaque)
 		case grid:

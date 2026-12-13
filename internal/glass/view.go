@@ -102,6 +102,10 @@ type View struct {
 	targets  []target
 	previous Model
 	lastDraw time.Time
+	field    fieldID
+	orbOnly  bool
+	zone     string
+	location *time.Location
 }
 
 func (v *View) hit(x, y, w, h int, a string) {
@@ -224,26 +228,28 @@ func (c canvas) icon(x, y, n int, kind string) {
 	}
 }
 
-func paintHome(c canvas) {
-	c.panel(38, 137, 420, 386, 51)
-	for i := range 3 {
-		y := 137 + 130*i
-		c.panel(876, y, 366, 108, 35)
-		c.panel(898, y+23, 60, 62, 21)
-	}
-	c.orb(656, 273, 200)
-}
 func Render(m Model, now time.Time) *View {
 	return new(View).Draw(m, now)
 }
 
 // Draw reuses one caller-owned surface. Consume the pixels before the next draw.
 func (v *View) Draw(m Model, now time.Time) *View {
+	v.orbOnly = false
 	if m.Bulletins.Health != "" && !m.Line.busy() && !m.alerting() && m.Nav.Result == "" && m.Page != "Notifications" {
-		defer v.bulletinOverlay(m)
+		defer func() {
+			if !v.orbOnly {
+				v.bulletinOverlay(m)
+			}
+		}()
+	}
+	if m.Page != "" && m.Page != "Conversation" || m.Line.busy() || m.Nav.Result != "" || m.alerting() {
+		v.previous = Model{}
 	}
 	if m.Day != nil && !m.Line.busy() && m.Nav.Result == "" && (dailyPage(m.Page) || m.alerting()) {
 		return v.dayView(m, now)
+	}
+	if (m.Page == "" || m.Page == "Conversation" || m.Page == "Apps") && !m.Line.busy() && m.Nav.Result == "" {
+		return v.primary(m, now)
 	}
 	if m.Prefs.Enabled && m.Page == "Settings" && !m.Line.busy() && m.Nav.Result == "" {
 		if m.Portrait {
@@ -258,19 +264,14 @@ func (v *View) Draw(m Model, now time.Time) *View {
 		v.preferences(m)
 		return v
 	}
-	if m.Portrait && (m.smart() || m.Page == "media" || m.Page == "Apps" || m.Page == "intercom" || m.Line.busy() || m.Nav.Result != "") {
+	if m.Portrait && (m.smart() || m.Page == "media" || m.Page == "intercom" || m.Line.busy() || m.Nav.Result != "") {
 		return v.upright(m)
 	}
 	v.resize(W, H)
 
-	// A phase-only tick changes no touch geometry or surrounding labels.
-	if m.FrameActive() && m == v.previous && m.bannerAt(now) == m.bannerAt(v.lastDraw) && now.Truncate(time.Minute) == v.lastDraw.Truncate(time.Minute) && !now.IsZero() {
-		v.activity(m.Status(), m.Frame(now), m.rate())
-		return v
-	}
 	v.previous, v.lastDraw = m, now
 	v.targets = v.targets[:0]
-	home := m.Page == "" || m.Page == "Conversation"
+
 	if m.smart() && !m.Line.busy() && m.Nav.Result == "" {
 		for _, app := range applications {
 			if m.Page == app.id && app.available(m) {
@@ -281,8 +282,6 @@ func (v *View) Draw(m Model, now time.Time) *View {
 	}
 	if m.smart() || m.Line.busy() || m.Nav.Result != "" || m.Page == "intercom" || m.Page == "media" {
 		v.background(plain, 0)
-	} else if home {
-		v.background(homeShell, 0)
 	} else {
 		v.background(chrome, 0)
 	}
@@ -319,12 +318,8 @@ func (v *View) Draw(m Model, now time.Time) *View {
 		}
 		v.hit(x, 29, 62, 62, s)
 	}
-	if m.Page == "" || m.Page == "Conversation" {
-		v.home(m, now)
-	} else {
-		if !v.appPage(m) {
-			v.detail(m)
-		}
+	if !v.appPage(m) {
+		v.detail(m)
 	}
 	for i, s := range []string{"Conversation", "Home", "Apps", "Settings"} {
 		x := 234 + i*207
@@ -338,118 +333,6 @@ func (v *View) Draw(m Model, now time.Time) *View {
 		v.hit(x, 636, 190, 119, s)
 	}
 	return v
-}
-func (v *View) home(m Model, now time.Time) {
-	cfg := m.Management.Config
-
-	clock, date := clockText(cfg, now)
-	if m.Day != nil {
-		clock, date = m.localTime(now)
-		v.hit(56, 220, 376, 171, "clock")
-	}
-
-	v.text(248, 293, 73, ink, 350, true, clock)
-	v.text(248, 363, 26, secondary, 380, false, date)
-	if m.Day != nil && m.Page == "" {
-		v.dailyHome(m)
-		if b := m.Media; b.Active {
-			v.panel(61, 508, 374, 70, 28)
-			v.mark(101, 543, "note", violet)
-			v.text(266, 543, 20, ink, 284, true, fallback(b.Title, b.Source))
-			v.hit(61, 508, 374, 70, "media")
-		}
-	} else if _, count := m.Demo.pending(""); count > 0 {
-		v.ambient(m)
-	} else if m.Page == "Conversation" {
-		v.text(248, 443, 20, secondary, 379, false, "Voice only  /  No transcript")
-	}
-	status := m.Status()
-	if m.successAt(now) {
-		status = "Success"
-	}
-	v.activity(status, m.Frame(now), m.rate())
-	n := secondary
-	if m.Phase == "Error" {
-		n = red
-	}
-	if m.Phase == "Confirm on a private device" {
-		n = amber
-	}
-	v.text(656, 482, 26, n, 380, false, status)
-	if m.Known && m.Voice && !m.Muted {
-		v.box(586, 519, 140, 74, 37, violet, 1, true)
-		if m.Phase == "" || m.Phase == "Error" {
-			v.icon(656, 556, white, "Microphone")
-		} else {
-			v.text(656, 556, 21, ink, 130, true, "Stop")
-		}
-		v.hit(586, 519, 140, 74, "Talk")
-	} else {
-		v.panel(563, 519, 186, 74, 37)
-		v.text(656, 556, 20, secondary, 170, true, "Unavailable")
-	}
-	device := cfg.Name + " / " + cfg.Room
-	if cfg.Name == "" {
-		device = "No configuration"
-	}
-	state := string(m.Management.State)
-	if state == "" {
-		state = "Disabled"
-	}
-	if state == "Unenrolled" {
-		device = "Administrator setup"
-	}
-	ha := "Offline"
-	if m.Voice {
-		ha = "Connected"
-	}
-	mic := "Unknown"
-	if m.Known {
-		mic = "Active"
-		if m.Muted {
-			mic = "Muted"
-		}
-	}
-	for i, title := range []string{state, "Home Assistant", "Microphone"} {
-		y := 137 + i*130
-
-		switch i {
-		case 0:
-			dot := amber
-			if state == "Connected" {
-				dot = green
-			} else if state == "Revoked" || state == "Configuration error" {
-				dot = red
-			}
-			v.box(918, y+44, 20, 20, 10, dot, 1, false)
-		case 1:
-			v.icon(928, y+54, violet, "Home")
-		case 2:
-			v.icon(928, y+54, violet, "Microphone")
-		}
-		if i == 1 && houseEnabled(m) {
-			label := "Smart home  /  Lab"
-			value := fmt.Sprintf("%s  /  %d shared", m.House.Catalog.Status, m.House.Catalog.Count)
-			if key := m.House.Widgets[0]; key != "" {
-				card := m.widget(key)
-				label = card.title + "  /  Lab"
-				value = card.value
-			}
-			v.text(1093, y+37, 21, ink, 244, true, label)
-			v.text(1093, y+73, 18, secondary, 246, false, value)
-			v.hit(876, y, 366, 108, "house")
-			continue
-		}
-		v.text(1093, y+37, 21, ink, 244, true, title)
-		v.text(1093, y+73, 19, secondary, 246, false, []string{device, ha, mic + "   >"}[i])
-		action := "System"
-		if i == 2 {
-			action = "Microphone"
-		} else if i == 0 && state == "Unenrolled" {
-			action = "Enrollment"
-		}
-		v.hit(876, y, 366, 108, action)
-	}
 }
 func (v *View) detail(m Model) {
 	v.panel(93, 130, 1094, 467, 48)

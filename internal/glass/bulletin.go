@@ -42,19 +42,24 @@ func (m *Model) ObserveBulletins(b Bulletin, now time.Time) {
 		n.resolved = r.Resolved || r.State == "Expired" || r.State == "Cancel" || r.State == "Superseded"
 	}
 }
-func (v *View) bulletinOverlay(m Model) {
+func (m Model) bulletinTitle(now time.Time) string {
 	b := m.Bulletins
 	title := b.Active
 	if title != "" {
 		title = "Speaking   /   " + title
 	} else if r := b.History[0]; r.Priority >= 3 && m.Day != nil {
 		for _, n := range m.Tools.Inbox.items {
-			if v.lastDraw.Sub(n.at) < 12*time.Second && n.nativeID == r.ID && n.source == "Announcements" && n.pending() && !n.acknowledged && !n.viewed {
+			if now.Sub(n.at) < 12*time.Second && n.nativeID == r.ID && n.source == "Announcements" && n.pending() && !n.acknowledged && !n.viewed {
 				title = n.title
 				break
 			}
 		}
 	}
+	return title
+}
+func (v *View) bulletinOverlay(m Model) {
+	b := m.Bulletins
+	title := m.bulletinTitle(v.lastDraw)
 	if title == "" {
 		return
 	}

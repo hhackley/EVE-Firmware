@@ -4,6 +4,10 @@ import "math"
 
 // Three offset lobes with separate edge highlights and a shared spectral wash.
 func (c canvas) orb(x, y, r int) {
+	roundness := 1.
+	if r == 194 {
+		roundness = .42
+	}
 	for j := -r; j <= r; j++ {
 		for i := -r; i <= r; i++ {
 			u, v := float64(i)/float64(r), float64(j)/float64(r)
@@ -14,7 +18,7 @@ func (c canvas) orb(x, y, r int) {
 				p, q := (u+.018*z)/(1-.104*z), (v-.061*z)/(.89-.075*z)
 				d := math.Sqrt(p*p + q*q)
 				angle := math.Atan2(q, p)
-				d -= .89 + .038*math.Sin(3*angle+.45+z*2) + (.033+.018*z)*math.Cos(4*angle-.2-z*.43) + .033*math.Sin(2*angle+z*2)
+				d -= .89 + roundness*(.038*math.Sin(3*angle+.45+z*2)+(.033+.018*z)*math.Cos(4*angle-.2-z*.43)+.033*math.Sin(2*angle+z*2))
 				if d > .13 {
 					continue
 				}
@@ -38,59 +42,18 @@ func (c canvas) orb(x, y, r int) {
 	}
 }
 
-// The lobe field is cached once. Reproject it locally for each voice state.
-// All waveform paths are decorative and have no audio input.
+// The public shell supplies the base. Only the inner light moves.
+// Speaking is a playback lifecycle indicator, never a level meter.
 func (c canvas) activity(state string, frame, rate int) {
-	const x, y = 656, 273
+	x, y := orbCenter(c.Rect.Dx() == H)
 	phase := float64(frame) * 2 * math.Pi / float64(rate*3)
 	wave := math.Sin(phase)
-	rx, ry := 182., 164.
-	tone := 0
-	alpha := 0.
-	switch state {
-	case "Follow-up listening", "Listening":
-		rx, ry, tone, alpha = 198+4*wave, 166+5*wave, 0x19cfff, .57
-	case "Thinking":
-		rx, ry, tone, alpha = 162, 159, 0x7733ec, .56
-	case "Replying":
-		rx, ry, tone, alpha = 171, 151, 0x9977ef, .5
-	case "Speaking":
-		rx, ry, tone, alpha = 188, 138, 0xfa79d3, .4
-	case "Confirm on a private device":
-		rx, ry, tone, alpha = 165, 162, 0xffad25, .79
-	case "Success":
-		rx, ry, tone, alpha = 158, 144, 0x33e4aa, .74
-	case "Please try again":
-		rx, ry, tone, alpha = 145, 131, 0xf16f74, .68
-	case "Offline", "Voice unavailable":
-		rx, ry, tone, alpha = 165, 127, 0xdce3f2, .72
-	case "Microphone muted":
-		rx, ry, tone, alpha = 139, 141, 0xf2f4ff, .76
-	}
-	if tone != 0 {
-		// The animated rectangle lies entirely outside the fixed chrome.
-		layers.Lock()
-		defer layers.Unlock()
-		src, base := canvas{layers.load(layerKey{layout: homeShell})}, canvas{layers.base}
-		for j := -178; j <= 178; j++ {
-			row := (y+j)*c.Stride + (x-197)*4
-			copy(c.Pix[row:row+396*4], base.Pix[row:row+396*4])
-			for i := -197; i <= 197; i++ {
-				u, v := float64(i)/rx, float64(j)/ry
-				if state == "Speaking" {
-					v += .143 * math.Sin(u*4+phase)
-				}
-				d := u*u + v*v
-				if d > 1.1 {
-					continue
-				}
-				if state == "Thinking" {
-					u, v = .92*u+.35*v, .92*v-.35*u
-				}
-				a := src.at(x+int(u*189), y+int(v*171))
-				a = a.mix(col(tone), alpha*clip((1.05-d)*4))
-				a = a.mix(col(white), .27*glow((u+.32)*3, (v+.6)*8))
-				c.blend(x+i, y+j, a, clip((1.10-d)*10)*clip((197-math.Abs(float64(i)))/10))
+	ribbon := func(height float64) {
+		for i := -104; i <= 104; i++ {
+			u := float64(i) / 104
+			for k := range 3 {
+				h := math.Sin(phase+u*4+float64(k)*.8) * height * (1 - u*u)
+				c.box(x+i-2, y+int(h)-2, 4, 4, 2, white, .75-float64(k)*.22, false)
 			}
 		}
 	}
@@ -104,35 +67,35 @@ func (c canvas) activity(state string, frame, rate int) {
 	}
 	line := func(a, b, d, e, w, n int) { c.line(x+a, y+b, x+d, y+e, w, n) }
 	switch state {
-	case "Follow-up listening", "Listening":
-		for _, r := range []float64{69, 99 + 6*wave, 133 + 9*wave} {
-			path(0, 0, r, r*.89, 0, white, .35)
+	case "Follow-up listening":
+		path(0, 0, 95, 46, -.5, white, .45)
+		c.box(x+int(83*math.Cos(phase)+22*math.Sin(phase))-6, y+int(-45*math.Cos(phase)+40*math.Sin(phase))-6, 12, 12, 6, white, 1, false)
+	case "Listening":
+		for k := range 3 {
+			f := math.Mod(phase/math.Pi+float64(k)/3, 1)
+			path(0, 0, 36+70*f, 36+70*f, 0, white, .85*(1-f))
 		}
-		for i := range 5 {
-			h := []int{26, 53, 89, 53, 26}[i]
-			c.box(x+i*20-45, y-h/2, 10, h, 5, white, 1, false)
-		}
+		c.box(x-10, y-25, 20, 34, 10, white, 1, false)
+		line(-18, 2, -10, 16, 4, white)
+		line(-10, 16, 10, 16, 4, white)
+		line(10, 16, 18, 2, 4, white)
+		line(0, 16, 0, 26, 4, white)
 	case "Thinking":
+		ribbon(19)
 		for k := range 3 {
 			a := phase + float64(k)*math.Pi*2/3
-			path(0, 0, 107, 48, a, white, .42)
-			c.box(x+int(107*math.Cos(a))-10, y+int(107*math.Sin(a))-10, 20, 20, 10, white, .96, false)
+			path(0, 0, 94, 48, a, white, .42)
+			c.box(x+int(94*math.Cos(a))-10, y+int(94*math.Sin(a))-10, 20, 20, 10, white, .96, false)
 		}
 		c.box(x-19, y-19, 38, 38, 19, white, .9, false)
-	case "Replying":
+	case "Starting", "Replying":
 		// Preparation has no speech waveform.
 		for i := range 3 {
 			r := 10 + int(4*math.Sin(phase-float64(i)))
 			c.box(x+(i-1)*44-r, y-r, 2*r, 2*r, r, white, .92, false)
 		}
 	case "Speaking":
-		for k := range 3 {
-			for i := -144; i <= 144; i++ {
-				u := float64(i) / 144
-				h := math.Sin(phase*2+u*8+float64(k)*1.44) * 61 * (1 - u*u)
-				c.box(x+i-3, y+int(h)-3, 7, 7, 3, white, .85-float64(k)*.31, false)
-			}
-		}
+		ribbon(49 + 9*wave)
 	case "Confirm on a private device":
 		for k := range 4 {
 			p := []int{0, -78, 78, 0, 0, 78, -78, 0, 0, -78}
@@ -141,7 +104,7 @@ func (c canvas) activity(state string, frame, rate int) {
 		c.text(x, y, 67, amber, 100, true, "?")
 	case "Success":
 		f := min(1, float64(frame)/float64(rate)/1.2)
-		path(0, 0, 125+65*f, 111+58*f, 0, green, .55*(1-f))
+		path(0, 0, 64+42*f, 64+42*f, 0, green, .55*(1-f))
 		line(-48, 0, -14, 33, 14, white)
 		line(-14, 33, 50, -40, 14, white)
 	case "Please try again":
@@ -162,8 +125,6 @@ func (c canvas) activity(state string, frame, rate int) {
 		line(-24, 51, 24, -51, 16, white)
 		line(-24, 51, 24, -51, 6, secondary)
 	default:
-		for k, h := range []int{14, 24, 42, 60, 92, 66, 48, 27, 15} {
-			c.box(x+(k-4)*19-4, y-h/2, 8, h, 4, white, .82, false)
-		}
+		ribbon(14 + 6*wave)
 	}
 }

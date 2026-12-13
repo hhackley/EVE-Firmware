@@ -310,7 +310,7 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 	}
 	minute, frame := now.Unix()/60, a.Frame(now)
 
-	native := int(width) == glass.W && int(height) == glass.H
+	native := int(width) == glass.W && int(height) == glass.H || int(width) == glass.H && int(height) == glass.W
 	if p.view == nil || !samePresentation(p.last, a) || minute != p.minute || frame != p.frame || !gg.HasImage(baseKey) || p.orb != "" && (!native || !gg.HasImage(orbKey)) {
 		started := time.Now()
 		p.upload(a, now, native)
@@ -318,7 +318,8 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 	}
 	content := []gg.View{gg.Image(gg.ImageCfg{Src: p.src, Width: float32(width), Height: float32(height)})}
 	if p.orb != "" {
-		content = append(content, widgets.Placed(ui.Rect{X: orbX, Y: orbY, W: orbW, H: orbH}, gg.Image(gg.ImageCfg{Src: p.orb, Width: orbW, Height: orbH})))
+		r := glass.AnimationBounds(a.Portrait)
+		content = append(content, widgets.Placed(ui.Rect{X: r.Min.X, Y: r.Min.Y, W: orbW, H: orbH}, gg.Image(gg.ImageCfg{Src: p.orb, Width: orbW, Height: orbH})))
 	}
 	return gg.Column(gg.ContainerCfg{ID: "eve-glass", Sizing: gg.FillFill, Padding: gg.NoPadding,
 		Content: content,
@@ -386,10 +387,8 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 const (
 	baseKey = "eve/glass"
 	orbKey  = "eve/glass/voice"
-	orbX    = 459
-	orbY    = 95
-	orbW    = 396
-	orbH    = 357
+	orbW    = 224
+	orbH    = 224
 )
 
 // Outside home and household, only catalog availability affects navigation.
@@ -414,10 +413,11 @@ func (p *glassPage) upload(a glass.Model, now time.Time, native bool) {
 	p.view.Draw(a, now)
 	gg.DropImage(orbKey)
 	p.orb = ""
-	if partial {
+	if partial && p.view.OrbOnly() {
+		r := glass.AnimationBounds(a.Portrait)
 		pixels := make([]byte, orbW*orbH*4)
 		for y := range orbH {
-			at := p.view.PixOffset(orbX, orbY+y)
+			at := p.view.PixOffset(r.Min.X, r.Min.Y+y)
 			copy(pixels[y*orbW*4:(y+1)*orbW*4], p.view.Pix[at:at+orbW*4])
 		}
 		p.orb = gg.UseImage(orbKey, orbW, orbH, pixels)

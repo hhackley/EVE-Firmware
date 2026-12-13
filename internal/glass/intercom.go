@@ -19,9 +19,6 @@ func (v *View) upright(m Model) *View {
 		v.preferences(m)
 	} else if m.Page == "media" {
 		v.media(m)
-	} else if m.Page == "Apps" {
-		v.apps(m)
-		v.button(250, 1130, 300, "Home", "Home")
 	} else {
 		v.intercom(m)
 	}

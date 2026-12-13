@@ -1,6 +1,9 @@
 package glass
 
-import "strconv"
+import (
+	"slices"
+	"strconv"
+)
 
 // Navigation stays on the GUI thread. A system event suspends, rather than
 // replaces, the underlying route. Only compiled applications can own taps.
@@ -253,18 +256,17 @@ func (m *Model) intercomAction(a string) string {
 }
 
 type tile struct {
-	id, name, icon, status string
-	enabled                bool
+	id, name, status string
+	enabled          bool
 }
 
 func (m Model) tiles() []tile {
-	var items []tile
+	items := make([]tile, 0, 28)
 	if m.Prefs.Enabled {
-		items = append(items, tile{"Settings", "Settings", "Settings", "Device", true})
+		items = append(items, tile{"Settings", "Settings", "Device", true})
 	}
 	for _, a := range applications {
 		if a.available(m) {
-			icon := map[string]string{"everyday": "date", "diagnostics": "lens", "admin": "Settings", "cameras": "lens", "house": "bulb", "media": "note", "intercom": "wave", "weather": "cloud", "clock": "clock", "timers": "timer", "alarms": "bell"}[a.id]
 			status := "Available"
 			if a.id == "house" || a.id == "cameras" || a.id == "everyday" {
 				status = "Simulation"
@@ -278,12 +280,12 @@ func (m Model) tiles() []tile {
 			if a.id == "timers" && !m.Day.Connected {
 				status = "Offline"
 			}
-			items = append(items, tile{a.id, a.title, icon, status, true})
+			items = append(items, tile{a.id, a.title, status, true})
 		}
 	}
 	for i, p := range providers {
 		if m.Media.Enabled && m.Media.Providers[i] {
-			items = append(items, tile{"Open " + p, p, "note", "Native app", true})
+			items = append(items, tile{"Open " + p, p, "Native app", true})
 		}
 	}
 	for _, a := range registry {
@@ -298,15 +300,31 @@ func (m Model) tiles() []tile {
 		}
 		enabled := a.demo && m.Demo.Enabled
 		if houseEnabled(m) && (a.id == "lights" || a.id == "climate") {
-			items = append(items, tile{a.id, a.name, a.icon, "Simulation", true})
+			items = append(items, tile{a.id, a.name, "Simulation", true})
 			continue
 		}
 		status := "Unavailable"
 		if enabled {
 			status = choose(m.Demo.Stale, "Stale", "Demo")
 		}
-		items = append(items, tile{a.id, a.name, a.icon, status, enabled})
+		items = append(items, tile{a.id, a.name, status, enabled})
 	}
+	// Stable groups keep configured favorites first and disabled entries last.
+	group := func(t tile) int {
+		if !t.enabled {
+			return 4
+		}
+		switch t.id {
+		case "Settings", "admin", "diagnostics":
+			return 3
+		case "house", "cameras", "lights", "climate", "intercom", "litter", "laundry", "delivery":
+			return 1
+		case "weather", "clock", "timers", "alarms", "everyday":
+			return 0
+		}
+		return 2
+	}
+	slices.SortStableFunc(items, func(a, b tile) int { return group(a) - group(b) })
 	for _, id := range m.House.Apps {
 		if id == "" {
 			continue

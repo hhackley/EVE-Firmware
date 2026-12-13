@@ -199,21 +199,22 @@ func (v *View) header(m Model, now time.Time) {
 func (v *View) ambient(m Model) {
 	n, k := m.Demo.pending("")
 	a, _ := lookup(n.source)
-	v.panel(61, 405, 374, 89, 31)
-	v.mark(99, 449, a.icon, violet)
-	v.text(241, 433, 19, ink, 224, true, n.title)
+	dy := choose(m.Portrait, 454, 0)
+	v.panel(choose(m.Portrait, 44, 61), 405+dy, choose(m.Portrait, 340, 374), 89, 31)
+	v.mark(99, 449+dy, a.icon, violet)
+	v.text(choose(m.Portrait, 220, 241), 433+dy, 19, ink, 224, true, n.title)
 	s := a.name
 	if m.Demo.Stale {
 		s += " / stale"
 	}
-	v.text(241, 468, 17, secondary, 221, false, s)
-	v.hit(61, 405, 300, 89, a.id)
+	v.text(choose(m.Portrait, 220, 241), 468+dy, 17, secondary, 221, false, s)
+	v.hit(61, 405+dy, choose(m.Portrait, 263, 300), 89, a.id)
 	label := ">"
 	if k > 1 {
 		label = fmt.Sprintf("+%d", k-1)
 	}
-	v.text(398, 449, 20, violet, 62, true, label)
-	v.hit(361, 405, 74, 89, "Notifications")
+	v.text(choose(m.Portrait, 356, 398), 449+dy, 20, violet, 62, true, label)
+	v.hit(choose(m.Portrait, 324, 361), 405+dy, 64, 89, "Notifications")
 }
 func (v *View) notificationCard(n notice, y int) {
 	a, _ := lookup(n.source)
@@ -256,57 +257,10 @@ func (v *View) center(m Model) {
 		v.notificationCard(n, 195+134*i)
 	}
 }
-func (v *View) apps(m Model) {
-	portrait := v.Rect.Dx() == H
-	cols, startX, startY, dx, dy := 6, 43, 192, 201, 208
-	if portrait {
-		cols, startX, startY, dx, dy = 3, 38, 170, 244, 222
-	}
-	items := m.tiles()
-	first := min(m.Launcher*12, (len(items)-1)/12*12)
-	v.text(v.Rect.Dx()/2, startY-52, 32, ink, 400, true, "EVE Apps")
-	if first > 0 {
-		v.button(44, startY-88, 154, "Previous", "Earlier apps")
-	}
-	if first+12 < len(items) {
-		v.button(v.Rect.Dx()-198, startY-88, 154, "Next", "More apps")
-	}
-	for i, a := range items[first:min(first+12, len(items))] {
-		x, y := startX+i%cols*dx, startY+i/cols*dy
-		w := dx - 16
-		c := x + w/2
-		v.panel(x, y, w, 191, 38)
-		n := secondary
-		if a.enabled {
-			n = violet
-			v.hit(x, y, w, 191, a.id)
-		}
-		v.panel(c-36, y+18, 72, 69, 24)
-		if a.icon == "Settings" {
-			v.icon(c, y+52, n, "Settings")
-		} else if a.icon == "clock" || a.icon == "timer" {
-			v.dial(c, y+52, n, a.icon == "timer")
-		} else if a.icon == "wave" {
-			for k, h := range []int{12, 25, 38, 22, 12} {
-				v.box(c-20+9*k, y+52-h/2, 5, h, 2, n, 1, false)
-			}
-		} else {
-			v.mark(c, y+52, a.icon, n)
-		}
-		v.text(c, y+116, 22, ink, w-14, true, a.name)
-		v.availability(c, y+155, a.enabled && a.status != "Stale", a.status)
-		if _, k := m.Demo.pending(a.id); k > 0 {
-			v.box(x+w-44, y+14, 34, 34, 17, violet, 1, false)
-			v.text(x+w-27, y+31, 17, white, 31, true, fmt.Sprint(k))
-		}
-	}
-}
 func (v *View) appPage(m Model) bool {
 	switch m.Page {
 	case "Notifications":
 		v.center(m)
-	case "Apps":
-		v.apps(m)
 	case "Settings", "Enrollment", "System", "Recovery", "Microphone":
 		return false
 	default:

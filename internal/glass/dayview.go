@@ -67,30 +67,29 @@ func (c canvas) sky(x, y, s int, name string) {
 func (v *View) dailyHome(m Model) {
 	d := m.Day
 	c := d.Weather
-	v.panel(61, 404, 374, 91, 31)
-	v.sky(111, 450, 1, c.Title)
-	label := c.Title
-	if c.State != "" {
-		label = c.State
-	}
-	v.text(245, 433, 25, ink, 209, true, fallback(c.Temperature, "Weather"))
-	v.text(245, 468, 18, secondary, 236, false, label)
-	v.text(403, 449, 23, violet, 40, true, ">")
-	v.hit(61, 404, 374, 91, "weather")
-	if d.Count > 0 || d.Upcoming != "" {
-		v.panel(61, 161, 374, 64, 26)
-		if d.Count > 0 {
-			t := d.Times[0]
-			v.dial(96, 194, violet, true)
-			v.text(251, 194, 21, ink, 260, true, choose(t.Paused, "Paused  ", fallback(t.Name, "Timer")+"  ")+duration(t.Seconds))
-			v.hit(61, 161, 374, 64, "timers")
-		} else {
-			v.mark(98, 194, "bell", violet)
-			v.text(254, 194, 21, ink, 270, true, "Alarm   "+d.Upcoming)
-			v.hit(61, 161, 374, 64, "alarms")
-		}
+	x, y := choose(m.Portrait, 214, 244), choose(m.Portrait, 911, 449)
+	v.sky(x-125, y, 1, c.Title)
+	v.text(x+24, y-16, 24, ink, 218, true, fallback(c.Temperature, "Weather"))
+	v.text(x+24, y+19, 18, ink, 235, false, fallback(c.State, fallback(c.Title, "Unavailable")))
+	v.hit(x-170, y-42, 340, 84, "weather")
+	y = choose(m.Portrait, 820, 190)
+	if d.Count > 0 {
+		t := d.Times[0]
+		v.dial(x-125, y, accent, true)
+		v.text(x+25, y, 21, ink, 260, true, choose(t.Paused, "Paused  ", fallback(t.Name, "Timer")+"  ")+duration(t.Seconds))
+		v.hit(x-170, y-32, 340, 64, "timers")
+	} else if d.Upcoming != "" {
+		v.mark(x-125, y, "bell", accent)
+		v.text(x+25, y, 21, ink, 260, true, "Alarm   "+d.Upcoming)
+		v.hit(x-170, y-32, 340, 64, "alarms")
 	}
 	if n, _ := m.Tools.Inbox.pending(""); n.key != 0 && !n.acknowledged && !n.viewed && m.Phase == "" && n.kind == urgent {
+		if m.Portrait {
+			v.box(222, 24, 320, 62, 24, frost, .98, false)
+			v.text(382, 55, 18, red, 298, true, n.title)
+			v.hit(222, 24, 320, 62, "Notifications")
+			return
+		}
 		v.panel(394, 29, 434, 62, 24)
 		v.text(611, 60, 19, red, 398, true, n.title)
 		v.hit(394, 29, 434, 62, "Notifications")

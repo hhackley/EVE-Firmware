@@ -135,12 +135,12 @@ func (c canvas) well(r image.Rectangle, radius, top, bottom int) {
 			x, y := r.Min.X+i, r.Min.Y+j
 			if d > .5 {
 				if d < 10 {
-					c.blend(x, y, col(0x43308e), .15*sq(1-d/10)*clip(float64(j)/float64(h)))
+					c.blend(x, y, col(0x43308e), .085*sq(1-d/10)*clip(float64(j)/float64(h)))
 				}
 				continue
 			}
 			t := .68*float64(j)/float64(h) + .32*float64(i)/float64(w)
-			a := col(top).mix(col(bottom), t)
+			a := col(top).mix(col(bottom), t).mix(col(white), .14*sq(1-t))
 			c.blend(x, y, a.mix(col(white), clip(d+1.6)*(.78-.5*t)), .5-d)
 		}
 	}

@@ -34,8 +34,9 @@ func TestNativeSnapshots(t *testing.T) {
 	if !ok || len(orb.Pix) != orbW*orbH*4 || !bytes.Equal(old, base.Pix) {
 		t.Fatal("partial upload")
 	}
+	r := glass.AnimationBounds(a.Portrait)
 	for row := range orbH {
-		at := p.view.PixOffset(orbX, orbY+row)
+		at := p.view.PixOffset(r.Min.X, r.Min.Y+row)
 		copy(old[at:at+orbW*4], orb.Pix[row*orbW*4:(row+1)*orbW*4])
 	}
 	if !bytes.Equal(old, p.view.Pix) {
@@ -68,6 +69,7 @@ func BenchmarkRegistryTick(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
+		now = now.Add(67 * time.Millisecond)
 		p.upload(m, now, true)
 	}
 }
@@ -137,5 +139,33 @@ func TestHiddenFrames(t *testing.T) {
 	b.House.Catalog = nil
 	if samePresentation(a, b) {
 		t.Fatal("lost availability")
+	}
+}
+
+func TestPortraitPublication(t *testing.T) {
+	defer releaseGlass()
+	p := new(glassPage)
+	a := animated()
+	a.Portrait = true
+	a.Bulletins.Health = "Current"
+	now := time.Unix(120, 0)
+	p.upload(a, now, true)
+	p.upload(a, now.Add(time.Second), true)
+	first, ok := gg.LookupImage(p.orb)
+	if !ok {
+		t.Fatal("missing overlay")
+	}
+	old := bytes.Clone(first.Pix)
+	for i := range 90 {
+		p.upload(a, now.Add(time.Duration(i+20)*67*time.Millisecond), true)
+	}
+	a.Connect(false, true, true)
+	p.upload(a, now, true)
+	if !bytes.Equal(first.Pix, old) || gg.HasImage(orbKey) || p.view.OrbOnly() {
+		t.Fatal("interruption")
+	}
+	p.suspendHouse()
+	if gg.HasImage(baseKey) || p.view != nil || !bytes.Equal(first.Pix, old) {
+		t.Fatal("release")
 	}
 }

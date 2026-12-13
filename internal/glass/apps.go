@@ -223,6 +223,9 @@ func (m *Model) navigate(action string) bool {
 }
 func (n notice) id() string { return strconv.Itoa(int(n.key)) + "." + strconv.Itoa(int(n.occurrence)) }
 func (m Model) rate() int {
+	if m.Phase == "" && m.success.IsZero() {
+		return 4
+	}
 	if m.FPS == 15 || m.FPS == 30 {
 		return m.FPS
 	}
@@ -239,7 +242,7 @@ func (m Model) FrameActive() bool {
 		return false
 	}
 	switch m.Status() {
-	case "Follow-up listening", "Listening", "Thinking", "Speaking", "Replying":
+	case "Ready when you are", "Follow-up listening", "Listening", "Thinking", "Speaking", "Replying":
 		return true
 	}
 	return false
@@ -280,7 +283,7 @@ func (m Model) bannerAt(t time.Time) notice {
 type Budget struct{ limit, slow int }
 
 func (b *Budget) Adapt(m Model, elapsed time.Duration) int {
-	if !m.FrameActive() {
+	if !m.FrameActive() || m.Phase == "" {
 		*b = Budget{}
 		return m.rate()
 	}
