@@ -2,12 +2,14 @@ package glass
 
 import (
 	"image"
-	"image/draw"
+
 	"strconv"
 	"strings"
 )
 
 type Playback struct {
+	Accent                                                            int
+	Revision, ArtID                                                   uint64
 	Stations, StationIDs                                              [4]string
 	Tuning                                                            string
 	Online, Pending                                                   bool
@@ -103,15 +105,18 @@ func (v *View) media(m Model) {
 	route := m.Nav.route()
 	v.button(44, 40, 152, "< Back", "Back")
 	v.button(c*2-196, 40, 152, "Home", "Home")
-	v.text(c, 72, 32, ink, 360, true, fallback(route, "Media"))
-	v.panel(x-22, y-18, 728, 612, 48)
+	v.text(c, 72, 32, ink, 360, true, fallback(route, "Music"))
+	if !b.Enabled || route == "" {
+		v.nowPlaying(b)
+		return
+	}
 	key := func(i, j int, title, a string) { v.key(x+i*230, y+j, 224, title, choose(b.Allows(a), a, ""), violet) }
 	switch route {
 	case "Queue":
-		if b.Count == 0 {
+		if !b.Active || b.Count == 0 {
 			v.text(c, y+155, 26, secondary, 600, true, "Queue empty or unavailable")
 		}
-		for i := 0; i < 5 && m.Nav.Offset+i < b.Count; i++ {
+		for i := 0; b.Active && i < 5 && m.Nav.Offset+i < b.Count; i++ {
 			k := m.Nav.Offset + i
 			a := "Track " + strconv.Itoa(k)
 			v.button(x, y+30+82*i, 684, b.Queue[k], choose(b.Allows(a), a, ""))
@@ -120,7 +125,7 @@ func (v *View) media(m Model) {
 		v.button(x+464, y+493, 210, "Later", choose(m.Nav.Offset+5 < b.Count, "Later", ""))
 	case "Presets":
 		for i, name := range b.Stations {
-			if name != "" {
+			if b.Online && name != "" {
 				a := "Preset " + strconv.Itoa(i)
 				v.button(x, y+22+i*89, 684, name, choose(b.Allows(a), a, ""))
 			}
@@ -168,33 +173,6 @@ func (v *View) media(m Model) {
 		key(0, 474, "Mixer and EQ", "Mixer")
 		key(1, 474, "BT output", "Output")
 		key(2, 474, "Services", "Services")
-	default:
-		v.box(x+6, y+10, 164, 164, 30, violet, .16, false)
-		if b.Cover != nil {
-			draw.Draw(v.RGBA, image.Rect(x+6, y+10, x+170, y+174), b.Cover, image.Point{}, draw.Over)
-		} else {
-			v.wave(x+88, y+91, violet)
-		}
-		v.text(c+84, y+26, 20, violet, 470, true, fallback(b.Source, "Local speaker"))
-		v.text(c+84, y+76, 31, ink, 470, true, fallback(b.Title, choose(b.Active, "Audio", "Nothing playing")))
-		v.text(c+84, y+123, 22, secondary, 470, false, b.Artist)
-		v.text(c+84, y+157, 18, secondary, 470, false, b.Album)
-		if b.Length > 0 {
-			v.progress(x+12, y+201, 660, b.Elapsed*100/b.Length, violet)
-			v.text(c, y+238, 18, secondary, 600, false, duration(b.Elapsed)+"   /   "+duration(b.Length))
-		}
-		a := choose(b.Paused, "Play", "Pause")
-		key(0, 264, "Previous", "Previous")
-		key(1, 264, a, a)
-		key(2, 264, "Next", "Next")
-		key(0, 344, "-15 s", "-15 s")
-		key(1, 344, "Stop", "End")
-		key(2, 344, "+15 s", "+15 s")
-		key(0, 424, "Shuffle  "+state(b.Shuffle), "Shuffle")
-		v.button(x+230, y+424, 224, "Queue", "Queue")
-		key(2, 424, "Repeat  "+b.Repeat, "Repeat")
-		v.button(x, y+504, 332, "Sources", "Sources")
-		v.button(x+346, y+504, 332, "Volume   "+strconv.Itoa(b.Volume)+"%", "Volume")
 	}
 }
 

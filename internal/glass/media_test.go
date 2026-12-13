@@ -15,7 +15,7 @@ func TestMedia(t *testing.T) {
 		m.Media.Active = true
 		m.Media.Pause = true
 		v := Render(m, time.Time{})
-		if m.Apply(v.Tap(v.Rect.Dx()/2, 144+(v.Rect.Dy()-800)/3+287)) != "player/Pause" {
+		if m.Apply(v.Tap(choose(portrait, 400, 900), choose(portrait, 1004, 537))) != "player/Pause" {
 			t.Fatal("tap")
 		}
 		m.Apply("Sources")

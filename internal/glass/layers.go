@@ -19,6 +19,7 @@ const (
 	showcase
 	weatherShell
 	forecastShell
+	musicShell
 )
 
 type layerKey struct {
@@ -107,6 +108,8 @@ func (l *layerCache) load(k layerKey) *image.RGBA {
 			w, h := c.Rect.Dx(), c.Rect.Dy()
 			span := min(984, w-96)
 			c.veil(rect((w-span)/2-22, 132+(h-H)/3, span+44, 615), 48)
+		case musicShell:
+			c.veil(rect(40, 132, c.Rect.Dx()-80, c.Rect.Dy()-172), 48)
 		case weatherShell:
 			c.weatherBase()
 		case showcase:

@@ -186,6 +186,7 @@ func (m *management) sample() glass.Model {
 func (p *glassPage) build(w *gg.Window) gg.View {
 	generation := p.generation.Load()
 	if p.reset.Swap(false) {
+		p.player.bind(nil)
 		p.model.Page = ""
 		p.model.StopVideo()
 		p.model.House.Command = glass.Command{}
@@ -195,7 +196,10 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 		p.model.Tools = glass.Tools{Pending: p.request != nil}
 	}
 	a := labClient().sample()
-	a.Media = p.player.snapshot()
+	a.Media = p.player.sampleMedia(p.model.Page == "media" && p.model.Nav.Depth == 0)
+	if p.model.Page == "media" && p.model.Media.Revision != a.Media.Revision {
+		p.model.Nav.Offset = 0
+	}
 	a.Launcher = p.model.Launcher
 	if a.Line.ID == "" || a.Line.ID != p.model.Line.ID {
 		p.answered = ""
@@ -397,7 +401,21 @@ func samePresentation(a, b glass.Model) bool {
 	if a.Page != "" && a.Page != "Conversation" && a.Page != "house" && a.House.Catalog != nil && b.House.Catalog != nil {
 		a.House.Catalog = b.House.Catalog
 	}
+	if a.Page == b.Page && a.Page != "media" {
+		a.Media = visibleMedia(a)
+		b.Media = visibleMedia(b)
+	}
 	return a == b
+}
+
+// Keep only fields consumed outside Music. Native dispatch uses the full model.
+func visibleMedia(m glass.Model) glass.Playback {
+	b := m.Media
+	out := glass.Playback{Enabled: b.Enabled, Active: b.Active, Board: b.Board, Levels: b.Levels, Providers: b.Providers}
+	if m.Page == "" || m.Page == "Conversation" {
+		out.Title, out.Source = b.Title, b.Source
+	}
+	return out
 }
 
 func releaseGlass() { gg.DropImage(orbKey); gg.DropImage(baseKey) }
@@ -464,6 +482,7 @@ func (p *glassPage) localGate() {
 // GUI-thread only. Bind a single PIN continuation to the initiating route.
 func (p *glassPage) receiverPermit(route string, now time.Time) func(time.Time, bool) bool {
 	p.receiverSerial++
+	revision := p.model.Media.Revision
 	id, nav, until := p.receiverSerial, p.model.Nav, now.Add(45*time.Second)
 	return func(at time.Time, visible bool) bool {
 		if id != p.receiverSerial {
@@ -471,6 +490,6 @@ func (p *glassPage) receiverPermit(route string, now time.Time) func(time.Time, 
 		}
 		p.receiverSerial++
 		m := &p.model
-		return visible && !p.reset.Load() && at.Before(until) && m.Page == "media" && m.Nav == nav && m.Line.State == "" && (m.Day == nil || !m.Day.AlarmRinging && !m.Day.TimerRinging) && m.Media.Allows(route)
+		return visible && !p.reset.Load() && at.Before(until) && m.Page == "media" && m.Nav == nav && m.Line.State == "" && (m.Day == nil || !m.Day.AlarmRinging && !m.Day.TimerRinging) && revision == m.Media.Revision && m.Media.Allows(route)
 	}
 }
