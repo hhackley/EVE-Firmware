@@ -20,6 +20,9 @@ func (s *Speaker) PlayStream(stream schema.Stream, samples []int16) {
 		}
 		return
 	}
+	if stream == schema.StreamVoice {
+		defer s.reply.other()()
+	}
 	s.engine.Push(stream, samples)
 }
 
@@ -32,7 +35,8 @@ func (s *Speaker) Heard(stream schema.Stream, within time.Duration) bool {
 }
 
 // The codec only takes 48 kHz stereo.
-func (s *Speaker) PlayVoice(mono []int16) {
+func (s *Speaker) PlayVoice(mono []int16) { s.PlayStream(schema.StreamVoice, s.convertVoice(mono)) }
+func (s *Speaker) convertVoice(mono []int16) []int16 {
 	s.voiceMu.Lock()
 	if s.voice == nil {
 		s.voice, s.using = upsample.New(upsample.Sinc, Rate)
@@ -40,7 +44,7 @@ func (s *Speaker) PlayVoice(mono []int16) {
 	out := s.voice.Run(mono, make([]int16, 0, len(mono)*(Rate/VoiceRate)*Channels))
 	s.voiceMu.Unlock()
 
-	s.PlayStream(schema.StreamVoice, out)
+	return out
 }
 
 func (s *Speaker) SetResampling(k upsample.Kind) upsample.Kind {
@@ -72,6 +76,7 @@ func (s *Speaker) Clipped() uint64 {
 }
 
 func (s *Speaker) Drain() {
+	defer s.reply.other()()
 	s.engine.Clear()
 
 	s.voiceMu.Lock()
@@ -87,6 +92,9 @@ func (s *Speaker) Overlay(stream schema.Stream, samples []int16) {
 	if !s.open() {
 		s.PlayStream(stream, samples)
 		return
+	}
+	if stream == schema.StreamVoice {
+		defer s.reply.other()()
 	}
 	s.engine.Overlay(stream, samples)
 }

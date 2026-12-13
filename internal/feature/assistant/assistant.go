@@ -25,7 +25,7 @@ var get = sync.OnceValue(func() *sharedscreen.Assistant {
 		Words:      config.WakeSection,
 		Screen:     idle.Get(),
 	})
-	voice.Shown.Listen(a.Show)
+	voice.Shown.Listen(presentation(a))
 	return a
 })
 

@@ -7,10 +7,8 @@ import (
 	sharedpreview "github.com/ygelfand/libcountertop/pkg/display/camerapreview"
 	sharedsettings "github.com/ygelfand/libcountertop/pkg/display/settings"
 	sharedshell "github.com/ygelfand/libcountertop/pkg/display/shell"
-	"github.com/ygelfand/libcountertop/pkg/say"
 
 	"github.com/ygelfand/LANovo/internal/feature/livecam"
-	"github.com/ygelfand/LANovo/internal/feature/rtspd"
 	"github.com/ygelfand/LANovo/internal/feature/shell"
 	"github.com/ygelfand/LANovo/internal/hardware/display"
 )
@@ -39,7 +37,3 @@ var cameraPages = sync.OnceValue(func() *sharedsettings.CameraPages[live.Knobs] 
 })
 
 func cameraPage() *sharedshell.Page { return cameraPages().Page() }
-
-func streamPage() *sharedshell.Page {
-	return sharedsettings.ServicePage(say.T("features.rtsp"), rtspd.Get().Settings())
-}

@@ -24,10 +24,10 @@ var Get = sync.OnceValue(func() *shared.Broadcaster {
 	return shared.New(shared.Dependencies{
 		Settings: config.CallSection,
 		Peers:    discovery.Get(),
-		Sound:    device{},
+		Sound:    broadcastSound{},
 		Tones:    tones.Get(),
 		Turns:    voice.Get(),
-		Busy:     busy,
+		Busy:     receiveBusy,
 		Messages: message.Get(),
 		Client:   discovery.Client(),
 	})

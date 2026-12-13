@@ -31,6 +31,7 @@ func (s *Speaker) Render(parts []mix.Part, out []int16) {
 	}
 
 	gain := s.Volume()
+	s.reply.render(s, parts, gain)
 	level := gain
 	if s.hardVolume.Load() {
 		level = 1
@@ -85,11 +86,17 @@ func (s *Speaker) Played(out, room []int16, from uint64) {
 	}
 	s.echo.Commit(from, s.mono)
 	s.from = from
+	if room != nil {
+		s.reply.clear()
+	} else {
+		s.reply.period(from, out)
+	}
 }
 
 func (s *Speaker) Write(ctx context.Context, out []int16) error {
 	dev := s.device()
 	if dev == nil {
+		s.reply.clear()
 		select {
 		case <-ctx.Done():
 		case <-time.After(period * time.Second / Rate):
@@ -103,8 +110,13 @@ func (s *Speaker) Write(ctx context.Context, out []int16) error {
 	for i, v := range out {
 		binary.LittleEndian.PutUint16(buf[i*2:], uint16(v))
 	}
+	before := s.xruns.Load()
 	if err := mix.Send(ctx, dev, buf, &s.xruns); err != nil {
+		s.reply.clear()
 		return err
+	}
+	if before != s.xruns.Load() {
+		s.reply.clear()
 	}
 	queued, err := dev.Delay()
 	if err != nil {
@@ -116,6 +128,7 @@ func (s *Speaker) Write(ctx context.Context, out []int16) error {
 	}
 	queued = max(queued, 0)
 	s.buffered.Store(int64(queued))
+	s.reply.written(s.from+uint64(len(out)/Channels), uint64(queued))
 	s.anchor.Lock()
 	s.playing, s.at = s.from+uint64(len(out)/Channels)-uint64(queued), time.Now()
 	s.anchor.Unlock()

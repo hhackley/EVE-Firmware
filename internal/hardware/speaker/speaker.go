@@ -36,6 +36,7 @@ const (
 const FrameBytes = Channels * Bits / 8
 
 type Speaker struct {
+	reply replyEvidence
 	mu    sync.Mutex
 	out   *alsa.Playback
 	mixer *alsa.Mixer

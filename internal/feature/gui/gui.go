@@ -394,6 +394,7 @@ var Get = sync.OnceValue(func() *screens.App {
 			twitchApp.VideoLayer,
 		},
 		Views: append([]func(shell.View) *screens.Screen{
+			eveScreen,
 			calls.Screen,
 			syncs.Screen,
 			codes.Screen,

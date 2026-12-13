@@ -1,0 +1,430 @@
+//go:build eve_synthetic
+
+package gui
+
+import (
+	"bytes"
+	"context"
+	"github.com/ygelfand/libcountertop/pkg/display/ui"
+	"github.com/ygelfand/libcountertop/pkg/display/widgets"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	gg "github.com/go-gui-org/go-gui/gui"
+	"github.com/ygelfand/libcountertop/pkg/assistant/turn"
+	entry "github.com/ygelfand/libcountertop/pkg/display/drawer"
+	"github.com/ygelfand/libcountertop/pkg/display/screens"
+	shared "github.com/ygelfand/libcountertop/pkg/display/shell"
+
+	bulletin "github.com/ygelfand/LANovo/internal/announcement"
+	"github.com/ygelfand/LANovo/internal/board"
+	"github.com/ygelfand/LANovo/internal/config"
+	"github.com/ygelfand/LANovo/internal/feature/assistant"
+	"github.com/ygelfand/LANovo/internal/feature/clock"
+	"github.com/ygelfand/LANovo/internal/feature/drawer"
+	"github.com/ygelfand/LANovo/internal/feature/lock"
+	"github.com/ygelfand/LANovo/internal/feature/privacy"
+	"github.com/ygelfand/LANovo/internal/feature/remember"
+	"github.com/ygelfand/LANovo/internal/feature/settings"
+	"github.com/ygelfand/LANovo/internal/feature/shell"
+	"github.com/ygelfand/LANovo/internal/feature/voice"
+	"github.com/ygelfand/LANovo/internal/glass"
+	"github.com/ygelfand/LANovo/internal/hardware/buttons"
+	"github.com/ygelfand/LANovo/internal/house"
+	"github.com/ygelfand/LANovo/internal/layout"
+	"github.com/ygelfand/LANovo/internal/terminal"
+	slot "github.com/ygelfand/libcountertop/pkg/runtime/remember"
+)
+
+// Only the GUI thread owns the model and texture.
+func layoutSlot() slot.Slot[glass.Layout] {
+	return slot.NewSlot[glass.Layout](remember.Get(), "eve.house.lab.v1")
+}
+
+var labVideo = house.VideoFixture()
+
+type glassPage struct {
+	receiverSerial   uint64
+	lab              *house.Lab
+	catalog          atomic.Pointer[house.Catalog]
+	unsubscribe      func()
+	houseMu          sync.Mutex
+	selection        *pendingSelect
+	newsMu           sync.Mutex
+	feed             sharedFeed
+	news             *bulletin.Engine
+	newsRoom         string
+	output           bulletin.Audio
+	player           mediaBridge
+	daily            dailySource
+	ctx              context.Context
+	request          <-chan bool
+	model, last      glass.Model
+	answered, ending string
+	reset            atomic.Bool
+	view             *glass.View
+	minute           int64
+	frame            int
+	src              string
+	orb              string
+	budget           glass.Budget
+	elapsed          time.Duration
+}
+
+var page = &glassPage{model: glass.Model{Demo: glass.Fixtures(time.Now(), 0)}}
+var cadence atomic.Int64
+
+func (*glassPage) Covers() bool           { return true }
+func (*glassPage) Timeout() time.Duration { return 24 * time.Hour }
+func eveScreen(v shared.View) *screens.Screen {
+	if !glassVisible(v) {
+		return nil
+	}
+	return &screens.Screen{View: v, Clear: true, Fixed: true, Build: page.build}
+}
+func (m *management) mount(ctx context.Context) {
+	s := shell.Get()
+	page.ctx = ctx
+	drawer.Get().Add(entry.Entry{Name: func() string { return "EVE" }, Icon: "mdi:home", Open: func() {
+		if s.Top() != page {
+			s.Push(page)
+		}
+	}})
+	unwatch := s.Changed.Listen(func(shared.Change) {
+		visible := glassVisible(s.Top())
+		assistant.GlassVisible.Store(visible)
+		if !visible {
+			page.suspendHouse()
+			if !slices.Contains(s.Views(), shared.View(page)) {
+				page.reset.Store(true)
+				page.daily.radar.Store(false)
+			}
+			announcement.stop()
+		}
+	})
+	unvoice := voice.Shown.Listen(func(turn.Showing) {
+		if assistant.GlassVisible.Load() {
+			s.Redraw()
+		}
+	})
+	go page.daily.run(ctx)
+	if page.feed.Events != nil {
+		go page.monitor(ctx, m)
+	}
+	if primaryGlass && !s.Open() && config.Get().API.Adopted {
+		s.Push(page)
+	}
+	go func() {
+		defer announcement.stop()
+		defer unwatch()
+		defer page.suspendHouse()
+		defer unvoice()
+		defer releaseGlass()
+		defer assistant.GlassVisible.Store(false)
+		ticker := time.NewTimer(250 * time.Millisecond)
+		defer ticker.Stop()
+		var last glass.Model
+		var minute int64
+		var frame int
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-ticker.C:
+				delay := time.Duration(cadence.Load())
+				if delay <= 0 || !assistant.GlassVisible.Load() {
+					delay = 250 * time.Millisecond
+				}
+				ticker.Reset(delay)
+				if !assistant.GlassVisible.Load() {
+					continue
+				}
+				a := m.sample()
+				next := now.Unix()
+				f := 0
+				if delay < 250*time.Millisecond {
+					f = int(now.UnixNano() / int64(delay))
+				} else if cadence.Load() > 0 {
+					f = a.Frame(now)
+				}
+				if last != a || next != minute || frame != f {
+					last, minute, frame = a, next, f
+					s.Redraw()
+				}
+			}
+		}
+	}()
+}
+func (m *management) sample() glass.Model {
+	a := glass.Model{Firmware: layout.Version, Line: snapshot()}
+	if m.client != nil {
+		a.Management = m.client.Snapshot()
+	} else {
+		a.Management.State = terminal.Disabled
+	}
+	muted, known := buttons.Get().State(buttons.MicMute)
+	v := voice.Get()
+	a.Connect(v.Ready(), muted || privacy.Get().MicMuted(), known)
+	if a.Voice && known && !a.Muted {
+		state := voice.State()
+		a.Phase = state.Phase.Label()
+		a.Generation = state.ID
+	}
+	return a
+}
+func (p *glassPage) build(w *gg.Window) gg.View {
+	if p.reset.Swap(false) {
+		p.model.Page = ""
+		p.model.StopVideo()
+		p.model.House.Command = glass.Command{}
+		p.model.UI = glass.SettingsUI{}
+		p.model.Prefs = glass.Preferences{}
+		p.model.Nav = glass.Navigation{}
+		p.model.Tools = glass.Tools{Pending: p.request != nil}
+	}
+	a := labClient().sample()
+	a.Media = p.player.snapshot()
+	a.Launcher = p.model.Launcher
+	if a.Line.ID == "" || a.Line.ID != p.model.Line.ID {
+		p.answered = ""
+		p.ending = ""
+	}
+	a.Tools = p.model.Tools
+	a.Page, a.Reduced = p.model.Page, p.model.Reduced
+	a.Demo, a.FPS = p.model.Demo, p.model.FPS
+	line := a.Line
+	a.Line = p.model.Line
+	a.Nav = p.model.Nav
+	a.House = p.model.House
+	a.Admin = p.model.Admin
+	if !a.Admin.Enabled {
+		a.Admin.Everyday = glass.EverydayFixture()
+	}
+	a.Admin.Enabled = true
+	switch channel := config.Get().Update.Channel; channel {
+	case "stable", "dev":
+		a.Admin.Channel = channel
+	default:
+		a.Admin.Channel = ""
+	}
+	if a.Page == "diagnostics" && a.Admin.At.IsZero() {
+		a.Admin.Metrics = sampleMetrics(glass.Metrics{})
+	}
+	a.HealthTick(time.Now(), p.model.Management.State)
+	if board.Detected() == nil {
+		a.Admin.Hardware = board.Current().Model
+	}
+	if client := labClient().client; client != nil {
+		a.Admin.ShortID, a.Admin.LastSync = client.DisplayInfo()
+	}
+	a.Viewer = p.model.Viewer
+	p.houseMu.Lock()
+	if p.lab == nil {
+		p.lab = house.Fixture()
+		a.LoadLayout(layoutSlot())
+	}
+	if p.unsubscribe == nil {
+		p.unsubscribe = p.lab.Subscribe(p.catalog.Store)
+	}
+	p.houseMu.Unlock()
+	a.House.Catalog = p.catalog.Load()
+	if a.House.Result == "Accepted" {
+		p.lab.Observe(a.House.Request)
+		a.House.Catalog = p.catalog.Load()
+	}
+	a.Observe(line)
+	a.ObserveDay(p.daily.value.Load(), time.Now())
+	a.CheckTask(time.Now())
+	a.Advance(p.lab)
+	a.HouseholdEvents(time.Now())
+	p.bulletins(&a)
+	a.UI = p.model.UI
+	a.Prefs.Enabled = true
+	if !p.model.Prefs.Enabled {
+		a.Reduced = reducedMotion().Get()
+	}
+	if a.Page == "Settings" {
+		loadPreferences(&a)
+		if a.Line.State != "" || a.Day != nil && (a.Day.AlarmRinging || a.Day.TimerRinging) {
+			a.FinishSetting("")
+		}
+	}
+	p.checkSelect(&a)
+	p.daily.radar.Store(a.RadarVisible())
+	if p.request != nil {
+		select {
+		case ok := <-p.request:
+			p.request = nil
+			a.Tools.Pending = false
+			if a.Page == "timers" {
+				if ok {
+					a.Nav = glass.Navigation{}
+					a.Tools.Hint = "Timer requested"
+				} else {
+					a.Tools.Hint = "Timer request failed. Check Home Assistant."
+				}
+			}
+		default:
+		}
+	}
+	a.FPS = p.budget.Adapt(a, p.elapsed)
+	p.elapsed = 0
+	if a.FrameActive() {
+		cadence.Store(int64(a.Interval()))
+	} else {
+		cadence.Store(0)
+	}
+	requested := p.model.FPS
+	width, height := w.WindowSize()
+	a.Portrait = height > width
+	a.SyncVideo(labVideo, true)
+	p.model = a
+	p.model.FPS = requested
+	now := time.Now()
+	if !clock.Get().Valid() {
+		now = time.Time{}
+	}
+	minute, frame := now.Unix()/60, a.Frame(now)
+
+	native := int(width) == glass.W && int(height) == glass.H
+	if p.view == nil || p.last != a || minute != p.minute || frame != p.frame || !gg.HasImage(baseKey) || p.orb != "" && (!native || !gg.HasImage(orbKey)) {
+		started := time.Now()
+		p.upload(a, now, native)
+		p.elapsed = time.Since(started)
+	}
+	content := []gg.View{gg.Image(gg.ImageCfg{Src: p.src, Width: float32(width), Height: float32(height)})}
+	if p.orb != "" {
+		content = append(content, widgets.Placed(ui.Rect{X: orbX, Y: orbY, W: orbW, H: orbH}, gg.Image(gg.ImageCfg{Src: p.orb, Width: orbW, Height: orbH})))
+	}
+	return gg.Column(gg.ContainerCfg{ID: "eve-glass", Sizing: gg.FillFill, Padding: gg.NoPadding,
+		Content: content,
+		OnClick: func(e gg.EventCtx) {
+			if e.Event == nil || width <= 0 || height <= 0 {
+				return
+			}
+			x, y := e.Event.MouseX-e.Layout.Shape.X, e.Event.MouseY-e.Layout.Shape.Y
+			action := p.view.Tap(int(x*float32(p.view.Rect.Dx())/float32(width)), int(y*float32(p.view.Rect.Dy())/float32(height)))
+			if action == "Call settings" && p.model.Page == "intercom" {
+				lock.Get().Gate().Open(func() {
+					if shell.Get().Top() == p && p.model.Page == "intercom" && !p.reset.Load() {
+						p.model.Apply(action)
+						shell.Get().Redraw()
+					}
+				})
+				e.Consume()
+				return
+			}
+			p.receiverSerial++
+			switch effect := p.model.Apply(action); effect {
+			case "local-gate":
+				p.localGate()
+			case "local-metrics":
+				p.model.Admin.Metrics = sampleMetrics(p.model.Admin.Metrics)
+			case "house-save":
+				p.model.SaveLayout(layoutSlot())
+			case "house-refresh":
+				p.lab.Refresh()
+			case "protected-setting":
+				p.protectedSetting()
+			case "player/Mixer", "player/AirPlay", "player/Bluetooth", "player/Output", "player/DIAL", "player/Services":
+				route := effect[len("player/"):]
+				permit := p.receiverPermit(route, time.Now())
+				lock.Get().Gate().Open(func() {
+					if permit(time.Now(), shell.Get().Top() == p) {
+						settings.OpenMedia(route)
+					}
+				})
+			default:
+				if !p.policy(effect) && !p.player.effect(effect, p.model.Media) && !p.dailyEffect(effect) {
+					p.dispatch(effect)
+				}
+			case "Device settings":
+				lock.Get().Gate().Open(settings.Open)
+			case "Stop":
+				voice.Get().CancelVoice()
+			case "Talk":
+				fresh := labClient().sample()
+				if fresh.Known && !fresh.Muted && fresh.Voice && !voice.Get().Turn().Busy() {
+					voice.Get().Start(0)
+				}
+			}
+			e.Consume()
+			e.Window.InvalidateLayout()
+		}})
+}
+
+const (
+	baseKey = "eve/glass"
+	orbKey  = "eve/glass/voice"
+	orbX    = 459
+	orbY    = 95
+	orbW    = 396
+	orbH    = 357
+)
+
+func releaseGlass() { gg.DropImage(orbKey); gg.DropImage(baseKey) }
+
+// The registry owns each published byte slice indefinitely, including
+// across DropImage. Never publish the mutable drawing surface itself.
+func (p *glassPage) upload(a glass.Model, now time.Time, native bool) {
+	minute := now.Unix() / 60
+	partial := native && p.view != nil && a.FrameActive() && a == p.last && minute == p.minute && gg.HasImage(baseKey)
+	if p.view == nil {
+		p.view = new(glass.View)
+	}
+	p.view.Draw(a, now)
+	gg.DropImage(orbKey)
+	p.orb = ""
+	if partial {
+		pixels := make([]byte, orbW*orbH*4)
+		for y := range orbH {
+			at := p.view.PixOffset(orbX, orbY+y)
+			copy(pixels[y*orbW*4:(y+1)*orbW*4], p.view.Pix[at:at+orbW*4])
+		}
+		p.orb = gg.UseImage(orbKey, orbW, orbH, pixels)
+	} else {
+		gg.DropImage(baseKey)
+		p.src = gg.UseImage(baseKey, p.view.Rect.Dx(), p.view.Rect.Dy(), bytes.Clone(p.view.Pix))
+	}
+	p.last, p.minute, p.frame = a, minute, a.Frame(now)
+}
+
+func (p *glassPage) suspendHouse() {
+	p.houseMu.Lock()
+	defer p.houseMu.Unlock()
+	if p.unsubscribe != nil {
+		p.unsubscribe()
+		p.unsubscribe = nil
+	}
+	labVideo.Close(0)
+}
+
+func (p *glassPage) localGate() {
+	id := p.model.Admin.Serial
+	lock.Get().Gate().Open(func() {
+		if p.reset.Load() || shell.Get().Top() != p {
+			return
+		}
+		current := labClient().sample()
+		p.model.Management = current.Management
+		p.model.ResolveTask(id, current.Line.State == "" && !p.reset.Load(), time.Now())
+		p.model.OpenAbout(id, time.Now(), func() bool { return settings.OpenEditor("about", 0) })
+		shell.Get().Redraw()
+	})
+}
+
+// GUI-thread only. Bind a single PIN continuation to the initiating route.
+func (p *glassPage) receiverPermit(route string, now time.Time) func(time.Time, bool) bool {
+	p.receiverSerial++
+	id, nav, until := p.receiverSerial, p.model.Nav, now.Add(45*time.Second)
+	return func(at time.Time, visible bool) bool {
+		if id != p.receiverSerial {
+			return false
+		}
+		p.receiverSerial++
+		m := &p.model
+		return visible && !p.reset.Load() && at.Before(until) && m.Page == "media" && m.Nav == nav && m.Line.State == "" && (m.Day == nil || !m.Day.AlarmRinging && !m.Day.TimerRinging) && m.Media.Allows(route)
+	}
+}

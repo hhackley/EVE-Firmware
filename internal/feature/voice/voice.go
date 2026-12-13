@@ -41,9 +41,12 @@ func build() *Voice {
 	ours := wake.Lib().Ours()
 	slots := wanted(ours, wakeword.Slots)
 
+	wire := &esphome.VoiceSatellite{OnExternalWakeWords: wake.Lib().Answer}
+	deps := dependencies()
+	prepare(&deps)
 	v := &Voice{satellite.New(
-		&esphome.VoiceSatellite{OnExternalWakeWords: wake.Lib().Answer},
-		dependencies(),
+		wire,
+		deps,
 		satellite.Options{
 			Slots:   wakeword.Slots,
 			Initial: slots,
@@ -56,6 +59,7 @@ func build() *Voice {
 	)}
 	slog.Info("wake words", "ours", len(ours), "slots", slots)
 
+	observe(v, wire)
 	wakeword.Requested.Listen(v.Start)
 
 	return v

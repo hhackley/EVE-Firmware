@@ -1,0 +1,325 @@
+package glass
+
+import (
+	"fmt"
+	"image"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Daily is published as an immutable snapshot. Native services own all
+// deadlines, weather caches, persistence and device configuration.
+type Conditions struct {
+	State, Title, Temperature, Feels, Humidity, Wind, Entity, Forecast string
+	WarningID, Warning, Headline, Instruction, Area                    string
+	Alerts                                                             bool
+	Days                                                               [10]ForecastDay
+	DayCount                                                           int
+	Radar                                                              *image.NRGBA
+	Credit, RadarStatus                                                string
+}
+type ForecastDay struct{ Date, Condition, High, Low string }
+type Countdown struct {
+	ID, Name       string
+	Seconds        int
+	Paused, Failed bool
+}
+type Wake struct {
+	ID, Name, Volume, Sound string
+	Hour, Minute, Snooze    int
+	Days                    uint8
+	Enabled                 bool
+	Snoozed                 string
+}
+type Daily struct {
+	Weather                              Conditions
+	Zone, Face                           string
+	ClockValid, Hours24, Connected       bool
+	Times                                [24]Countdown
+	Count                                int
+	Alarms                               [24]Wake
+	AlarmCount                           int
+	Upcoming                             string
+	Ring                                 Wake
+	AlarmRinging, TimerRinging           bool
+	TimerName, TimerKey                  string
+	MessageID, MessageTitle, MessageBody string
+	MessageUrgent                        bool
+}
+type Tools struct {
+	ReturnPage      string
+	ReturnNav       Navigation
+	ReturnHome      bool
+	Inbox           Demo
+	NextID          uint32
+	Duration        int
+	Draft, Original Wake
+	Timer           Countdown
+	Hint            string
+	Pending         bool
+	FromHome        bool
+	SelectedNotice  string
+}
+
+func dailyPage(s string) bool {
+	switch s {
+	case "weather", "clock", "timers", "alarms", "Notifications":
+		return true
+	}
+	return false
+}
+
+func (m *Model) ringing() bool  { return m.Day != nil && (m.Day.TimerRinging || m.Day.AlarmRinging) }
+func (m *Model) alerting() bool { return m.ringing() && !m.Line.busy() }
+func (m *Model) showDay(page string) {
+	if page == "Notifications" && m.Page != "Notifications" {
+		m.Tools.ReturnPage = m.Page
+		m.Tools.ReturnNav = m.Nav
+		m.Tools.ReturnHome = m.Tools.FromHome
+	}
+	m.Tools.FromHome = m.Page == ""
+	m.Page = page
+	m.Nav = Navigation{}
+	m.Tools.Hint = ""
+	m.Tools.SelectedNotice = ""
+}
+func (m *Model) ObserveDay(d *Daily, now time.Time) {
+	if d != nil && m.Day != nil && d.Weather.WarningID != m.Day.Weather.WarningID && m.Nav.route() == "Warning" {
+		m.Nav.Offset = 0
+		m.Nav.Sheet = ""
+	}
+	m.Day = d
+	if d == nil {
+		return
+	}
+	m.syncEvent(now, "System", d.MessageID, d.MessageTitle, d.MessageBody, choose(d.MessageUrgent, urgent, banner))
+	m.syncEvent(now, "Weather", d.Weather.WarningID, d.Weather.Warning, d.Weather.Headline, urgent)
+	m.syncEvent(now, "Timers", choose(d.TimerRinging, "timer/"+d.TimerKey, ""), "Timer complete", d.TimerName, urgent)
+	m.syncEvent(now, "Alarms", choose(d.AlarmRinging, "alarm/"+d.Ring.ID, ""), "Alarm ringing", d.Ring.Name, urgent)
+	if m.alerting() {
+		m.Nav.Sheet = ""
+	}
+}
+func (m Model) localTime(now time.Time) (string, string) {
+	if now.IsZero() || !m.Day.ClockValid {
+		return "--:--", "Waiting for clock"
+	}
+	return now.Format(choose(m.Day.Hours24, "15:04", "3:04 PM")), now.Format("Monday, January 2")
+}
+func (a Wake) Clock(h24 bool) string {
+	return time.Date(2000, 1, 1, a.Hour, a.Minute, 0, 0, time.UTC).Format(choose(h24, "15:04", "3:04 PM"))
+}
+
+var weekday = []string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
+
+func (a Wake) Repeat() string {
+	if a.Days == 0 {
+		return "Once"
+	}
+	if a.Days == 127 {
+		return "Every day"
+	}
+	var names []string
+	for i, n := range weekday {
+		if a.Days&(1<<i) != 0 {
+			names = append(names, n)
+		}
+	}
+	return strings.Join(names, " ")
+}
+func duration(s int) string { return fmt.Sprintf("%02d:%02d:%02d", s/3600, s/60%60, s%60) }
+func (m *Model) dailyAction(a string) string {
+	d, t, n := m.Day, &m.Tools, &m.Nav
+	if d == nil {
+		return ""
+	}
+	if m.alerting() {
+		switch a {
+		case "Dismiss alarm", "Snooze", "Stop timers":
+			return a
+		}
+		return ""
+	}
+	if n.Sheet != "" {
+		sheet := n.Sheet
+		n.Sheet = ""
+		if a == "Confirm" {
+			return sheet
+		}
+		return ""
+	}
+	t.Hint = ""
+	if m.Page == "Notifications" && m.Bulletins.Health != "" {
+		switch a {
+		case "Quiet hours", "Delivery", "History":
+			n.push(a)
+			return ""
+		}
+		if strings.HasPrefix(a, "policy/") {
+			return a
+		}
+	}
+	switch a {
+	case "Back":
+		if n.Depth > 0 {
+			n.pop()
+		} else if m.Page == "Notifications" {
+			m.Page = t.ReturnPage
+			m.Nav = t.ReturnNav
+			t.FromHome = t.ReturnHome
+		} else {
+			m.Page = choose(t.FromHome, "", "Apps")
+			m.Nav = Navigation{}
+		}
+	case "Home", "Apps":
+		m.Page = choose(a == "Home", "", a)
+		m.Nav = Navigation{}
+	case "Daily forecast", "Radar", "Weather settings", "Warning", "Clock settings", "Repeat":
+		n.push(a)
+	case "New timer":
+		t.Duration = 300
+		n.push(a)
+	case "New alarm":
+		t.Original = Wake{}
+		t.Draft = Wake{Hour: 7, Snooze: 9, Enabled: true, Volume: "gentle", Sound: "timer"}
+		n.push(a)
+	case "Hour +", "Hour -", "Minute +", "Minute -", "Second +", "Second -":
+		step := choose(strings.HasSuffix(a, "+"), 1, -1)
+		if m.Page == "timers" {
+			unit := 1
+			if strings.HasPrefix(a, "Hour") {
+				unit = 3600
+			} else if strings.HasPrefix(a, "Minute") {
+				unit = 60
+			}
+			t.Duration = min(86399, max(0, t.Duration+step*unit))
+		} else if strings.HasPrefix(a, "Hour") {
+			t.Draft.Hour = (t.Draft.Hour + step + 24) % 24
+		} else {
+			t.Draft.Minute = (t.Draft.Minute + step + 60) % 60
+		}
+	case "Volume":
+		t.Draft.Volume = map[string]string{"gentle": "static", "static": "silent", "silent": "gentle"}[t.Draft.Volume]
+	case "Snooze length":
+		t.Draft.Snooze = map[int]int{0: 5, 5: 9, 9: 10, 10: 15, 15: 0}[t.Draft.Snooze]
+	case "Enabled":
+		t.Draft.Enabled = !t.Draft.Enabled
+	case "Cancel timer", "Delete alarm", "Dismiss warning":
+		n.Sheet = a
+		if a == "Dismiss warning" {
+			n.Selected = d.Weather.WarningID
+		}
+	case "Start timer":
+		if !t.Pending && t.Duration > 0 && d.Connected {
+			t.Pending = true
+			return a
+		}
+	case "Pause", "Resume", "Toggle alarm", "Save alarm", "Time format", "Weather alerts", "Weather entity", "Forecast entity", "Weather display", "Saver weather", "Time zone", "Clock face", "Idle display", "Alert sounds", "Alarm options", "Timer options", "Radar options", "Refresh weather":
+		return a
+	case "More text":
+		n.Offset++
+	case "Prior text":
+		n.Offset = max(0, n.Offset-1)
+	case "Earlier":
+		n.Offset = max(0, n.Offset-4)
+	case "More":
+		n.Offset += 4
+	default:
+		op, value, ok := strings.Cut(a, "/")
+		if !ok {
+			return ""
+		}
+		i, err := strconv.Atoi(value)
+		if err == nil && i >= 0 {
+			switch op {
+			case "day":
+				if i < 7 {
+					t.Draft.Days ^= 1 << i
+				}
+			case "timer":
+				if i < d.Count {
+					t.Timer = d.Times[i]
+					n.push("Timer")
+				}
+			case "alarm", "enable":
+				if i < d.AlarmCount {
+					t.Draft = d.Alarms[i]
+					t.Original = t.Draft
+					if op == "enable" {
+						return "Toggle alarm"
+					}
+					n.push("Edit alarm")
+				}
+			case "preset":
+				if i > 0 && i <= 86400 {
+					t.Duration = i
+				}
+			}
+		}
+		if m.Page == "Notifications" {
+			for j := 0; j < t.Inbox.count; j++ {
+				item := &t.Inbox.items[j]
+				if value != item.id() {
+					continue
+				}
+				switch op {
+				case "View":
+					item.viewed = true
+					t.SelectedNotice = value
+					n.push("Details")
+				case "Ack":
+					if item.pending() {
+						item.acknowledged = true
+						item.viewed = true
+					}
+				case "Dismiss":
+					if item.pending() {
+						item.dismissed = true
+					}
+				}
+				break
+			}
+		}
+	}
+	return ""
+}
+
+func (m *Model) syncEvent(now time.Time, source, id, title, body string, k mode) {
+	t := &m.Tools
+	// Acknowledgment and dismissal only change the local record. Native
+	// conditions resolve independently, even after the card is dismissed.
+
+	q := &t.Inbox
+	found := false
+	for i := 0; i < q.count; i++ {
+		n := &q.items[i]
+		if n.source != source || n.resolved {
+			continue
+		}
+		if id != "" && n.nativeID == id {
+			n.title = title
+			n.body = body
+			found = true
+			continue
+		}
+		n.resolved = true
+	}
+	if id == "" || found {
+		return
+	}
+	t.NextID++
+	if q.count < len(q.items) {
+		q.count++
+	} else {
+		// Evict history before a still-active condition.
+		for i := q.count - 1; i >= 0; i-- {
+			if q.items[i].resolved {
+				copy(q.items[i:], q.items[i+1:])
+				break
+			}
+		}
+	}
+	copy(q.items[1:q.count], q.items[:q.count-1])
+	q.items[0] = notice{source: source, key: t.NextID, occurrence: 1, title: title, body: body, kind: k, at: now, nativeID: id}
+}

@@ -39,9 +39,9 @@ func Get() *sharedcall.Calls {
 			Client:   discovery.Client(),
 			Privacy:  privacy.Get(),
 			Media:    media.Get(),
-			Sound:    device{},
+			Sound:    callSound{},
 			Tones:    tones.Get(),
-			Stage:    callview.NewStage(shell.Get()),
+			Stage:    callStage(callview.NewStage(shell.Get())),
 			Video: callvideo.New(callvideo.Dependencies{
 				Display: display.Get(),
 				Camera:  callvideo.NewCamera(livecam.Get().Sessions(), livecam.Get().Profile()),

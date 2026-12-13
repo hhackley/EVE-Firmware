@@ -1,3 +1,5 @@
+//go:build !eve_synthetic
+
 package rtspd
 
 import (

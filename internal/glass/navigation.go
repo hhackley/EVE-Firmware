@@ -1,0 +1,325 @@
+package glass
+
+import "strconv"
+
+// Navigation stays on the GUI thread. A system event suspends, rather than
+// replaces, the underlying route. Only compiled applications can own taps.
+type Navigation struct {
+	Stack                   [8]string
+	Offsets                 [8]int
+	Depth                   int
+	Sheet, Selected, Result string
+	Offset                  int
+}
+
+func (n *Navigation) push(route string) {
+	if n.Depth < len(n.Stack) {
+		n.Offsets[n.Depth] = n.Offset
+		n.Stack[n.Depth] = route
+		n.Depth++
+		n.Offset = 0
+	}
+}
+func (n *Navigation) route() string {
+	if n.Depth > 0 {
+		return n.Stack[n.Depth-1]
+	}
+	return ""
+}
+func (n *Navigation) pop() {
+	if n.Depth > 0 {
+		n.Depth--
+		n.Stack[n.Depth] = ""
+		n.Offset = n.Offsets[n.Depth]
+	}
+}
+
+type application struct {
+	id, title string
+	available func(Model) bool
+	draw      func(*View, Model)
+	apply     func(*Model, string) string
+}
+
+var applications = []application{
+	{"everyday", "Everyday apps", adminEnabled, (*View).household, (*Model).utilityAction},
+	{"diagnostics", "Diagnostics", adminEnabled, (*View).household, (*Model).adminAction},
+	{"admin", "Administration", adminEnabled, (*View).household, (*Model).adminAction},
+	{"cameras", "Cameras", func(m Model) bool { return m.Viewer.Source != nil }, (*View).household, (*Model).cameraAction},
+	{"house", "Smart home", houseEnabled, (*View).household, (*Model).houseAction},
+	{"media", "Media", func(m Model) bool { return m.Media.Enabled }, (*View).media, (*Model).mediaAction},
+
+	{"intercom", "Intercom", func(m Model) bool { return m.Line.Enabled }, (*View).intercom, (*Model).intercomAction},
+	{"weather", "Weather", dayEnabled, (*View).daily, (*Model).dailyAction},
+	{"clock", "Clock", dayEnabled, (*View).daily, (*Model).dailyAction},
+	{"timers", "Timers", dayEnabled, (*View).daily, (*Model).dailyAction},
+	{"alarms", "Alarms", dayEnabled, (*View).daily, (*Model).dailyAction},
+}
+
+func (m *Model) applicationAction(a string) (string, bool) {
+	if m.Line.busy() || m.Nav.Result != "" {
+		return m.intercomAction(a), true
+	}
+	if m.Day != nil {
+		if m.alerting() {
+			return m.dailyAction(a), true
+		}
+		if a == "Announcements" {
+			m.showDay("Notifications")
+			m.Nav.push(a)
+			return "", true
+		}
+		if a == "Notifications" || m.Page == "" && dailyPage(a) {
+			m.showDay(a)
+			return "", true
+		}
+		if dailyPage(m.Page) {
+			return m.dailyAction(a), true
+		}
+	}
+	if m.Prefs.Enabled {
+		if m.Page == "Settings" {
+			return m.prefAction(a), true
+		}
+		if a == "Settings" && (m.Page == "" || m.Page == "Apps" || m.Page == "System" || m.Page == "Conversation" || m.Page == "Enrollment" || m.Page == "Recovery" || m.Page == "Microphone") {
+			m.Page = "Settings"
+			m.Nav = Navigation{}
+			m.UI = SettingsUI{}
+			return "", true
+		}
+	}
+	if m.Page == "Apps" {
+		if houseEnabled(*m) && (a == "lights" || a == "climate") {
+			m.Nav = Navigation{}
+			m.Page = "house"
+			m.Nav.push(choose(a == "lights", "Lighting", "Climate"))
+			return "", true
+		}
+		if m.Media.Provider(a) >= 0 {
+			return "stream/" + a, true
+		}
+		switch a {
+		case "More apps":
+			if (m.Launcher+1)*12 < len(m.tiles()) {
+				m.Launcher++
+			}
+			return "", true
+		case "Earlier apps":
+			m.Launcher = max(0, m.Launcher-1)
+			return "", true
+		}
+	}
+	for _, app := range applications {
+		if (m.Page == "Apps" || m.Page == "" && (a == "media" || a == "house")) && a == app.id && app.available(*m) {
+			if dailyPage(a) {
+				m.showDay(a)
+			} else {
+				m.Page = a
+				m.Nav = Navigation{}
+			}
+			return "", true
+		}
+		if m.Page == app.id {
+			if a == "Home" || a == "Apps" || a == "Back" && m.Nav.Depth == 0 && m.Nav.Sheet == "" {
+				m.Nav = Navigation{}
+				m.Page = "Apps"
+				if a == "Home" {
+					m.Page = ""
+				}
+				return "", true
+			}
+			if app.available(*m) {
+				return app.apply(m, a), true
+			}
+			return "", true
+		}
+	}
+	return "", false
+}
+
+type Room struct {
+	ID, Name                             string
+	Available, Video, Broadcast, Allowed bool
+}
+type Line struct {
+	Enabled, Loading, Camera, Incoming, Auto, SelectedOnly, AutoVideo, PauseWake, Broadcasts bool
+	Rooms                                                                                    [32]Room
+	Count, Volume, Seconds                                                                   int
+	ID, Name, State, Notice                                                                  string
+	Video, CameraOff, Muted, RemoteMuted, RemoteOff, Reconnecting                            bool
+}
+
+func (l Line) busy() bool { return l.State != "" }
+func (l Line) Room(id string) Room {
+	for _, r := range l.Rooms[:l.Count] {
+		if r.ID == id {
+			return r
+		}
+	}
+	return Room{}
+}
+func (m *Model) Observe(l Line) {
+	if m.Nav.Sheet == "Record" && (l.Rooms != m.Line.Rooms || l.Count != m.Line.Count) {
+		m.Nav.Sheet = ""
+		m.Nav.Result = "Rooms changed. Please retry"
+	}
+	if l.busy() {
+		m.Nav.Result = ""
+		m.Nav.Sheet = ""
+	} else if m.Line.busy() {
+		m.Nav.Result = "Call ended"
+		if m.Line.State == "calling" {
+			m.Nav.Result = "Call did not connect"
+		}
+		if m.Line.ID == "" && l.Notice != "" {
+			m.Nav.Result = l.Notice
+		}
+	}
+	m.Line = l
+}
+func (m *Model) intercomAction(a string) string {
+	n := &m.Nav
+	if n.Result != "" {
+		if a == "Done" {
+			n.Result = ""
+		}
+		return ""
+	}
+	if m.Line.busy() {
+		switch a {
+		case "Answer audio", "Answer video", "End", "Mute", "Camera", "Louder", "Quieter", "Send", "Discard":
+			return a
+		}
+		return ""
+	}
+	if n.Sheet == "Devices" {
+		n.Sheet = ""
+		if a == "Sync" || a == "Trust" {
+			return a
+		}
+		return ""
+	}
+	if n.Sheet != "" {
+		if a == "Confirm" {
+			effect := n.Sheet
+			n.Sheet = ""
+			return effect
+		}
+		if a == "Back" {
+			n.Sheet = ""
+		}
+		return ""
+	}
+	switch a {
+	case "Back":
+		n.pop()
+	case "Rooms", "Broadcast", "Call settings", "Auto-answer", "Allowed rooms":
+		n.push(a)
+	case "More":
+		if n.Offset+4 < m.Line.Count {
+			n.Offset += 4
+		}
+	case "Earlier":
+		n.Offset = max(0, n.Offset-4)
+	case "Audio call", "Video call", "Advanced", "Sync":
+		return a
+	case "Devices", "Record", "Incoming", "Automatic", "Audience", "Wake", "Receive", "Auto camera":
+		n.Sheet = a
+	default:
+		for i, r := range m.Line.Rooms[:m.Line.Count] {
+			if a == "room"+strconv.Itoa(i) {
+				n.Selected = r.ID
+				switch n.route() {
+				case "Broadcast":
+					if r.Broadcast && r.Available {
+						n.Sheet = "Record"
+					}
+				case "Allowed rooms":
+					if r.Available {
+						n.Sheet = "Permission"
+					}
+				default:
+					n.push("Recipient")
+				}
+				break
+			}
+		}
+		if a == "All rooms" {
+			n.Selected = ""
+			n.Sheet = "Record"
+		}
+	}
+	return ""
+}
+
+type tile struct {
+	id, name, icon, status string
+	enabled                bool
+}
+
+func (m Model) tiles() []tile {
+	var items []tile
+	if m.Prefs.Enabled {
+		items = append(items, tile{"Settings", "Settings", "Settings", "Device", true})
+	}
+	for _, a := range applications {
+		if a.available(m) {
+			icon := map[string]string{"everyday": "date", "diagnostics": "lens", "admin": "Settings", "cameras": "lens", "house": "bulb", "media": "note", "intercom": "wave", "weather": "cloud", "clock": "clock", "timers": "timer", "alarms": "bell"}[a.id]
+			status := "Available"
+			if a.id == "house" || a.id == "cameras" || a.id == "everyday" {
+				status = "Simulation"
+			}
+			if a.id == "weather" {
+				status = m.Day.Weather.Temperature
+				if status == "" {
+					status = m.Day.Weather.State
+				}
+			}
+			if a.id == "timers" && !m.Day.Connected {
+				status = "Offline"
+			}
+			items = append(items, tile{a.id, a.title, icon, status, true})
+		}
+	}
+	for i, p := range providers {
+		if m.Media.Enabled && m.Media.Providers[i] {
+			items = append(items, tile{"Open " + p, p, "note", "Native app", true})
+		}
+	}
+	for _, a := range registry {
+		if adminEnabled(m) && a.id == "calendar" {
+			continue
+		}
+		if a.id == "music" && m.Media.Enabled {
+			continue
+		}
+		if m.Day != nil && a.id == "weather" {
+			continue
+		}
+		enabled := a.demo && m.Demo.Enabled
+		if houseEnabled(m) && (a.id == "lights" || a.id == "climate") {
+			items = append(items, tile{a.id, a.name, a.icon, "Simulation", true})
+			continue
+		}
+		status := "Unavailable"
+		if enabled {
+			status = choose(m.Demo.Stale, "Stale", "Demo")
+		}
+		items = append(items, tile{a.id, a.name, a.icon, status, enabled})
+	}
+	for _, id := range m.House.Apps {
+		if id == "" {
+			continue
+		}
+		for i, a := range items {
+			if a.id == id && a.enabled {
+				copy(items[1:i+1], items[:i])
+				items[0] = a
+				break
+			}
+		}
+	}
+	return items
+}
+
+func dayEnabled(m Model) bool { return m.Day != nil }

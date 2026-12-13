@@ -1,0 +1,199 @@
+# EVE 0.5 D–E implementation and review
+
+Based on ygelfand/LANovo b1e0ab8 on feature/v0.5.0-eve-terminals.
+Keep LICENSE, upstream attribution, notices, build scripts, native dependencies
+and matching source available. Before distribution or network use provide
+remote users a prominent corresponding-source offer for the modified version.
+No publication or deployment has occurred.
+
+## Lab boundary
+
+No EVE management service or EVE drawer entry is enabled by an ordinary build.
+The eve_synthetic build tag joins internal/terminal and internal/glass through
+internal/feature/gui. Use exclusively with synthetic registrations and isolated
+mock voice infrastructure. The marker below is an operator interlock, without
+attestation. There is no way to distinguish a household backend cryptographically.
+Household enrollment is blocked pending a separately approved storage solution.
+LANovo runs as root (internal/parts/lanovod.rc). internal/layout documents
+unencrypted /data. Root, recovery, backups and flash access can expose or
+replace everything. Deletion cannot guarantee physical erasure.
+
+Provision out of band on a trusted, stopped lab unit only after pilot approval.
+Use root-controlled ancestors, a dedicated 0700 /data/misc/eve-lab, and
+root-owned single-link 0600 regular files ca.pem and lab.json. Keep these
+outside LANovo settings, logging, image payloads, backups and diagnostics.
+The JSON object takes exactly synthetic (true), terminal_id (canonical
+lowercase UUID) and origin (https://PRIVATE_IP:PORT with explicit port, no
+path). Use an independent protected CA bundle, IP SAN certificate and verified
+time. The LANovo clock plausibility signal does not establish trusted time.
+Allow only the three Core POST routes at approved private ingress. No ingress
+was configured. Recheck time, ACLs, SELinux, directory sync, locking and log
+redaction on target. No hardware-backed storage is assumed.
+
+The separate cmd/eve-lab utility accepts enroll with a single short-lived
+grant through a private pipe on stdin only. Use secure delivery from the
+Core operator, never command arguments, terminal echo, traces or history.
+Stop the daemon first. The utility reserves authority exclusively before
+sending. After any uncertain outcome revoke server-side, stop the client,
+run the utility with reset-local, rotate for a new grant, and enroll again.
+Never replay. Reset removes authority, cache and abandoned pending files.
+It does not revoke Core authority. Disabled registrations require new
+registration. Repeat reset and fresh issuance after recovery or origin,
+CA or UUID changes. Never copy credentials across devices.
+
+The daemon loads one credential and validated settings under an exclusive
+directory lock. Files use a SHA-256 scope fingerprint of UUID, origin and CA
+to prevent accidental reuse. This is not a MAC. Temp file sync, rename and
+directory sync protect replacement. A crash can leave private pending files.
+401/403 stop the loop and replace authority with a rejection marker, falling
+back to unlink on write failure. Storage failure still requires isolation and
+operator intervention before restart. A 401 can also mean closed admission.
+409 stops as incompatible. Invalid JSON, schema, stale settings or TLS
+verification failure require correction. A higher schema is incompatible.
+
+HTTPS uses explicit roots only, TLS 1.2 minimum, no proxy or redirect, one
+request at a time, 3 s dial and TLS handshake limits, 10 s total and 8 KiB
+body and header limits. Full configuration is fetched before first heartbeat,
+again after outages and on higher revision. Identical settings avoid writes.
+Same revision mutations and rollback fail closed. Reset after witnessed restore.
+Interval defaults to 30 s under Core v1, with validated 15–300 s scheduling
+after completion. Transient retries use jitter from 2–4 s to 150–300 s and
+honor numeric Retry-After up to 300 s. No enrollment retry. Unknown switch
+or implausible clock suppresses network work. Heartbeat uses actual switch,
+build version, process-relative uptime and revision. Health stays unknown
+where no verified probe exists. No audio, text, human grant or HA credentials.
+Config cannot change trust, network, code, wake words or follow-up. Brightness
+and dim durations are validated and cached but local controls retain precedence.
+
+## Screen and checks
+
+Open EVE from the native drawer in the lab build. Preserve existing boot,
+idle, lock, device settings and rollback screens. The EVE settings route calls
+the existing lock gate. HA subscription and current turn phase are sampled
+separately from Core. Shown triggers redraw only. Lab presentation drops text
+and suppresses the normal assistant overlay while EVE is topmost. Tap the
+microphone to start slot zero, Stop cancels the turn directly. The mute guide
+uses the hardware slider. Validate actual capture cutoff and pipeline mapping
+before pilot. Replying is a pipeline phase. Speaker.Playing is a shared output
+anchor and cannot prove assistant audibility. Speaking and private confirmation
+are currently model inputs for tests. No new action path or session logic.
+The design, measurements and PNGs are in the sibling Core docs/design tree.
+
+From this checkout with Go 1.27.0 on PATH and a private writable cache:
+
+```sh
+export GOPROXY=off GOTOOLCHAIN=local
+go test -race -count=1 ./internal/terminal ./internal/glass
+go vet ./internal/terminal ./internal/glass ./cmd/eve-preview
+go vet -tags eve_synthetic ./cmd/eve-lab
+go test -bench . -benchmem ./internal/glass
+out=$(mktemp -d)
+go build -o "$out/preview" ./cmd/eve-preview
+(cd "$out" && ./preview)
+export GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0
+go test -c -o "$out/terminal.arm" ./internal/terminal
+go test -c -o "$out/glass.arm" ./internal/glass
+go build -tags eve_synthetic -o "$out/lab.arm" ./cmd/eve-lab
+```
+
+## Proposed Stage G isolation only
+
+Use fresh disposable Linux amd64 builders with identical pinned base digest,
+paths, Go 1.27.0, make, host C/C++ tools and CI NDK 30.0.16248370 mounted
+at /ndk. Prepare a reviewed module cache against go.sum in a separately
+authorized fetch step. Include libcountertop v0.1.1-0.20261208182750-61a2eb9aba8b.
+Use offline unprivileged source copies at /src, with no host devices, secrets,
+Docker socket or networking. First use unmodified b1e0ab8, then the reviewed
+snapshot including new files. Record actual source digest separately. Run
+twice per input with the same metadata and compare hashes. Use TAGS empty
+on baseline and eve_synthetic only for the lab snapshot.
+
+```sh
+cd /src
+export ANDROID_NDK_HOME=/ndk GOTOOLCHAIN=local GOPROXY=off GOMODCACHE=/modules
+export GOFLAGS='-trimpath -buildvcs=false' TZ=UTC SOURCE_DATE_EPOCH=1797033600
+go mod verify
+go test ./...
+make BOARD=penghu test-native
+# Lab copy only
+go test -tags eve_synthetic ./internal/feature/gui ./internal/feature/assistant
+# Set TAGS to empty for the unmodified baseline
+make BOARD=penghu TAGS=eve_synthetic VERSION=0.0.13-lab GIT_COMMIT=b1e0ab8-lab BUILD_DATE=2026-12-12T00:00:00Z PACK= dist
+sha256sum bin/lanovod bin/lanovo
+```
+
+Make selects Android API 27, builds SurfaceFlinger, camera/shim, ASR, Pryon
+and AirPlay helpers, embeds them into Linux ARMv7 lanovod and embeds that
+payload in the host CLI. No UPX, release, manifest upload or install step.
+Before any single-device synthetic pilot verify exact board, independent
+recovery image and hashes, data handling, restore procedure and flash approval.
+
+## Stage E2 · lab only
+
+The administrator approved the D–E visual direction. The E2 additions remain
+under review. No changes to terminal authority or the HA transport. Only the
+eve_synthetic adapter and host harness opt into the demo model. No app data
+is loaded from disk or the network. The synthetic badge stays visible on
+the lab view. Fixture timestamps, online status, activity, percentages and
+resolution belong exclusively to the demo.
+
+Use the bell to load three events or Settings to reload and toggle simulated
+app connectivity. Tap the clock notification body for its app and the count
+for the center. Tap the source in the center to open the same app. The Apps
+tab lists ten built-in tiles. Litter-Robot offers Simulate empty while the
+demo is online. This is a local fixture transition. Cycle unavailable has
+no action. Back preserves the source page. Settings retains guarded device
+settings, System, enrollment, recovery and motion controls. Stop voice is
+available during interaction on secondary pages. Application routes cannot
+start the voice pipeline.
+
+internal/glass/apps.go contains the trusted app table, notification collection,
+navigation, result timing and frame budget. widgets.go holds reusable native
+cards, icons, indicators, actions and page layouts. View.Draw owns one
+reusable RGBA buffer on the GUI thread. The renderer expects synchronous
+consumption before reuse. Verify go-gui texture ownership, native touch
+and cancellation on the tagged build. Warm phase updates redraw the orb
+region. Adaptive 4/15/30 Hz requests use one timer and fall back after
+three expensive draws. Reduced motion and static indicator suppress voice
+animation. Playback, confirmation and success remain test inputs. No
+amplitude or shared playback claims. Fixture event time governs banners.
+Production ingestion is absent.
+
+Use the Go commands above for tests, benchmarks and previews. The harness
+now writes 31 full screens, OrbStates.png and Voice.gif into its working
+directory. Published-to-workspace evidence lives under the sibling Core
+docs/design/previews/E2. See docs/design/DESIGN_SYSTEM.md for measurements.
+Future F validation must check tagged compilation and actual phase delivery.
+Future G requires the isolated toolchain, recovery checks and explicit pilot
+approval. Both stages remain outside this change.
+
+## Stage F · host review
+
+The earlier E2 integration notes are historical. The tagged Go runtime now compiles for host tests and ARMv7 component tests. Full distribution and device testing remain pending. See the sibling Core docs/design/EVE_VOICE.md and docs/STAGE_G_BUILD.md for source mapping, timing tables, security limits, pilot procedure and proposed offline recipe.
+
+In eve_synthetic, Voice.Start and Heard share internal/interaction admission. Busy, unknown mute, muted, unready and voice-restricted starts fail closed. The first captured speech frame enables Listening. HA processing and TTS lead to Thinking and Replying. Only a generation-owned mixer period crossing device progress enables Speaking. Shared output cannot promote speech. Completion uses claim drain. This is software evidence. No acoustic verification. Interrupt or Glass Stop cancels through the actor. Missing transport boundaries can require reconnect. Real follow-up stays off regardless of slot settings. Only isolated NewSimulation tests enable an 8–10 s continuation. The single-turn guest model is unchanged.
+
+The GUI publishes immutable full and orb-only snapshots. The shell drawer remains the default entry. The extra eve_glass_primary tag prepares an opt-in for a later adopted-device pilot. Keep it off pending lock, recovery, screen and GPU checks. Neither tag authorizes deployment or enrollment. Earlier standalone rendering tests exclude GUI registry allocation.
+
+From the firmware root with Go 1.27.0, verified dependency sources, writable private caches and test loopback available, repeat the focused checks with
+
+```sh
+set -eu
+export GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=readonly
+set -- ./internal/interaction ./internal/glass ./internal/feature/voice ./internal/feature/gui ./internal/hardware/speaker
+go test -race -count=1 -tags eve_synthetic "$@"
+go test -race -count=1 ./internal/terminal
+go vet -tags eve_synthetic "$@" ./internal/terminal ./cmd/eve-lab
+go test ./internal/feature/voice ./internal/feature/gui ./internal/hardware/speaker
+go test -tags eve_synthetic,eve_glass_primary ./internal/feature/gui
+go test -v -count=1 -run TestScriptedLatency ./internal/interaction
+go test -tags eve_synthetic -run '^$' -bench 'Benchmark(Reuse|RegistryTick)' -benchmem ./internal/glass ./internal/feature/gui
+out=$(mktemp -d)
+export GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0
+for pkg in "$@" ./internal/terminal
+do
+  go test -c -tags eve_synthetic -o "$out/$(basename "$pkg").test" "$pkg"
+done
+go build -tags eve_synthetic -o "$out/eve-lab" ./cmd/eve-lab
+file "$out"/*
+```

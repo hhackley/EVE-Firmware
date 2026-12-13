@@ -91,6 +91,10 @@ func uiSize() string {
 }
 
 func networkPage() *sharedshell.Page {
+	return connectionPage(&sharedsettings.WebAccess{Admin: frontend.Get(), Certificate: certs.Get()})
+}
+
+func connectionPage(web *sharedsettings.WebAccess) *sharedshell.Page {
 	return sharedsettings.NetworkPage(func() sharedsettings.NetworkState {
 		c := sharedsettings.NetworkState{
 			SSID:    wifi.Get().Network(),
@@ -105,10 +109,7 @@ func networkPage() *sharedshell.Page {
 		}
 		return c
 	}, network.Get().SetVerify, network.Get().SetViaHome,
-		sharedsettings.NewWifiPages(network.Get().Wifi(), shell.Get()), &sharedsettings.WebAccess{
-			Admin:       frontend.Get(),
-			Certificate: certs.Get(),
-		}, shell.Get())
+		sharedsettings.NewWifiPages(network.Get().Wifi(), shell.Get()), web, shell.Get())
 }
 
 func callsPage() *sharedshell.Page { return callPages().Calls() }
@@ -124,7 +125,7 @@ func airplayPage() *sharedshell.Page {
 func featuresPage() *sharedshell.Page {
 	return sharedsettings.FeaturesPage(func() []sharedsettings.Feature {
 		c := config.Get()
-		return []sharedsettings.Feature{
+		features := []sharedsettings.Feature{
 			{Key: "features.sendspin", On: c.Sendspin.Enabled, Set: sendspin.Get().SetEnabled},
 			{Key: "features.cast", On: c.Cast.Receiver, Set: chromecast.Get().SetReceiver},
 			{Key: "features.dial", Page: func() sharedshell.View { return dialPage() }},
@@ -143,7 +144,6 @@ func featuresPage() *sharedshell.Page {
 					return sharedsettings.NewBluetoothOutPage(a2dp.Get(), shell.Get()).Page()
 				},
 			},
-			{Key: "features.rtsp", Page: func() sharedshell.View { return streamPage() }},
 			{
 				Key: "features.mealie",
 				Page: func() sharedshell.View {
@@ -169,6 +169,7 @@ func featuresPage() *sharedshell.Page {
 				},
 			},
 		}
+		return appendStreaming(features)
 	}, shell.Get().Push)
 }
 

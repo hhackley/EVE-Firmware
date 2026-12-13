@@ -218,3 +218,7 @@ make install-lanovod   # build, install, and restart it on a connected display
 ## License
 
 AGPL-3.0. See [LICENSE](LICENSE).
+
+## EVE lab development
+
+See [D–E implementation and isolated build notes](EVE.md).
