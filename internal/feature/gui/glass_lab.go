@@ -62,6 +62,7 @@ type glassPage struct {
 	daily            dailySource
 	ctx              context.Context
 	request          <-chan bool
+	requestDraft     uint64
 	model, last      glass.Model
 	answered, ending string
 	reset            atomic.Bool
@@ -193,7 +194,7 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 		p.model.UI = glass.SettingsUI{}
 		p.model.Prefs = glass.Preferences{}
 		p.model.Nav = glass.Navigation{}
-		p.model.Tools = glass.Tools{Pending: p.request != nil}
+		p.model.Tools = glass.Tools{Pending: p.request != nil, TimerDraft: p.model.Tools.TimerDraft + 1}
 	}
 	a := labClient().sample()
 	a.Media = p.player.sampleMedia(p.model.Page == "media" && p.model.Nav.Depth == 0)
@@ -276,7 +277,7 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 		case ok := <-p.request:
 			p.request = nil
 			a.Tools.Pending = false
-			if a.Page == "timers" {
+			if a.CreatingTimer(p.requestDraft) {
 				if ok {
 					a.Nav = glass.Navigation{}
 					a.Tools.Hint = "Timer requested"
@@ -325,6 +326,7 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 		r := glass.AnimationBounds(a.Portrait)
 		content = append(content, widgets.Placed(ui.Rect{X: r.Min.X, Y: r.Min.Y, W: orbW, H: orbH}, gg.Image(gg.ImageCfg{Src: p.orb, Width: orbW, Height: orbH})))
 	}
+	page, nav, portrait, day := a.Page, a.Nav, a.Portrait, a.Day
 	return gg.Column(gg.ContainerCfg{ID: "eve-glass", Sizing: gg.FillFill, Padding: gg.NoPadding,
 		Content: content,
 		OnClick: func(e gg.EventCtx) {
@@ -333,7 +335,7 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 			}
 			x, y := e.Event.MouseX-e.Layout.Shape.X, e.Event.MouseY-e.Layout.Shape.Y
 			p.houseMu.Lock()
-			if p.view == nil || generation != p.generation.Load() {
+			if p.view == nil || generation != p.generation.Load() || p.model.Page != page || p.model.Nav != nav || p.model.Portrait != portrait || p.model.Day != day {
 				p.houseMu.Unlock()
 				return
 			}
@@ -400,6 +402,15 @@ const (
 func samePresentation(a, b glass.Model) bool {
 	if a.Page != "" && a.Page != "Conversation" && a.Page != "house" && a.House.Catalog != nil && b.House.Catalog != nil {
 		a.House.Catalog = b.House.Catalog
+	}
+	if a.Page == b.Page && a.Day != nil && b.Day != nil && a.Day != b.Day && a.IgnoreCountdown() && b.IgnoreCountdown() {
+		x, y := *a.Day, *b.Day
+		for i := range x.Times {
+			x.Times[i].Seconds = y.Times[i].Seconds
+		}
+		if x == y {
+			a.Day = b.Day
+		}
 	}
 	if a.Page == b.Page && a.Page != "media" {
 		a.Media = visibleMedia(a)

@@ -120,7 +120,11 @@ func (v *View) dayView(m Model, now time.Time) *View {
 	if m.Page == "weather" && (m.Nav.route() == "" || m.Nav.route() == "Daily forecast") {
 		v.weatherBackground(m.Day.Weather, m.Nav.route() == "Daily forecast")
 	} else {
-		v.background(plain, 0)
+		if timePage(m.Page) {
+			v.timeBackground(m)
+		} else {
+			v.background(plain, 0)
+		}
 	}
 	if m.alerting() {
 		base := m
@@ -147,9 +151,12 @@ func (v *View) ringOverlay(m Model) {
 	c, y := v.Rect.Dx()/2, v.Rect.Dy()/2
 	v.box(c-340, y-208, 680, 416, 54, 0xf0f3ff, 1, true)
 	v.box(c-45, y-172, 90, 90, 45, 0xdedaff, 1, false)
+	if m.Tools.Hint == "Alarm changed or could not be saved" || m.Tools.Hint == "Timer changed or unavailable" {
+		v.text(c, y+77, 17, red, 610, true, m.Tools.Hint)
+	}
 	if d.AlarmRinging {
 		v.mark(c, y-127, "bell", violet)
-		v.text(c, y-18, 46, ink, 610, true, d.Ring.Clock(d.Hours24))
+		v.text(c, y-18, 60, ink, 610, true, d.Ring.Clock(d.Hours24))
 		v.text(c, y+45, 23, secondary, 610, false, fallback(d.Ring.Name, "Alarm"))
 		if d.Ring.Snooze > 0 {
 			v.key(c-295, y+98, 280, fmt.Sprintf("Snooze %d min", d.Ring.Snooze), "Snooze", violet)
@@ -202,7 +209,15 @@ func (v *View) daily(m Model) {
 	title := map[string]string{"weather": "Weather", "timers": "Timers", "alarms": "Alarms", "clock": "Clock", "Notifications": "Notifications"}[m.Page]
 	title = fallback(m.Nav.route(), title)
 	v.button(40, 38, 149, "< Back", "Back")
-	if m.Bulletins.Health != "" && m.Page == "Notifications" && m.Nav.route() == "" {
+	if timePage(m.Page) && m.Nav.route() == "" {
+		tabs := []control{{title: "Clock", action: "show/clock"}, {title: "Timers", action: "show/timers"}, {title: "Alarms", action: "show/alarms"}}
+		for i := range tabs {
+			if tabs[i].action == "show/"+m.Page {
+				tabs[i].state = selected
+			}
+		}
+		v.segment(rect(c-choose(m.Portrait, 200, 280), 32, choose(m.Portrait, 326, 560), 74), tabs)
+	} else if m.Bulletins.Health != "" && m.Page == "Notifications" && m.Nav.route() == "" {
 		v.text(c, 36, 23, ink, w-390, true, title)
 		v.button(c-164, 59, 328, "Announcements / "+m.Bulletins.Health, "Announcements")
 	} else {
@@ -227,7 +242,7 @@ func (v *View) daily(m Model) {
 		v.weatherOverview(m.Day.Weather)
 		return
 	}
-	if m.Page != "weather" || m.Nav.route() != "Daily forecast" {
+	if !timePage(m.Page) && (m.Page != "weather" || m.Nav.route() != "Daily forecast") {
 		v.panel(l.x-22, l.y-23, l.w+44, 615, 48)
 	}
 	switch m.Page {
@@ -235,11 +250,7 @@ func (v *View) daily(m Model) {
 		l.weather(m)
 	case "clock":
 		if m.Nav.route() == "" {
-			clock, date := m.localTime(v.lastDraw)
-			l.label(151, 100, ink, true, clock)
-			l.label(263, 36, secondary, false, date)
-			l.label(340, 22, violet, true, fallback(m.Day.Zone, "System time zone"))
-			v.button(c-183, l.y+438, 366, "Clock settings", "Clock settings")
+			v.clockOverview(m, v.lastDraw)
 		} else {
 			l.row(0, "Time format", choose(m.Day.Hours24, "24 hour", "12 hour"), "Time format")
 			l.row(1, "Time zone", fallback(m.Day.Zone, "Automatic"), "Time zone")
@@ -366,28 +377,30 @@ func (l dayLayout) timers(m Model) {
 	d, t := m.Day, m.Tools
 	switch m.Nav.route() {
 	case "New timer":
+		if t.Pending {
+			l.label(244, 32, ink, true, "Requesting timer")
+			l.label(310, 24, secondary, false, duration(t.Duration))
+			return
+		}
 		s := t.Duration
 		l.stepper([]int{s / 3600, s / 60 % 60, s % 60})
 		for i, min := range []int{1, 5, 10, 15} {
 			l.button(l.x+i*l.w/4+6, l.y+341, l.w/4-12, fmt.Sprintf("%d min", min), fmt.Sprintf("preset/%d", min*60))
 		}
-		l.key(l.c-178, l.y+465, 356, choose(t.Pending, "Starting...", choose(!d.Connected, "Home Assistant offline", "Start timer")), choose(!t.Pending && s > 0 && d.Connected, "Start timer", ""), violet)
+		l.button(l.x+12, l.y+465, l.w/2-24, "Label   /   "+fallback(t.TimerLabel, "None"), "Timer label")
+		l.key(l.c+12, l.y+465, l.w/2-24, choose(!d.Connected, "Home Assistant offline", "Start timer"), choose(s > 0 && s < 86400 && d.Connected, "Start timer", ""), violet)
 	case "Timer":
 		for _, r := range d.Times[:d.Count] {
 			if r.ID != t.Timer.ID {
 				continue
 			}
-			l.label(77, 32, violet, true, fallback(r.Name, "Timer"))
-			l.label(200, 89, ink, true, duration(r.Seconds))
-			status := choose(r.Paused, "Paused", "Counting down")
-			if r.Failed {
-				status = "Action failed"
-			} else if !d.Connected {
-				status = "Home Assistant offline"
-			}
-			l.label(325, 24, secondary, true, status)
+			l.progressRing(l.c, l.y+208, 195, r)
+			l.label(122, 28, accent, true, fallback(r.Name, "Timer"))
+			l.text(l.c, l.y+206, 78, ink, 334, true, remainingText(r.Seconds))
+			waiting := t.WaitID != ""
+			l.label(291, 22, secondary, true, choose(waiting, choose(t.WaitID == r.ID, "Request pending", "Another timer request is pending"), r.status(d.Connected)))
 			op := choose(r.Paused, "Resume", "Pause")
-			l.pair(432, op, choose(d.Connected, op, ""), "Cancel timer", choose(d.Connected, "Cancel timer", ""))
+			l.pair(432, op, choose(d.Connected && !waiting, op, ""), "Cancel timer", choose(d.Connected && !waiting, "Cancel timer", ""))
 			return
 		}
 		l.label(220, 26, secondary, true, "Timer no longer active")
@@ -401,11 +414,13 @@ func (l dayLayout) timers(m Model) {
 			if i < m.Nav.Offset || i >= m.Nav.Offset+4 {
 				continue
 			}
-			prefix := choose(r.Paused, "Paused   ", "")
-			if r.Failed {
-				prefix = "Retry   "
-			}
-			l.row(i-m.Nav.Offset, fallback(r.Name, "Timer"), prefix+duration(r.Seconds), fmt.Sprintf("timer/%d", i))
+			y := l.y + (i-m.Nav.Offset)*105
+
+			l.progressRing(l.x+64, y+46, 36, r)
+			l.text(l.x+l.w/3, y+32, 23, ink, l.w/3, true, fallback(r.Name, "Timer"))
+			l.text(l.x+l.w/3, y+64, 18, secondary, l.w/3, false, r.status(d.Connected))
+			l.text(l.x+3*l.w/4, y+46, 36, ink, l.w/3, true, remainingText(r.Seconds))
+			l.hit(l.x, y, l.w, 92, fmt.Sprintf("timer/%d", i))
 		}
 		l.pair(427, "Native timer options", "Timer options", "Alert sounds", "Alert sounds")
 		l.key(l.c-156, l.y+507, 312, "New timer", "New timer", violet)
@@ -418,6 +433,7 @@ func (l dayLayout) alarms(m Model) {
 	case "New alarm", "Edit alarm":
 		a := t.Draft
 		l.stepper([]int{a.Hour, a.Minute})
+		l.button(l.c-94, l.y+145, 188, fallback(a.Name, "Label"), "Alarm label")
 		entry := "24-hour entry   /   " + a.Clock(d.Hours24)
 		if a.ID != "" && a != t.Original {
 			entry += "   /   Save changes before editing sounds"
@@ -455,7 +471,7 @@ func (l dayLayout) alarms(m Model) {
 			}
 			y := l.y + (i-m.Nav.Offset)*107
 			l.panel(l.x, y, l.w, 90, 29)
-			l.text(l.x+136, y+45, 32, choose(a.Enabled, ink, secondary), 240, true, a.Clock(d.Hours24))
+			l.text(l.x+136, y+45, 32, choose(a.ID != "" && a.ID == d.NextID, accent, choose(a.Enabled, ink, secondary)), 240, true, a.Clock(d.Hours24))
 			hint := a.Repeat()
 			if a.Snoozed != "" {
 				hint = "Snoozed until " + a.Snoozed

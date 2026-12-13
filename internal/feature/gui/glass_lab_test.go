@@ -174,3 +174,26 @@ func TestPortraitPublication(t *testing.T) {
 		t.Fatal("release")
 	}
 }
+
+func TestTimepiecePublication(t *testing.T) {
+	defer releaseGlass()
+	p := new(glassPage)
+	d := glass.Daily{Count: 1, Connected: true}
+	d.Times[0] = glass.Countdown{ID: "a", Seconds: 5, Total: 10}
+	a := glass.Model{Page: "timers", Day: &d}
+	now := time.Unix(120, 0)
+	p.upload(a, now, true)
+	old, ok := gg.LookupImage(p.src)
+	if !ok {
+		t.Fatal("missing frame")
+	}
+	saved := bytes.Clone(old.Pix)
+	e := d
+	e.Times[0].Seconds = 1
+	a.Day = &e
+	a.Portrait = true
+	p.upload(a, now.Add(4*time.Second), true)
+	if !bytes.Equal(saved, old.Pix) || p.orb != "" {
+		t.Fatal("mutable publication")
+	}
+}

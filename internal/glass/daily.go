@@ -22,7 +22,7 @@ type Conditions struct {
 type ForecastDay struct{ Date, Condition, High, Low string }
 type Countdown struct {
 	ID, Name       string
-	Seconds        int
+	Seconds, Total int
 	Paused, Failed bool
 }
 type Wake struct {
@@ -40,7 +40,7 @@ type Daily struct {
 	Count                                int
 	Alarms                               [24]Wake
 	AlarmCount                           int
-	Upcoming                             string
+	Upcoming, NextName, NextID           string
 	Ring                                 Wake
 	AlarmRinging, TimerRinging           bool
 	TimerName, TimerKey                  string
@@ -48,18 +48,22 @@ type Daily struct {
 	MessageUrgent                        bool
 }
 type Tools struct {
-	ReturnPage      string
-	ReturnNav       Navigation
-	ReturnHome      bool
-	Inbox           Demo
-	NextID          uint32
-	Duration        int
-	Draft, Original Wake
-	Timer           Countdown
-	Hint            string
-	Pending         bool
-	FromHome        bool
-	SelectedNotice  string
+	WaitID, WaitAction string
+	WaitUntil          time.Time
+	ReturnPage         string
+	ReturnNav          Navigation
+	ReturnHome         bool
+	Inbox              Demo
+	NextID             uint32
+	Duration           int
+	TimerLabel         string
+	TimerDraft         uint64
+	Draft, Original    Wake
+	Timer              Countdown
+	Hint               string
+	Pending            bool
+	FromHome           bool
+	SelectedNotice     string
 }
 
 func dailyPage(s string) bool {
@@ -93,6 +97,7 @@ func (m *Model) ObserveDay(d *Daily, now time.Time) {
 	if d == nil {
 		return
 	}
+	m.reconcileTimer(now)
 	m.syncEvent(now, "System", d.MessageID, d.MessageTitle, d.MessageBody, choose(d.MessageUrgent, urgent, banner))
 	m.syncEvent(now, "Weather", d.Weather.WarningID, d.Weather.Warning, d.Weather.Headline, urgent)
 	m.syncEvent(now, "Timers", choose(d.TimerRinging, "timer/"+d.TimerKey, ""), "Timer complete", d.TimerName, urgent)
@@ -150,6 +155,9 @@ func (m *Model) dailyAction(a string) string {
 		return ""
 	}
 	t.Hint = ""
+	if m.Page == "timers" && n.route() == "New timer" && t.Pending && a != "Home" && a != "Back" && a != "Apps" {
+		return ""
+	}
 	if m.Page == "Notifications" && m.Bulletins.Health != "" {
 		switch a {
 		case "Quiet hours", "Delivery", "History":
@@ -163,6 +171,11 @@ func (m *Model) dailyAction(a string) string {
 	switch a {
 	case "Back":
 		if n.Depth > 0 {
+			if m.Page == "timers" && n.route() == "Timer" && n.Selected == "clock" {
+				m.Page = "clock"
+				*n = Navigation{}
+				break
+			}
 			n.pop()
 		} else if m.Page == "Notifications" {
 			m.Page = t.ReturnPage
@@ -177,7 +190,19 @@ func (m *Model) dailyAction(a string) string {
 		m.Nav = Navigation{}
 	case "Daily forecast", "Radar", "Weather settings", "Warning", "Clock settings", "Repeat":
 		n.push(a)
+	case "show/clock", "show/timers", "show/alarms":
+		if timePage(m.Page) && n.Depth == 0 {
+			m.Page = strings.TrimPrefix(a, "show/")
+			*n = Navigation{}
+		}
+	case "Timer label":
+		t.TimerLabel = nextLabel(t.TimerLabel)
+	case "Alarm label":
+		t.Draft.Name = nextLabel(t.Draft.Name)
 	case "New timer":
+		t.TimerDraft++
+		t.Timer = Countdown{}
+		t.TimerLabel = ""
 		t.Duration = 300
 		n.push(a)
 	case "New alarm":
@@ -211,7 +236,7 @@ func (m *Model) dailyAction(a string) string {
 			n.Selected = d.Weather.WarningID
 		}
 	case "Start timer":
-		if !t.Pending && t.Duration > 0 && d.Connected {
+		if !t.Pending && t.Duration > 0 && t.Duration < 86400 && d.Connected {
 			t.Pending = true
 			return a
 		}
@@ -239,6 +264,10 @@ func (m *Model) dailyAction(a string) string {
 				}
 			case "timer":
 				if i < d.Count {
+					if m.Page == "clock" {
+						m.Page = "timers"
+						n.Selected = "clock"
+					}
 					t.Timer = d.Times[i]
 					n.push("Timer")
 				}
@@ -252,7 +281,7 @@ func (m *Model) dailyAction(a string) string {
 					n.push("Edit alarm")
 				}
 			case "preset":
-				if i > 0 && i <= 86400 {
+				if i > 0 && i < 86400 {
 					t.Duration = i
 				}
 			}
@@ -322,4 +351,46 @@ func (m *Model) syncEvent(now time.Time, source, id, title, body string, k mode)
 	}
 	copy(q.items[1:q.count], q.items[:q.count-1])
 	q.items[0] = notice{source: source, key: t.NextID, occurrence: 1, title: title, body: body, kind: k, at: now, nativeID: id}
+}
+
+func nextLabel(name string) string {
+	labels := [...]string{"", "Workout", "Break", "Dinner", "Wake up", "Personal"}
+	for i, v := range labels {
+		if v == name {
+			return labels[(i+1)%len(labels)]
+		}
+	}
+	return ""
+}
+
+// A native control returns on dispatch. Only a new Card can confirm it.
+func (m *Model) WaitTimer(action string, now time.Time) {
+	m.Tools.WaitID = m.Tools.Timer.ID
+	m.Tools.WaitAction = action
+	m.Tools.WaitUntil = now.Add(11 * time.Second)
+}
+func (m *Model) reconcileTimer(now time.Time) {
+	t := &m.Tools
+	if t.WaitID == "" {
+		return
+	}
+	for _, r := range m.Day.Times[:m.Day.Count] {
+		if r.ID != t.WaitID {
+			continue
+		}
+		if r.Failed || t.WaitAction == "Pause" && r.Paused || t.WaitAction == "Resume" && !r.Paused {
+			break
+		}
+		if now.Before(t.WaitUntil) {
+			return
+		}
+		if m.Page == "timers" && m.Nav.route() == "Timer" && t.Timer.ID == r.ID {
+			t.Hint = "No confirmation. Check the timer before retrying."
+		}
+		break
+	}
+	t.WaitID, t.WaitAction, t.WaitUntil = "", "", time.Time{}
+}
+func (m Model) CreatingTimer(draft uint64) bool {
+	return m.Page == "timers" && m.Nav.route() == "New timer" && m.Tools.TimerDraft == draft
 }

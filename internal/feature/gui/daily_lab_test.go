@@ -158,3 +158,43 @@ func TestDailyConnectivity(t *testing.T) {
 		t.Fatal("stale data after reconnection")
 	}
 }
+
+func TestTimepieceSnapshot(t *testing.T) {
+	var d glass.Daily
+	times(&d, timerapi.Card{All: []timerapi.Entry{{ID: "t", Of: 10 * time.Second, Left: 1100 * time.Millisecond}}})
+	if d.Times[0].Total != 10 || d.Times[0].Seconds != 2 {
+		t.Fatal("duration")
+	}
+	e := d
+	e.Times[0].Seconds--
+	a, b := glass.Model{Page: "alarms", Day: &d}, glass.Model{Page: "alarms", Day: &e}
+	if !samePresentation(a, b) {
+		t.Fatal("invisible update")
+	}
+	a.Page, b.Page = "clock", "clock"
+	if samePresentation(a, b) {
+		t.Fatal("missing progress")
+	}
+}
+func TestTimepieceLocalNext(t *testing.T) {
+	loc, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := alarmapi.Alarm{Hour: 7, Days: []time.Weekday{time.Sunday}}
+	for _, tc := range []struct {
+		month      time.Month
+		day, hours int
+	}{{time.March, 7, 23}, {time.October, 31, 25}} {
+		start := time.Date(2026, tc.month, tc.day, 7, 0, 0, 0, loc)
+		next := a.Next(start)
+		if next.Hour() != 7 || next.Sub(start) != time.Duration(tc.hours)*time.Hour {
+			t.Fatal(next)
+		}
+	}
+	a.Hour = 0
+	a.Days = nil
+	if next := a.Next(time.Date(2026, 12, 31, 23, 59, 0, 0, loc)); next.Year() != 2027 || next.Hour() != 0 {
+		t.Fatal(next)
+	}
+}

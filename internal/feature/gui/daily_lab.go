@@ -66,6 +66,7 @@ func asWake(a alarmapi.Alarm) glass.Wake {
 	return w
 }
 func applyDraft(a alarmapi.Alarm, d glass.Wake) alarmapi.Alarm {
+	a.Name = d.Name
 	a.Hour, a.Minute, a.On = d.Hour, d.Minute, d.Enabled
 	a.Volume = alarmapi.Volume(d.Volume)
 	if a.Volume == alarmapi.VolumeGentle && a.Ramp < alarmapi.MinRamp {
@@ -92,7 +93,7 @@ func times(d *glass.Daily, card timerapi.Card) {
 			continue
 		}
 		if d.Count < len(d.Times) {
-			d.Times[d.Count] = glass.Countdown{ID: e.ID, Name: e.Name, Seconds: max(0, int(math.Ceil(e.Left.Seconds()))), Paused: e.Paused, Failed: e.Failed}
+			d.Times[d.Count] = glass.Countdown{ID: e.ID, Total: max(0, int(math.Ceil(e.Of.Seconds()))), Name: e.Name, Seconds: max(0, int(math.Ceil(e.Left.Seconds()))), Paused: e.Paused, Failed: e.Failed}
 			d.Count++
 		}
 	}
@@ -188,8 +189,10 @@ func (s *dailySource) read() glass.Daily {
 		format = "Mon 15:04"
 	}
 	a := alarm.Get()
-	if _, at, ok := a.Upcoming(); ok && d.ClockValid {
+	if next, at, ok := a.Upcoming(); ok && d.ClockValid {
 		d.Upcoming = at.Format(format)
+		d.NextID = next.ID
+		d.NextName = next.Name
 	}
 	if current, ok := a.Current(); ok {
 		d.AlarmRinging = true
@@ -275,12 +278,15 @@ type timerActions interface {
 
 func timerAction(ctx context.Context, t timerActions, m glass.Model, a string) bool {
 	if a == "Start timer" {
-		return m.Day.Connected && m.Tools.Duration > 0 && m.Tools.Duration <= 86399 && t.Start(ctx, "", time.Duration(m.Tools.Duration)*time.Second) == nil
+		return m.Day.Connected && m.Tools.Duration > 0 && m.Tools.Duration <= 86399 && t.Start(ctx, m.Tools.TimerLabel, time.Duration(m.Tools.Duration)*time.Second) == nil
 	}
 	var current glass.Daily
 	times(&current, t.Now())
 	if a == "Stop timers" {
 		return current.TimerRinging && m.Day.TimerKey == current.TimerKey && t.Stop()
+	}
+	if !m.Day.Connected || m.Tools.WaitID != "" {
+		return false
 	}
 	for _, r := range current.Times[:current.Count] {
 		if r.ID == "" || r.ID != m.Tools.Timer.ID {
@@ -358,6 +364,7 @@ func (p *glassPage) dailyEffect(a string) bool {
 		}
 		done := make(chan bool, 1)
 		p.request = done
+		p.requestDraft = m.Tools.TimerDraft
 		before := *m
 		go func() {
 			ctx, cancel := context.WithTimeout(p.ctx, 10*time.Second)
@@ -368,8 +375,8 @@ func (p *glassPage) dailyEffect(a string) bool {
 	case "Pause", "Resume", "Cancel timer", "Stop timers":
 		if !timerAction(p.ctx, timer.Get(), *m, a) {
 			m.Tools.Hint = "Timer changed or unavailable"
-		} else if a == "Cancel timer" {
-			m.Nav = glass.Navigation{}
+		} else if a != "Stop timers" {
+			m.WaitTimer(a, time.Now())
 		}
 	case "Save alarm", "Delete alarm", "Toggle alarm", "Dismiss alarm", "Snooze":
 		if !alarmAction(alarm.Get(), *m, a) {
@@ -383,9 +390,10 @@ func (p *glassPage) dailyEffect(a string) bool {
 			m.Nav = glass.Navigation{}
 		}
 	case "Alarm options":
+		nav, draft := m.Nav, m.Tools.Draft
 		id := m.Tools.Original.ID
 		lock.Get().Gate().Open(func() {
-			if shell.Get().Top() != p || p.reset.Load() || m.Page != "alarms" || id == "" || id != m.Tools.Original.ID {
+			if shell.Get().Top() != p || p.reset.Load() || m.Page != "alarms" || m.Nav != nav || m.Tools.Draft != draft || id == "" || id != m.Tools.Original.ID {
 				return
 			}
 			for _, al := range alarm.Get().List() {
@@ -398,17 +406,23 @@ func (p *glassPage) dailyEffect(a string) bool {
 			}
 		})
 	case "Timer options":
-		_ = apps.Get().OpenNamed(schema.AppTimers)
+		if apps.Get().OpenNamed(schema.AppTimers) != nil {
+			m.Tools.Hint = "Native timers unavailable"
+		}
 	case "Radar options":
 		_ = apps.Get().OpenNamed(schema.AppRadar)
 	case "Time format", "Weather alerts", "Weather entity", "Forecast entity", "Weather display", "Saver weather", "Time zone", "Clock face", "Idle display", "Alert sounds", "Refresh weather":
+		page, nav := m.Page, m.Nav
 		snapshot := m.Day
 		lock.Get().Gate().Open(func() {
-			if shell.Get().Top() != p || p.reset.Load() {
+			if shell.Get().Top() != p || p.reset.Load() || (page == "clock" || page == "timers") && (m.Page != page || m.Nav != nav) {
 				return
 			}
 			switch a {
 			case "Time format":
+				if (config.Get().Screen.Hours == schema.TwentyFourHour) != snapshot.Hours24 {
+					return
+				}
 				format := schema.TwentyFourHour
 				if snapshot.Hours24 {
 					format = schema.TwelveHour
