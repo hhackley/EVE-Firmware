@@ -480,8 +480,13 @@ func publicationTime(m glass.Model, now time.Time) int64 {
 	if m.Line.State != "" || m.Page == "intercom" && (m.Day == nil || !m.Day.AlarmRinging && !m.Day.TimerRinging) {
 		return 0
 	}
-	if m.Page == "Notifications" && m.Day != nil && m.Line.State == "" && !m.Day.AlarmRinging && !m.Day.TimerRinging {
-		return int64(now.Year()*1000 + now.YearDay())
+	if m.Line.State == "" && (m.Day == nil || !m.Day.AlarmRinging && !m.Day.TimerRinging) {
+		if m.Page == "recipes" {
+			return 0
+		}
+		if m.Page == "calendar" || m.Page == "Notifications" && m.Day != nil {
+			return int64(now.Year()*1000 + now.YearDay())
+		}
 	}
 	return now.Unix() / 60
 }

@@ -155,14 +155,13 @@ func adminPreview() {
 	snap("Everyday", "Everyday apps", apps)
 	snap("Shopping", "Synthetic checklist", route(apps, "Shopping"))
 	snap("Checked", "Local simulated completion", route(apps, "Shopping", "check0"))
-	snap("Calendar", "Synthetic agenda", route(apps, "Calendar"))
-	snap("Recipes", "Sample recipe", route(apps, "Recipes"))
-	snap("Steps", "Recipe steps", route(apps, "Recipes", "Recipe steps"))
+	review := glass.WithEverydayReview(launch, now, false)
+	snap("Calendar", "Synthetic agenda", route(review, "calendar"))
+	snap("Recipes", "Sample recipes", route(review, "recipes"))
+	snap("Steps", "Recipe steps", route(review, "recipes", "recipe/0", "Cooking"))
 	snap("Layouts", "Dashboard access requirements", route(apps, "Native layouts"))
 	snap("Privacy", "Restricted capabilities", route(apps, "Privacy"))
-	m = apps
-	m.Admin.Everyday.Mode = glass.Unconfigured
-	snap("Missing", "Missing integration", route(m, "Recipes"))
+	snap("Missing", "Missing integration", route(launch, "recipes"))
 	m = admin
 	m.Apply("About LANovo")
 	id := m.Admin.Serial

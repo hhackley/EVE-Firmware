@@ -326,3 +326,50 @@ func TestCommunicationWithdrawal(t *testing.T) {
 		}
 	}
 }
+
+func TestEverydayPublication(t *testing.T) {
+	defer releaseGlass()
+	p := new(glassPage)
+	now := time.Date(2026, 12, 14, 10, 30, 0, 0, time.Local)
+	m := glass.Model{Page: "calendar", Day: &glass.Daily{ClockValid: true, Count: 1}}
+	p.upload(m, now, true)
+	old, ok := gg.LookupImage(p.src)
+	if !ok {
+		t.Fatal("missing frame")
+	}
+	saved := bytes.Clone(old.Pix)
+	d := *m.Day
+	d.Times[0].Seconds = 14
+	next := m
+	next.Day = &d
+	if !samePresentation(m, next) || publicationTime(m, now) != publicationTime(m, now.Add(time.Minute)) ||
+		publicationTime(m, now) == publicationTime(m, now.AddDate(0, 0, 1)) {
+		t.Fatal("agenda invalidation")
+	}
+	d.TimerRinging = true
+	if samePresentation(m, next) {
+		t.Fatal("timer precedence suppressed")
+	}
+	next.Day, next.Portrait, next.Page = m.Day, true, "recipes"
+	if samePresentation(m, next) || publicationTime(next, now) != publicationTime(next, now.AddDate(0, 0, 1)) {
+		t.Fatal("recipe invalidation")
+	}
+	p.upload(next, now, true)
+	p.suspendHouse()
+	if p.view != nil || gg.HasImage(baseKey) || !bytes.Equal(saved, old.Pix) {
+		t.Fatal("frame ownership")
+	}
+}
+
+func BenchmarkEverydaySuppression(b *testing.B) {
+	a := glass.Model{Page: "calendar", Day: &glass.Daily{ClockValid: true}}
+	d := *a.Day
+	d.Times[0].Seconds = 2
+	next := a
+	next.Day = &d
+	for b.Loop() {
+		if !samePresentation(a, next) {
+			b.Fatal("unexpected redraw")
+		}
+	}
+}

@@ -26,6 +26,10 @@ func save(name string, img image.Image) {
 	must(f.Close())
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "everyday" {
+		everydayPreview()
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "communication" {
 		communicationPreview()
 		return

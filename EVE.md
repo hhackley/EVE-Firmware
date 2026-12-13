@@ -213,3 +213,12 @@ Use the existing synthetic tags and frozen environment. Run eve-preview notifica
 ## P3C.5 · Synthetic communication review
 
 The communication preview mode renders isolated fixtures. Tagged Glass shows numbered Home peers with secure routes for actions. Discovery names are withheld. Native calls retain session ownership and the recorded broadcast panel accepts only explicitly selected IDs. HTTP counts report submission. No human authorization, playback confirmation or physical acceptance. See Core docs/P3C5_REVIEW.md before any later integration review.
+
+## P3C.6 Agenda and Recipes
+
+Glass launcher entries render source unavailability, with the terminal date
+on Agenda when valid. Native Calendar and Mealie retain their existing
+ownership and entry points. Calendar events have no native shared-display
+visibility classification. The Glass sampler reads neither backend. The
+offline `eve-preview everyday` mode supplies explicitly synthetic schedules
+and recipes. Cooking step position is transient view state.

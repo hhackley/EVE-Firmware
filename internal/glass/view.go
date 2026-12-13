@@ -18,6 +18,7 @@ type Model struct {
 	Bulletins                    Bulletin
 	Media                        Playback
 	Day                          *Daily
+	everyday                     *everydayReview
 	Tools                        Tools
 	Launcher                     int
 	Nav                          Navigation
@@ -276,6 +277,13 @@ func (v *View) DrawLevel(m Model, now time.Time, level float64) *View {
 		v.targets = v.targets[:0]
 		v.musicBackground(m.Portrait)
 		v.media(m)
+		return v
+	}
+	if everydayPage(m.Page) && !m.Line.busy() && m.Nav.Result == "" {
+		v.resize(choose(m.Portrait, H, W), choose(m.Portrait, W, H))
+		v.lastDraw = now
+		v.targets = v.targets[:0]
+		v.everydayApp(m)
 		return v
 	}
 	if m.Portrait && (m.smart() || m.Page == "media" || m.Page == "intercom" || m.Line.busy() || m.Nav.Result != "") {

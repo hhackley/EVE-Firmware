@@ -45,6 +45,8 @@ type application struct {
 }
 
 var applications = []application{
+	{"calendar", "Agenda", alwaysAvailable, (*View).everydayApp, (*Model).everydayAction},
+	{"recipes", "Recipes", alwaysAvailable, (*View).everydayApp, (*Model).everydayAction},
 	{"everyday", "Everyday apps", adminEnabled, (*View).household, (*Model).utilityAction},
 	{"diagnostics", "Diagnostics", adminEnabled, (*View).household, (*Model).adminAction},
 	{"admin", "Administration", adminEnabled, (*View).household, (*Model).adminAction},
@@ -303,6 +305,9 @@ func (m Model) tiles() []tile {
 			if a.id == "house" || a.id == "cameras" || a.id == "everyday" {
 				status = "Simulation"
 			}
+			if everydayPage(a.id) && m.everyday == nil {
+				status = "Unavailable"
+			}
 			if a.id == "weather" {
 				status = m.Day.Weather.Temperature
 				if status == "" {
@@ -321,9 +326,6 @@ func (m Model) tiles() []tile {
 		}
 	}
 	for _, a := range registry {
-		if adminEnabled(m) && a.id == "calendar" {
-			continue
-		}
 		if a.id == "music" && m.Media.Enabled {
 			continue
 		}
@@ -351,7 +353,7 @@ func (m Model) tiles() []tile {
 			return 3
 		case "house", "cameras", "lights", "climate", "intercom", "litter", "laundry", "delivery":
 			return 1
-		case "weather", "clock", "timers", "alarms", "everyday":
+		case "weather", "clock", "timers", "alarms", "everyday", "calendar", "recipes":
 			return 0
 		}
 		return 2
@@ -371,5 +373,7 @@ func (m Model) tiles() []tile {
 	}
 	return items
 }
+
+func alwaysAvailable(Model) bool { return true }
 
 func dayEnabled(m Model) bool { return m.Day != nil }

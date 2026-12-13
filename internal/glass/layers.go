@@ -25,6 +25,7 @@ const (
 	centerShell
 	directoryShell
 	sessionShell
+	everydayShell
 )
 
 type layerKey struct {
@@ -105,6 +106,10 @@ func (l *layerCache) load(k layerKey) *image.RGBA {
 		c.Rect, c.Stride = l.base.Rect, l.base.Stride
 		copy(c.Pix, l.base.Pix)
 		switch k.layout {
+		case everydayShell:
+			w, h := c.Rect.Dx(), c.Rect.Dy()
+			inset := (h - H) / 5
+			c.veil(rect(52, 136+inset, w-104, h-248-3*inset), 44)
 		case directoryShell:
 			c.directoryBase(k.cards)
 		case sessionShell:

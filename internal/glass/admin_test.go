@@ -194,21 +194,8 @@ func TestAdminApps(t *testing.T) {
 		t.Fatal("item")
 	}
 	m.Apply("Back")
-	m.Apply("Recipes")
-	m.Apply("Recipe steps")
-	_, list := m.cards()
-	if len(list) != 3 {
-		t.Fatal(list)
-	}
-	m.Admin.Everyday.Mode = NeedsAccess
-	_, list = m.cards()
-	if len(list) != 1 || list[0].action != "" {
-		t.Fatal("access")
-	}
-	m.Apply("Back")
-	m.Apply("Back")
 	m.Apply("Privacy")
-	_, list = m.cards()
+	_, list := m.cards()
 	for _, row := range list {
 		if row.action != "" {
 			t.Fatal("restricted")
@@ -316,7 +303,7 @@ func TestAdminInventoryAndTouches(t *testing.T) {
 		m.Admin.Everyday = EverydayFixture()
 		m.Apply("Apps")
 		var v View
-		for _, a := range []string{"admin", "Device information", "Back", "Updates", "Release simulation", "Advance simulation", "Apps", "diagnostics", "Event history", "filter1", "Apps", "everyday", "Calendar", "Back", "Privacy"} {
+		for _, a := range []string{"admin", "Device information", "Back", "Updates", "Release simulation", "Advance simulation", "Apps", "diagnostics", "Event history", "filter1", "Apps", "everyday", "Shopping", "Back", "Privacy"} {
 			v.Draw(m, time.Time{})
 			if !findTap(&v, a) {
 				t.Fatal(portrait, a, m.Page)

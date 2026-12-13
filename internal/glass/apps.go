@@ -20,7 +20,6 @@ var registry = [...]app{
 	{"laundry", "Laundry", "washer", "Cycle complete", true},
 	{"delivery", "Deliveries", "box", "Package delivered", true},
 	{"reminders", "Reminders", "bell", "", false},
-	{"calendar", "Calendar", "date", "", false},
 	{"music", "Music", "note", "", false},
 	{"research", "Research", "lens", "", false},
 }

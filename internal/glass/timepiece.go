@@ -144,5 +144,5 @@ func (t Countdown) status(online bool) string {
 
 // IgnoreCountdown permits coalescing second-only changes on routes without digits.
 func (m Model) IgnoreCountdown() bool {
-	return m.Page == "alarms" || m.Page == "clock" && m.Nav.Depth > 0 || m.Page == "timers" && m.Nav.route() == "New timer"
+	return everydayPage(m.Page) || m.Page == "alarms" || m.Page == "clock" && m.Nav.Depth > 0 || m.Page == "timers" && m.Nav.route() == "New timer"
 }
