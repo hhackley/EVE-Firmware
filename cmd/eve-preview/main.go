@@ -26,6 +26,15 @@ func save(name string, img image.Image) {
 	must(f.Close())
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "foundation" {
+		var v glass.View
+		for i, name := range []string{"components", "icons", "fields", "accessible", "dialog"} {
+			for _, orientation := range []string{"landscape", "portrait"} {
+				save(name+"-"+orientation, v.Showcase(glass.Sheet(i), orientation == "portrait").RGBA)
+			}
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "admin" {
 		adminPreview()
 		return

@@ -7,7 +7,7 @@ import (
 )
 
 // Each recipe fixes the clip, scale, spacing, radii and panel effects.
-// Only grid count and orientation vary in the current public theme.
+// The foundation supplies a public field and a surface treatment.
 type recipe uint8
 
 const (
@@ -15,10 +15,14 @@ const (
 	chrome
 	homeShell
 	grid
+	showcase
 )
 
 type layerKey struct {
 	layout                            recipe
+	field                             fieldID
+	sheet                             Sheet
+	opaque                            bool
 	cards                             int
 	portrait                          bool
 	theme, material, source, audience uint64
@@ -54,14 +58,18 @@ func (c canvas) background(layout recipe, n int) {
 
 // load requires the lock through the last read, including orb sampling.
 func (l *layerCache) load(k layerKey) *image.RGBA {
-	if l.base == nil || k.source != l.key.source || k.theme != l.key.theme || k.audience != l.key.audience {
+	if l.base == nil || k.field != l.key.field || k.source != l.key.source || k.theme != l.key.theme || k.audience != l.key.audience {
 		if l.base == nil {
 			l.base = image.NewRGBA(image.Rect(0, 0, W, H))
 		}
 		l.base.Rect = image.Rect(0, 0, W, H)
 		l.base.Stride = W * 4
-		paintWallpaper(canvas{l.base})
-		l.key = layerKey{source: k.source, theme: k.theme, audience: k.audience}
+		if k.field == 0 {
+			paintWallpaper(canvas{l.base})
+		} else {
+			canvas{l.base}.fieldFill(l.base.Rect, k.field, 0)
+		}
+		l.key = layerKey{field: k.field, source: k.source, theme: k.theme, audience: k.audience}
 	}
 	if l.composed == nil && (k.layout != plain || k.portrait) {
 		l.composed = image.NewRGBA(l.base.Rect)
@@ -78,7 +86,7 @@ func (l *layerCache) load(k layerKey) *image.RGBA {
 			}
 		}
 		l.base, l.composed = b, a
-		l.key = layerKey{portrait: k.portrait, source: k.source, theme: k.theme, audience: k.audience}
+		l.key = layerKey{field: k.field, portrait: k.portrait, source: k.source, theme: k.theme, audience: k.audience}
 	}
 	if k.layout == plain {
 		return l.base
@@ -93,6 +101,8 @@ func (l *layerCache) load(k layerKey) *image.RGBA {
 			if k.layout == homeShell {
 				paintHome(c)
 			}
+		case showcase:
+			c.sheetBase(k.sheet, k.opaque)
 		case grid:
 			c.paintGrid(k.cards)
 		}
