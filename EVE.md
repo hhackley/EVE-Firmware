@@ -209,3 +209,7 @@ The synthetic Glass bridge keeps native clock, alarm, timer and ring owners. Clo
 ## P3C.4 host review
 
 Use the existing synthetic tags and frozen environment. Run eve-preview notifications in an empty scratch directory. The daily inbox admits public weather and generic terminal time events. Free-form native messages remain solely with the native owner. Never set Daily.SyntheticMessage in an adapter. The flag is only for explicit host examples. Local acknowledgment, dismissal and viewing do not control the underlying source. See Core docs/P3C4_REVIEW.md for tests, limitations and the private P3C.3 checkpoint.
+
+## P3C.5 · Synthetic communication review
+
+The communication preview mode renders isolated fixtures. Tagged Glass shows numbered Home peers with secure routes for actions. Discovery names are withheld. Native calls retain session ownership and the recorded broadcast panel accepts only explicitly selected IDs. HTTP counts report submission. No human authorization, playback confirmation or physical acceptance. See Core docs/P3C5_REVIEW.md before any later integration review.

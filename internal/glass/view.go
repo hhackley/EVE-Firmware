@@ -294,25 +294,20 @@ func (v *View) DrawLevel(m Model, now time.Time, level float64) *View {
 			}
 		}
 	}
-	if m.smart() || m.Line.busy() || m.Nav.Result != "" || m.Page == "intercom" || m.Page == "media" {
+	if m.Line.busy() || m.Nav.Result != "" {
+		v.event(m)
+		return v
+	}
+	if m.Page == "intercom" && m.Line.Enabled {
+		v.intercom(m)
+		return v
+	}
+	if m.smart() || m.Page == "media" {
 		v.background(plain, 0)
 	} else {
 		v.background(chrome, 0)
 	}
 
-	if m.Line.busy() || m.Nav.Result != "" {
-		if m.Line.State == "ringing" && m.Page != "intercom" {
-			base := m
-			base.Line.State = ""
-			base.Reduced = true
-			v.Draw(base, now)
-			v.previous = m
-			v.targets = v.targets[:0]
-			v.canvas.box(0, 0, W, H, 0, ink, .34, false)
-		}
-		v.event(m)
-		return v
-	}
 	for _, app := range applications {
 		if m.Page == app.id && app.available(m) {
 			app.draw(v, m)

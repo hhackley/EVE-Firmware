@@ -185,6 +185,26 @@ func (m *management) sample() glass.Model {
 	}
 	return a
 }
+
+// Management cannot grant communication rights. Withdrawal can invalidate
+// a panel action even while its native peer remains in discovery.
+func withdrawn(s terminal.Snapshot) bool {
+	switch s.State {
+	case terminal.Revoked, terminal.Unenrolled, terminal.Invalid, terminal.Incompatible:
+		return true
+	}
+	return false
+}
+func currentScope(previous terminal.Snapshot) bool {
+	if withdrawn(previous) {
+		return false
+	}
+	if c := labClient().client; c != nil {
+		s := c.Snapshot()
+		return !withdrawn(s) && s.Config.Room == previous.Config.Room && s.Config.Revision == previous.Config.Revision
+	}
+	return previous.State == terminal.Disabled
+}
 func resetNoticeOwner(a *glass.Model, previous terminal.Snapshot) {
 	revoked := a.Management.State == terminal.Revoked || a.Management.State == terminal.Unenrolled
 	if a.Management.Config.Room != previous.Config.Room || revoked && a.Management.State != previous.State {
@@ -212,7 +232,7 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 		p.model.Nav.Offset = 0
 	}
 	a.Launcher = p.model.Launcher
-	if a.Line.ID == "" || a.Line.ID != p.model.Line.ID {
+	if a.Line.ID == "" || a.Line.ID != p.model.Line.ID || a.Line.Epoch != p.model.Line.Epoch {
 		p.answered = ""
 		p.ending = ""
 	}
@@ -263,6 +283,15 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 		a.House.Catalog = p.catalog.Load()
 	}
 	p.houseMu.Unlock()
+	if withdrawn(a.Management) || a.Management.Config.Room != p.model.Management.Config.Room {
+		announcement.stop()
+		line.Rooms = [32]glass.Room{}
+		line.Count = 0
+		line.Restricted = true
+		if a.Page == "intercom" && (a.Management != p.model.Management || a.Nav.Sheet != "") {
+			a.Nav = glass.Navigation{}
+		}
+	}
 	a.Observe(line)
 	resetNoticeOwner(&a, p.model.Management)
 	a.ObserveDay(p.daily.value.Load(), time.Now())
@@ -337,6 +366,8 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 		r := glass.AnimationBounds(a.Portrait)
 		content = append(content, widgets.Placed(ui.Rect{X: r.Min.X, Y: r.Min.Y, W: orbW, H: orbH}, gg.Image(gg.ImageCfg{Src: p.orb, Width: orbW, Height: orbH})))
 	}
+	presentedLine := a.Line
+	presentedScope := a.Management
 	noticeFrame := p.noticeFrame
 	page, nav, portrait, day := a.Page, a.Nav, a.Portrait, a.Day
 	return gg.Column(gg.ContainerCfg{ID: "eve-glass", Sizing: gg.FillFill, Padding: gg.NoPadding,
@@ -348,7 +379,7 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 			x, y := e.Event.MouseX-e.Layout.Shape.X, e.Event.MouseY-e.Layout.Shape.Y
 			p.houseMu.Lock()
 			staleNotice := noticeFrame != p.noticeFrame || page == "Notifications" && p.model.Tools.Inbox != p.last.Tools.Inbox
-			if staleNotice || p.reset.Load() || p.view == nil || generation != p.generation.Load() ||
+			if (page == "intercom" || presentedLine.State != "" || p.model.Line.State != "") && (presentedLine != p.model.Line || presentedScope != p.model.Management) || staleNotice || p.reset.Load() || p.view == nil || generation != p.generation.Load() ||
 				p.model.Page != page || p.model.Nav != nav || p.model.Portrait != portrait || p.model.Day != day {
 				p.houseMu.Unlock()
 				return
@@ -446,6 +477,9 @@ func visibleMedia(m glass.Model) glass.Playback {
 func releaseGlass() { gg.DropImage(orbKey); gg.DropImage(baseKey) }
 
 func publicationTime(m glass.Model, now time.Time) int64 {
+	if m.Line.State != "" || m.Page == "intercom" && (m.Day == nil || !m.Day.AlarmRinging && !m.Day.TimerRinging) {
+		return 0
+	}
 	if m.Page == "Notifications" && m.Day != nil && m.Line.State == "" && !m.Day.AlarmRinging && !m.Day.TimerRinging {
 		return int64(now.Year()*1000 + now.YearDay())
 	}

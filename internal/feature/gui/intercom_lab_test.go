@@ -58,7 +58,7 @@ func TestCallBridge(t *testing.T) {
 	m.Line.Camera = true
 	m.Line.Count = 1
 	m.Line.Rooms[0] = room(target, schema.Call{})
-	if len(recipients(m.Line, "a")) != 1 || len(recipients(m.Line, "b")) != 0 {
+	if len(selectedRecipients(m.Line, "a", 0)) != 1 || len(selectedRecipients(m.Line, "b", 0)) != 0 {
 		t.Fatal("audience")
 	}
 	p := new(callsProbe)
@@ -184,4 +184,54 @@ func findControl(v *glass.View, action string) bool {
 		}
 	}
 	return false
+}
+
+func TestCommunicationOwnership(t *testing.T) {
+	target := peer.Peer{ID: "one", Name: "hidden", Secure: 443, Addrs: []net.IP{net.IPv4(192, 0, 2, 1)}, Caps: []string{"broadcast"}}
+	for _, s := range []peer.Standing{peer.Open, peer.Checking, peer.Foreign, peer.Home} {
+		target.Standing = s
+		r := room(target, schema.Call{})
+		if r.Name != "" || r.Available != (s == peer.Home) {
+			t.Fatal("projection")
+		}
+	}
+	target.Secure = 0
+	if room(target, schema.Call{}).Available {
+		t.Fatal("plain")
+	}
+	l := glass.Line{Count: 3}
+	for i, id := range []string{"a", "b", "c"} {
+		l.Rooms[i] = glass.Room{ID: id, Available: i != 1, Broadcast: true}
+	}
+	if ids := selectedRecipients(l, "", 3); len(ids) != 1 || ids[0] != "a" {
+		t.Fatal(ids)
+	}
+	if len(selectedRecipients(l, "", 0)) != 0 || len(selectedRecipients(l, "", 7)) != 2 {
+		t.Fatal("all")
+	}
+	p := &callsProbe{c: native.Call{State: native.Talking, ID: "one", Since: time.Unix(5, 0), Muted: true}}
+	m := glass.Model{Known: true, Line: glass.Line{State: "talking", ID: "one", Epoch: 1, Muted: true}}
+	control(p, m, "End", nil)
+	if p.last != "" {
+		t.Fatal("old session")
+	}
+	m.Line.Epoch = p.c.Since.UnixNano()
+	control(p, m, "Mute", nil)
+	if p.last != "unmute" {
+		t.Fatal("unmute")
+	}
+}
+func TestCommunicationSubmit(t *testing.T) {
+	r := recording{state: "recording", started: time.Now(), send: make(chan struct{}, 2)}
+	var l glass.Line
+	r.observe(&l)
+	r.submit(l.Epoch - 1)
+	if len(r.send) != 0 {
+		t.Fatal("stale")
+	}
+	r.submit(l.Epoch)
+	r.submit(l.Epoch)
+	if len(r.send) != 1 {
+		t.Fatal("duplicate")
+	}
 }

@@ -2,12 +2,13 @@ package glass
 
 import (
 	"fmt"
+	"math/bits"
 	"strconv"
 )
 
 func (v *View) upright(m Model) *View {
 	v.resize(H, W)
-	if !m.smart() || m.Line.busy() || m.Nav.Result != "" {
+	if !m.smart() && !m.Line.busy() && m.Nav.Result == "" && m.Page != "intercom" {
 		v.background(plain, 0)
 	}
 	v.targets = v.targets[:0]
@@ -57,102 +58,73 @@ func (v *View) intercom(m Model) {
 	span := w - 2*left
 	l, n := m.Line, m.Nav
 	page := n.route()
-	v.button(44, 40, 152, "< Back", "Back")
-	v.button(w-196, 40, 152, "Home", "Home")
-	v.text(c, 72, 32, ink, w-428, true, choose(page == "", "Intercom", page))
-	y := 160 + (h-800)/3
-	v.panel(left-20, y-26, span+40, 580, 50)
-	row := func(i int, title, hint, action string) {
-		yy := y + 14 + i*106
-		v.panel(left+14, yy, span-28, 88, 28)
-		v.text(left+span/4, yy+44, 23, ink, span/2-52, true, title)
-		v.text(left+span*3/4-24, yy+44, 18, secondary, span/2-68, false, hint)
-		if action != "" {
-			v.text(w-left-52, yy+44, 26, violet, 36, true, ">")
-			v.hit(left+14, yy, span-28, 88, action)
+	if page == "" || page == "Rooms" || page == "Broadcast" || page == "Multiple" {
+		v.directory(m)
+		if n.Sheet == "" {
+			return
 		}
-	}
-	switch page {
-	case "":
-		v.wave(c, y+60, violet)
-		v.text(c, y+139, 35, ink, span-60, true, "Who would you like to reach?")
-		v.text(c, y+195, 21, secondary, span-60, false, choose(l.Loading, "Looking for nearby displays", fmt.Sprintf("%d displays discovered", l.Count)))
-		bw := (span - 100) / 2
-		v.key(left+36, y+257, bw, "Call a room", "Rooms", violet)
-		v.button(c+14, y+259, bw, "Broadcast", "Broadcast")
-		v.button(left+36, y+361, span-72, "Intercom settings", "Call settings")
-		v.text(c, y+495, 18, secondary, span-48, false, choose(m.Phase != "" && m.Phase != "Error", "End the assistant turn before calling", "Audio and video over your local network"))
-	case "Rooms", "Allowed rooms", "Broadcast":
-		start := min(n.Offset, max(0, (l.Count-1)/4*4))
-		if l.Count == 0 {
-			v.text(c, y+190, 26, secondary, span-30, true, choose(l.Loading, "Looking for displays", "No displays found"))
-		}
-		any := false
-		for i, r := range l.Rooms[:l.Count] {
-			any = any || r.Available && r.Broadcast
-			if i < start || i >= start+4 {
-				continue
+	} else {
+		v.background(plain, 0)
+		v.button(44, 40, 152, "< Back", "Back")
+		v.button(w-196, 40, 152, "Home", "Home")
+		v.text(c, 72, 32, ink, w-428, true, choose(page == "", "Intercom", page))
+		y := 160 + (h-800)/3
+		v.panel(left-20, y-26, span+40, 580, 50)
+		row := func(i int, title, hint, action string) {
+			yy := y + 14 + i*106
+			v.panel(left+14, yy, span-28, 88, 28)
+			v.text(left+span/4, yy+44, 23, ink, span/2-52, true, title)
+			v.text(left+span*3/4-24, yy+44, 18, secondary, span/2-68, false, hint)
+			if action != "" {
+				v.text(w-left-52, yy+44, 26, violet, 36, true, ">")
+				v.hit(left+14, yy, span-28, 88, action)
 			}
-			hint := choose(r.Video && l.Camera, "Audio + video", "Audio only")
-			action := "room" + strconv.Itoa(i)
-			if page == "Broadcast" {
-				hint = "Send here"
-				if !r.Broadcast {
-					action = ""
-					hint = "Not supported"
+		}
+		switch page {
+		case "Allowed rooms":
+			start := min(n.Offset, max(0, (l.Count-1)/4*4))
+			for i := start; i < min(start+4, l.Count); i++ {
+				r := l.Rooms[i]
+				row(i-start, r.Name, choose(r.Allowed, "Allowed", "Not allowed"), choose(r.Available, "room"+strconv.Itoa(i), ""))
+			}
+			if start > 0 {
+				v.button(left+14, y+464, 150, "Previous", "Earlier")
+			}
+			if start+4 < l.Count {
+				v.button(w-left-164, y+464, 150, "Next", "More")
+			}
+		case "Recipient":
+			r := l.Room(n.Selected)
+			v.symbolAt(symbol{id: "intercom", tone: iris}, c, y+86, 96)
+			v.text(c, y+190, 44, ink, span-60, true, choose(r.ID == "", "Room unavailable", r.Name))
+			ready := r.Available && m.Known && !m.Muted && (m.Phase == "" || m.Phase == "Error")
+			hint := "Choose how to connect"
+			if !ready {
+				hint = choose(!r.Available, "Recipient unavailable", "Check microphone or end the assistant turn")
+			}
+			v.text(c, y+260, 22, secondary, span-40, false, hint)
+			if ready {
+				v.key(c-185, y+326, 370, "Audio call", "Audio call", violet)
+				if r.Video && l.Camera {
+					v.button(c-185, y+423, 370, "Video call with camera", "Video call")
 				}
 			}
-			if page == "Allowed rooms" {
-				hint = choose(r.Allowed, "Allowed", "Not allowed")
+		case "Call settings":
+			row(0, "Incoming calls", state(l.Incoming), "Incoming")
+			row(1, "Auto-answer", state(l.Auto), "Auto-answer")
+			row(2, "Receive broadcasts", state(l.Broadcasts), "Receive")
+			row(3, "Pause wake word", state(l.PauseWake), "Wake")
+			v.button(left+22, y+462, span/2-36, "Advanced call settings", "Advanced")
+			v.button(c+14, y+462, span/2-36, "Trusted devices", "Devices")
+		case "Auto-answer":
+			row(0, "Answer automatically", state(l.Auto), "Automatic")
+			row(1, "Answer from", choose(l.SelectedOnly, "Selected only", "Everyone"), "Audience")
+			row(2, "Allowed rooms", "Review list", "Allowed rooms")
+			if l.Camera {
+				row(3, "Automatic camera", state(l.AutoVideo), "Auto camera")
 			}
-			if !r.Available {
-				hint = "Unavailable"
-				if page != "Rooms" {
-					action = ""
-				}
-			}
-			row(i-start, r.Name, hint, action)
+			v.text(c, y+491, 18, secondary, span-30, false, "Manage users, API callers and tones in Advanced call settings")
 		}
-		if start > 0 {
-			v.button(left+14, y+464, 150, "Previous", "Earlier")
-		}
-		if start+4 < l.Count {
-			v.button(w-left-164, y+464, 150, "Next", "More")
-		}
-		if page == "Broadcast" && any {
-			v.key(c-137, y+462, 274, "All available rooms", "All rooms", violet)
-		}
-	case "Recipient":
-		r := l.Room(n.Selected)
-		v.wave(c, y+86, violet)
-		v.text(c, y+190, 44, ink, span-60, true, choose(r.ID == "", "Room unavailable", r.Name))
-		ready := r.Available && m.Known && !m.Muted && (m.Phase == "" || m.Phase == "Error")
-		hint := "Choose how to connect"
-		if !ready {
-			hint = choose(!r.Available, "Recipient unavailable", "Check microphone or end the assistant turn")
-		}
-		v.text(c, y+260, 22, secondary, span-40, false, hint)
-		if ready {
-			v.key(c-185, y+326, 370, "Audio call", "Audio call", violet)
-			if r.Video && l.Camera {
-				v.button(c-185, y+423, 370, "Video call with camera", "Video call")
-			}
-		}
-	case "Call settings":
-		row(0, "Incoming calls", state(l.Incoming), "Incoming")
-		row(1, "Auto-answer", state(l.Auto), "Auto-answer")
-		row(2, "Receive broadcasts", state(l.Broadcasts), "Receive")
-		row(3, "Pause wake word", state(l.PauseWake), "Wake")
-		v.button(left+22, y+462, span/2-36, "Advanced call settings", "Advanced")
-		v.button(c+14, y+462, span/2-36, "Trusted devices", "Devices")
-	case "Auto-answer":
-		row(0, "Answer automatically", state(l.Auto), "Automatic")
-		row(1, "Answer from", choose(l.SelectedOnly, "Selected only", "Everyone"), "Audience")
-		row(2, "Allowed rooms", "Review list", "Allowed rooms")
-		if l.Camera {
-			row(3, "Automatic camera", state(l.AutoVideo), "Auto camera")
-		}
-		v.text(c, y+491, 18, secondary, span-30, false, "Manage users, API callers and tones in Advanced call settings")
 	}
 	if n.Sheet == "Devices" {
 		v.targets = v.targets[:0]
@@ -179,7 +151,10 @@ func (v *View) intercom(m Model) {
 		hint := "Your settings lock still applies"
 		confirm := "Confirm"
 		if n.Sheet == "Record" {
-			title = "Broadcast to " + choose(n.Selected == "", "all available rooms", l.Room(n.Selected).Name) + "?"
+			title = "Broadcast to " + choose(n.Selected == "", "all eligible displays", l.Room(n.Selected).Name) + "?"
+			if n.Audience != 0 {
+				title = fmt.Sprintf("Announce to %d selected displays?", bits.OnesCount32(n.Audience))
+			}
 			hint = "Record up to 30 seconds, then send or discard"
 			confirm = "Record"
 		}
@@ -199,23 +174,29 @@ func (v *View) event(m Model) {
 	c := w / 2
 	mid := h / 2
 	video := l.Video && l.State == "talking"
-	title := map[string]string{"ringing": "Incoming", "calling": "Outgoing", "talking": "Connected"}[l.State]
+	title := map[string]string{"ringing": "Incoming", "calling": "Connecting", "talking": "Connected"}[l.State]
 	if title != "" {
 		title += choose(l.Video, " video call", " audio call")
 	}
 	if l.Reconnecting {
 		title = "Reconnecting"
 	}
+	if l.State == "preparing" {
+		title = "Preparing microphone"
+	}
 	if l.State == "recording" {
-		title = "Recording broadcast"
+		title = "Recording announcement"
 	}
 	if l.State == "sending" {
-		title = "Sending broadcast"
+		title = "Submitting announcement"
 	}
 	if m.Nav.Result != "" {
 		title = m.Nav.Result
 	}
 	span := min(w-68, 940)
+	if l.Restricted {
+		l.Name = "Intercom"
+	}
 	if video {
 		// The native callvideo compositor supplies the remote and self layers.
 		clear(v.Pix)
@@ -226,9 +207,9 @@ func (v *View) event(m Model) {
 			v.text(c, mid-35, 22, white, 350, true, "Remote camera off")
 		}
 	} else {
-		v.box(c-span/2, mid-321, span, 642, 55, 0xf1f4ff, .98, true)
+		v.background(sessionShell, 0)
 		v.box(c-72, mid-261, 144, 144, 72, 0xdedbff, 1, false)
-		v.wave(c, mid-189, violet)
+		v.symbolAt(symbol{id: choose(l.State == "preparing" || l.State == "sending" || l.State == "recording", "broadcast", "intercom"), tone: choose(l.Muted || m.Muted || !m.Known, steel, iris)}, c, mid-189, 96)
 		v.text(c, mid-57, 25, violet, span-40, true, title)
 		v.text(c, mid+15, 43, ink, span-42, true, l.Name)
 	}
@@ -238,6 +219,11 @@ func (v *View) event(m Model) {
 	}
 	switch l.State {
 	case "ringing":
+		if l.Restricted {
+			v.key(c-110, bottom+70, 220, "Decline", "End", red)
+			v.text(c, bottom, 20, ink, span-40, true, "Caller unavailable for verification")
+			break
+		}
 		shift := choose(l.Video && l.Camera, 0, 108)
 		v.key(c-310+shift, bottom+70, 190, "Decline", "End", red)
 		v.key(c-95+shift, bottom+70, 190, choose(l.Video, "Audio only", "Answer"), "Answer audio", green)
@@ -247,7 +233,15 @@ func (v *View) event(m Model) {
 		v.text(c, bottom, 19, secondary, span-40, false, choose(l.Video, "Video requires your camera choice", "Answer with audio"))
 	case "calling", "talking":
 		muted := l.Muted || m.Muted || !m.Known
-		status := choose(muted, "Mic muted", "Mic on")
+		status := choose(muted, "Mic muted", "Mic unmuted")
+		if !m.Known {
+			status = "Mic unavailable"
+		}
+		if l.State == "calling" {
+			status = "Waiting for an answer"
+		} else if l.Timed {
+			status = fmt.Sprintf("%02d:%02d    /    %s", l.Seconds/60, l.Seconds%60, status)
+		}
 		if l.Video {
 			status += "    /    " + choose(l.CameraOff || !l.Camera, "Camera off", "Camera on")
 		}
@@ -256,17 +250,19 @@ func (v *View) event(m Model) {
 		}
 		v.text(c, bottom+14, 19, choose(muted, amber, green), span-36, true, status)
 		if l.State == "talking" {
-			v.button(c-315, bottom+53, 200, choose(muted, "Unmute", "Mute"), choose(m.Muted || !m.Known, "", "Mute"))
+			v.button(c-315, bottom+53, 200, choose(muted, "Unmute", "Mute"), choose(m.Muted || !m.Known || l.Restricted && l.Muted, "", "Mute"))
 			if video {
-				v.button(c-100, bottom+53, 200, choose(l.CameraOff, "Camera on", "Camera off"), choose(l.Camera || !l.CameraOff, "Camera", ""))
+				v.button(c-100, bottom+53, 200, choose(l.CameraOff, "Camera on", "Camera off"), choose(l.Camera && !l.Restricted || !l.CameraOff, "Camera", ""))
 			}
 			v.button(c-204, bottom+131, 128, "Vol -", "Quieter")
 			v.text(c, bottom+162, 19, ink, 116, true, fmt.Sprint(l.Volume))
 			v.button(c+76, bottom+131, 128, "Vol +", "Louder")
 		}
-		v.key(choose(l.State == "calling", c-100, c+115), bottom+51, 200, "End call", "End", red)
+		v.key(choose(l.State == "calling", c-100, c+115), bottom+51, 200, choose(l.State == "calling", "Cancel", "End call"), "End", red)
+	case "preparing":
+		v.button(c-140, bottom+65, 280, "Cancel", "Discard")
 	case "recording":
-		v.text(c, bottom, 20, red, span-30, true, fmt.Sprintf("Microphone active   /   %ds left before discard", max(0, 30-l.Seconds)))
+		v.text(c, bottom, 20, red, span-30, true, fmt.Sprintf("Voice recording   /   %ds left before discard", max(0, 30-l.Seconds)))
 		v.button(c-280, bottom+65, 260, "Discard", "Discard")
 		v.key(c+20, bottom+63, 260, "Send", "Send", violet)
 	case "sending":

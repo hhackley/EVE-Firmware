@@ -33,7 +33,7 @@ type audience struct {
 func (a audience) Peers() []peer.Peer {
 	var out []peer.Peer
 	for _, id := range a.ids {
-		if p, ok := a.Find(id); ok && p.ID == id && p.Standing.Trusted() && slices.Contains(p.Caps, shared.Cap) {
+		if p, ok := a.Find(id); ok && p.ID == id && p.Standing == peer.Home && slices.Contains(p.Caps, shared.Cap) {
 			if _, err := p.SecureAddr(); err == nil {
 				out = append(out, p)
 			}
@@ -104,14 +104,18 @@ func record(ctx context.Context, frames <-chan []int16, send <-chan struct{}, al
 		}
 	}
 }
-func Panel(ctx context.Context, ids []string, send <-chan struct{}, sending func()) string {
+func Panel(ctx context.Context, ids []string, send <-chan struct{}, admitted, sending func()) string {
 	if len(ids) == 0 || voice.IntercomHeld() || !voice.IntercomMic() || !voice.VoiceDrained() || busy() {
 		return "Microphone unavailable"
 	}
 	release := voice.HoldIntercom()
 	defer release()
 	allowed := func() bool { return !busy() && voice.IntercomMic() && voice.VoiceDrained() }
+	if ctx.Err() != nil || !allowed() {
+		return "Broadcast discarded"
+	}
 	frames, stop := device{}.Frames()
+	admitted()
 	pcm, err := record(ctx, frames, send, allowed)
 	stop()
 	if err != nil {
@@ -126,7 +130,7 @@ func Panel(ctx context.Context, ids []string, send <-chan struct{}, sending func
 	if err != nil {
 		return "Broadcast failed"
 	}
-	return fmt.Sprintf("Delivered to %d of %d", n, len(ids))
+	return fmt.Sprintf("Submitted to %d of %d displays", n, len(ids))
 }
 
 type broadcastSound struct{ device }

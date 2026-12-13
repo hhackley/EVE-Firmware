@@ -2,12 +2,12 @@ package glass
 
 import (
 	"slices"
-	"strconv"
 )
 
 // Navigation stays on the GUI thread. A system event suspends, rather than
 // replaces, the underlying route. Only compiled applications can own taps.
 type Navigation struct {
+	Audience                uint32
 	Stack                   [8]string
 	Offsets                 [8]int
 	Depth                   int
@@ -145,6 +145,8 @@ type Room struct {
 	Available, Video, Broadcast, Allowed bool
 }
 type Line struct {
+	Restricted, Timed                                                                        bool
+	Epoch                                                                                    int64
 	Enabled, Loading, Camera, Incoming, Auto, SelectedOnly, AutoVideo, PauseWake, Broadcasts bool
 	Rooms                                                                                    [32]Room
 	Count, Volume, Seconds                                                                   int
@@ -162,7 +164,12 @@ func (l Line) Room(id string) Room {
 	return Room{}
 }
 func (m *Model) Observe(l Line) {
-	if m.Nav.Sheet == "Record" && (l.Rooms != m.Line.Rooms || l.Count != m.Line.Count) {
+	if (m.Nav.Sheet == "Record" || m.Nav.Audience != 0 || m.Nav.route() == "Recipient") && (l.Rooms != m.Line.Rooms || l.Count != m.Line.Count) {
+		m.Nav.Audience = 0
+		m.Nav.Selected = ""
+		if m.Nav.route() == "Recipient" {
+			m.Nav.pop()
+		}
 		m.Nav.Sheet = ""
 		m.Nav.Result = "Rooms changed. Please retry"
 	}
@@ -215,7 +222,18 @@ func (m *Model) intercomAction(a string) string {
 	}
 	switch a {
 	case "Back":
+		n.Audience = 0
 		n.pop()
+	case "Multiple":
+		if n.route() == "Broadcast" {
+			n.push(a)
+			n.Selected = ""
+			n.Audience = 0
+		}
+	case "Review":
+		if n.route() == "Multiple" && n.Audience != 0 {
+			n.Sheet = "Record"
+		}
 	case "Rooms", "Broadcast", "Call settings", "Auto-answer", "Allowed rooms":
 		n.push(a)
 	case "More":
@@ -226,15 +244,21 @@ func (m *Model) intercomAction(a string) string {
 		n.Offset = max(0, n.Offset-4)
 	case "Audio call", "Video call", "Advanced", "Sync":
 		return a
-	case "Devices", "Record", "Incoming", "Automatic", "Audience", "Wake", "Receive", "Auto camera":
+	case "Devices", "Incoming", "Automatic", "Audience", "Wake", "Receive", "Auto camera":
 		n.Sheet = a
 	default:
 		for i, r := range m.Line.Rooms[:m.Line.Count] {
-			if a == "room"+strconv.Itoa(i) {
+			if a == roomActions[i] {
+				if n.route() == "Multiple" {
+					if r.Available && r.Broadcast && r.ID != "" {
+						n.Audience ^= 1 << i
+					}
+					break
+				}
 				n.Selected = r.ID
 				switch n.route() {
 				case "Broadcast":
-					if r.Broadcast && r.Available {
+					if r.ID != "" && r.Broadcast && r.Available {
 						n.Sheet = "Record"
 					}
 				case "Allowed rooms":
@@ -247,9 +271,17 @@ func (m *Model) intercomAction(a string) string {
 				break
 			}
 		}
-		if a == "All rooms" {
+		if a == "All rooms" && n.route() == "Broadcast" {
+			n.Audience = 0
+			for i, r := range m.Line.Rooms[:m.Line.Count] {
+				if r.ID != "" && r.Available && r.Broadcast {
+					n.Audience |= 1 << i
+				}
+			}
 			n.Selected = ""
-			n.Sheet = "Record"
+			if n.Audience != 0 {
+				n.Sheet = "Record"
+			}
 		}
 	}
 	return ""

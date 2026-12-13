@@ -58,6 +58,28 @@ func (c canvas) symbolAt(s symbol, x, y, size int) {
 	dot := func(a, b, r int) { d := unit(r); c.box(u(a)-d, v(b)-d, 2*d, 2*d, d, white, 1, false) }
 	circle := func(a, b, r int) { c.ring(u(a), v(b), unit(r), stroke, white) }
 	switch s.id {
+	case "sofa":
+		path(3, 13, 7, 13, 7, 20, 25, 20, 25, 13, 29, 13, 29, 25, 3, 25, 3, 13)
+		path(7, 13, 7, 6, 25, 6, 25, 13)
+		path(7, 25, 7, 28)
+		path(25, 25, 25, 28)
+	case "pot":
+		path(2, 12, 30, 12)
+		path(6, 12, 6, 26, 26, 26, 26, 12)
+		path(7, 8, 25, 8)
+		path(13, 5, 19, 5)
+	case "bed":
+		path(2, 6, 2, 26)
+		path(2, 21, 30, 21, 30, 26)
+		path(3, 16, 29, 16, 29, 21)
+		path(6, 13, 12, 13)
+	case "display":
+		path(2, 5, 30, 5, 30, 23, 2, 23, 2, 5)
+		path(16, 23, 16, 28)
+		path(9, 28, 23, 28)
+	case "broadcast":
+		path(3, 11, 12, 11, 28, 4, 28, 25, 12, 19, 3, 19, 3, 11)
+		path(9, 19, 12, 28, 17, 28, 14, 20)
 	case "Home":
 		path(2, 15, 16, 3, 30, 15)
 		path(6, 13, 6, 27, 13, 27, 13, 19, 19, 19, 19, 27, 26, 27, 26, 13)

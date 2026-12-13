@@ -84,3 +84,17 @@ func TestRecordingReleaseAndMute(t *testing.T) {
 		}
 	}
 }
+
+func TestCommunicationAudience(t *testing.T) {
+	p := peer.Peer{ID: "one", Standing: peer.Home, Secure: 444, Caps: []string{"broadcast"}, Addrs: []net.IP{net.IPv4(192, 0, 2, 1)}}
+	g := group{p, p}
+	g[1].ID = "new"
+	a := audience{g, []string{"one", "missing"}}
+	if got := a.Peers(); len(got) != 1 || got[0].ID != "one" {
+		t.Fatal("expanded")
+	}
+	g[0].Standing = peer.Open
+	if len(a.Peers()) != 0 {
+		t.Fatal("revoked")
+	}
+}

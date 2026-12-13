@@ -5,6 +5,7 @@ package gui
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -50,6 +51,7 @@ type recording struct {
 	cancel              context.CancelFunc
 	send                chan struct{}
 	state, name, notice string
+	submitted           bool
 }
 
 var announcement recording
@@ -70,10 +72,11 @@ func (r *recording) begin(ids []string, name string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	send := make(chan struct{}, 1)
 	r.started = time.Now()
-	r.send, r.cancel, r.state, r.name, r.notice = send, cancel, "recording", name, ""
+	r.submitted = false
+	r.send, r.cancel, r.state, r.name, r.notice = send, cancel, "preparing", name, ""
 	go func() {
 		defer cancel()
-		result := broadcast.Panel(ctx, ids, send, func() { r.Lock(); r.state = "sending"; r.Unlock() })
+		result := broadcast.Panel(ctx, ids, send, func() { r.Lock(); r.state = "recording"; r.Unlock() }, func() { r.Lock(); r.state = "sending"; r.Unlock() })
 		r.Lock()
 		r.state = ""
 		r.name = ""
@@ -84,10 +87,28 @@ func (r *recording) begin(ids []string, name string) {
 		shell.Get().Redraw()
 	}()
 }
+func (r *recording) observe(l *glass.Line) {
+	r.Lock()
+	defer r.Unlock()
+	if r.state != "" {
+		l.Epoch = r.started.UnixNano()
+	}
+	if r.state == "recording" {
+		l.Seconds = int(time.Since(r.started) / time.Second)
+	}
+	l.State, l.Name, l.Notice = r.state, r.name, r.notice
+}
+func (r *recording) submit(epoch int64) {
+	r.Lock()
+	defer r.Unlock()
+	if r.state == "recording" && r.started.UnixNano() == epoch && !r.submitted {
+		r.submitted = true
+		r.send <- struct{}{}
+	}
+}
 func room(p peer.Peer, c schema.Call) glass.Room {
-	_, err := p.URL()
 	_, secure := p.SecureAddr()
-	return glass.Room{ID: p.ID, Name: p.Name, Available: p.ID != "" && p.Standing.Trusted() && err == nil, Video: p.Video(), Broadcast: secure == nil && slices.Contains(p.Caps, "broadcast"), Allowed: slices.Contains(c.Peers(), p.ID)}
+	return glass.Room{ID: p.ID, Available: p.ID != "" && p.Standing == peer.Home && secure == nil, Video: p.Video(), Broadcast: secure == nil && slices.Contains(p.Caps, "broadcast"), Allowed: slices.Contains(c.Peers(), p.ID)}
 }
 
 var discoveryStarted = time.Now()
@@ -100,7 +121,7 @@ func snapshot() glass.Line {
 		if l.Count == len(l.Rooms) {
 			break
 		}
-		if p.ID == "" || l.Room(p.ID).ID != "" {
+		if p.Standing != peer.Home || p.ID == "" || l.Room(p.ID).ID != "" {
 			continue
 		}
 		l.Rooms[l.Count] = room(p, cfg)
@@ -108,23 +129,24 @@ func snapshot() glass.Line {
 	}
 	l.Loading = l.Count == 0 && time.Since(discoveryStarted) < 3*time.Second
 	slices.SortFunc(l.Rooms[:l.Count], func(a, b glass.Room) int {
-		if a.Name == b.Name {
-			return strings.Compare(a.ID, b.ID)
-		}
-		return strings.Compare(a.Name, b.Name)
+		return strings.Compare(a.ID, b.ID)
 	})
+	for i := range l.Count {
+		l.Rooms[i].Name = "Display " + strconv.Itoa(i+1)
+	}
 	if c, ok := call.Get().Now(); ok {
 		announcement.stop()
-		l.ID, l.Name, l.State = c.ID, c.Peer.Name, c.State.String()
+		l.ID, l.Name, l.State = c.ID, "Intercom", c.State.String()
+		l.Epoch = c.Since.UnixNano()
+		l.Restricted = !l.Room(c.Peer.ID).Available
+		if c.State == native.Talking && !c.Since.IsZero() {
+			l.Timed = true
+			l.Seconds = max(0, int(time.Since(c.Since)/time.Second))
+		}
 		l.Video, l.Muted, l.CameraOff, l.RemoteMuted, l.RemoteOff, l.Reconnecting = c.Video, c.Muted, c.CameraOff, c.RemoteMuted, c.RemoteCameraOff, c.Reconnecting
 		l.Volume = volume.Get().Level(config.StreamVoice)
 	} else {
-		announcement.Lock()
-		if announcement.state == "recording" {
-			l.Seconds = int(time.Since(announcement.started) / time.Second)
-		}
-		l.State, l.Name, l.Notice = announcement.state, announcement.name, announcement.notice
-		announcement.Unlock()
+		announcement.observe(&l)
 	}
 	return l
 }
@@ -144,7 +166,7 @@ func control(c calls, m glass.Model, a string, find func(string) (peer.Peer, boo
 	current, ok := c.Now()
 	if a == "Audio call" || a == "Video call" {
 		p, found := find(m.Nav.Selected)
-		if !found || p.ID != m.Nav.Selected || !p.Standing.Trusted() || !l.Room(p.ID).Available {
+		if !found || p.ID != m.Nav.Selected || !room(p, schema.Call{}).Available || !l.Room(p.ID).Available {
 			return "Room unavailable"
 		}
 		video := a == "Video call"
@@ -156,14 +178,14 @@ func control(c calls, m glass.Model, a string, find func(string) (peer.Peer, boo
 		}
 		return ""
 	}
-	if !ok || current.ID == "" || current.ID != l.ID || current.State.String() != l.State {
+	if !ok || l.Epoch != 0 && current.Since.UnixNano() != l.Epoch || current.ID == "" || current.ID != l.ID || current.State.String() != l.State {
 		return ""
 	}
 	if a == "End" {
 		c.Hangup()
 		return ""
 	}
-	if current.State == native.Ringing {
+	if current.State == native.Ringing && !l.Restricted {
 		if a == "Answer audio" {
 			c.AnswerAudio()
 		}
@@ -173,11 +195,11 @@ func control(c calls, m glass.Model, a string, find func(string) (peer.Peer, boo
 	} else if current.State == native.Talking {
 		switch a {
 		case "Mute":
-			if !current.Muted || m.Known && !m.Muted {
-				c.Mute(!l.Muted)
+			if current.Muted == l.Muted && (!current.Muted || m.Known && !m.Muted && !l.Restricted) {
+				c.Mute(!current.Muted)
 			}
 		case "Camera":
-			if current.Video && (!l.CameraOff || l.Camera) {
+			if current.Video && (!l.CameraOff || l.Camera && !l.Restricted) {
 				c.Camera(l.CameraOff)
 			}
 		case "Louder", "Quieter":
@@ -230,9 +252,16 @@ func configure(a string, m glass.Model) {
 		}
 	}
 }
-func recipients(l glass.Line, id string) []string {
+
+func selectedRecipients(l glass.Line, id string, mask uint32) []string {
+	if id == "" && mask == 0 {
+		return nil
+	}
 	var ids []string
-	for _, r := range l.Rooms[:l.Count] {
+	for i, r := range l.Rooms[:l.Count] {
+		if r.ID == "" || mask != 0 && mask&(1<<i) == 0 {
+			continue
+		}
 		if (id == "" || id == r.ID) && r.Available && r.Broadcast {
 			ids = append(ids, r.ID)
 		}
@@ -246,17 +275,28 @@ func (p *glassPage) dispatch(a string) {
 	m := p.model
 	fresh := snapshot()
 	if a == "Discard" {
-		announcement.stop()
+		announcement.Lock()
+		if announcement.cancel != nil && announcement.started.UnixNano() == m.Line.Epoch {
+			announcement.cancel()
+		}
+		announcement.Unlock()
 		return
 	}
-	if a == "End" && m.Line.ID != "" && m.Line.ID == fresh.ID && m.Line.State == fresh.State {
+	if a == "End" && m.Line.ID != "" && m.Line.ID == fresh.ID && m.Line.State == fresh.State && m.Line.Epoch == fresh.Epoch {
 		if p.ending != fresh.ID {
 			p.ending = fresh.ID
 			go control(call.Get(), m, a, discovery.Get().Find)
 		}
 		return
 	}
-	if a == "Send" {
+	if !currentScope(m.Management) {
+		announcement.stop()
+		if a == "Mute" && !m.Line.Muted || a == "Camera" && !m.Line.CameraOff {
+			control(call.Get(), m, a, discovery.Get().Find)
+		}
+		return
+	}
+	if a == "Send" || fresh.State == "talking" {
 		fresh.Seconds = m.Line.Seconds
 	}
 	if fresh != m.Line {
@@ -265,13 +305,13 @@ func (p *glassPage) dispatch(a string) {
 	switch a {
 	case "Advanced", "Trust", "Sync", "Incoming", "Automatic", "Auto camera", "Audience", "Wake", "Receive", "Permission":
 		lock.Get().Gate().Open(func() {
-			if shell.Get().Top() == page && snapshot() == fresh {
+			if shell.Get().Top() == page && currentScope(m.Management) && snapshot() == fresh {
 				configure(a, m)
 			}
 		})
 	case "Record":
-		ids := recipients(m.Line, m.Nav.Selected)
-		name := "All available rooms"
+		ids := selectedRecipients(m.Line, m.Nav.Selected, m.Nav.Audience)
+		name := strconv.Itoa(len(ids)) + " selected displays"
 		if m.Nav.Selected != "" {
 			name = m.Line.Room(m.Nav.Selected).Name
 		}
@@ -280,20 +320,13 @@ func (p *glassPage) dispatch(a string) {
 			return
 		}
 		if len(ids) > 0 {
-			p.model.Line.State = "recording"
+			p.model.Line.State = "preparing"
 			p.model.Line.Name = name
 			announcement.begin(ids, name)
 		}
 
 	case "Send":
-		announcement.Lock()
-		if announcement.state == "recording" {
-			select {
-			case announcement.send <- struct{}{}:
-			default:
-			}
-		}
-		announcement.Unlock()
+		announcement.submit(m.Line.Epoch)
 	default:
 		if (a == "Audio call" || a == "Video call") && (voice.IntercomHeld() || !voice.IntercomMic()) {
 			p.model.Nav.Result = "Microphone unavailable"

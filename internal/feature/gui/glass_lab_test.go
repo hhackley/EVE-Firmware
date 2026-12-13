@@ -276,3 +276,53 @@ func BenchmarkCenterSuppression(b *testing.B) {
 		}
 	})
 }
+
+func TestCommunicationPublication(t *testing.T) {
+	defer releaseGlass()
+	p := new(glassPage)
+	m := animated()
+	m.Line = glass.Line{ID: "fixture", State: "talking", Timed: true}
+	now := time.Now()
+	p.upload(m, now, true)
+	old, _ := gg.LookupImage(p.src)
+	saved := bytes.Clone(old.Pix)
+	if m.FrameActive() || p.orb != "" || !samePresentation(p.last, m) || publicationTime(m, now) != publicationTime(m, now.Add(time.Minute)) {
+		t.Fatal("idle")
+	}
+	m.Line.Seconds++
+	m.Line.Muted = true
+	if samePresentation(p.last, m) {
+		t.Fatal("stale")
+	}
+	p.upload(m, now, true)
+	p.suspendHouse()
+	if p.view != nil || gg.HasImage(baseKey) || !bytes.Equal(saved, old.Pix) {
+		t.Fatal("publication")
+	}
+}
+func BenchmarkCommunicationSuppression(b *testing.B) {
+	m := animated()
+	m.Line.State = "talking"
+	b.Run("same", func(b *testing.B) {
+		for b.Loop() {
+			if !samePresentation(m, m) {
+				b.Fatal()
+			}
+		}
+	})
+	b.Run("hidden", func(b *testing.B) {
+		for b.Loop() {
+			if _, ok := visibleSample(func() glass.Model { panic("sampled") }); ok {
+				b.Fatal()
+			}
+		}
+	})
+}
+
+func TestCommunicationWithdrawal(t *testing.T) {
+	for _, s := range []terminal.State{terminal.Revoked, terminal.Invalid, terminal.Unenrolled, terminal.Incompatible} {
+		if currentScope(terminal.Snapshot{State: s}) {
+			t.Fatal(s)
+		}
+	}
+}
