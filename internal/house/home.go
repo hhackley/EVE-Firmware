@@ -29,9 +29,9 @@ type Catalog struct {
 }
 
 func (c *Catalog) Find(id string) (Device, bool) {
-	for _, d := range c.Devices[:c.Count] {
-		if d.ID == id {
-			return d, true
+	for i := range c.Count {
+		if c.Devices[i].ID == id {
+			return c.Devices[i], true
 		}
 	}
 	return Device{}, false
@@ -57,15 +57,24 @@ type Lab struct {
 	Status     string
 	Epoch      uint64
 	listener   func(*Catalog)
+	last       *Catalog
 	generation uint64
 }
 
 func (l *Lab) snapshot() *Catalog {
-	c := &Catalog{Panels: l.Panels, Status: l.Status, Title: "Household", Epoch: l.Epoch}
+	c := new(Catalog)
+	l.project(c)
+	return c
+}
+
+// project fills a fresh zeroed catalog under the lab lock.
+func (l *Lab) project(c *Catalog) {
+	c.Panels, c.Status, c.Title, c.Epoch = l.Panels, l.Status, "Household", l.Epoch
 	if c.Status != "Connected" {
-		return c
+		return
 	}
-	for _, r := range l.Rows {
+	for i := range l.Rows {
+		r := &l.Rows[i]
 		e := r.Entity
 		if !r.Visible || !homecontrol.Includes(l.Pick, e) {
 			continue
@@ -83,7 +92,6 @@ func (l *Lab) snapshot() *Catalog {
 		c.Devices[c.Count] = d
 		c.Count++
 	}
-	return c
 }
 func (l *Lab) Discover() *Catalog { l.mu.Lock(); defer l.mu.Unlock(); return l.snapshot() }
 
@@ -100,6 +108,7 @@ func (l *Lab) Subscribe(fn func(*Catalog)) func() {
 		defer l.mu.Unlock()
 		if g == l.generation {
 			l.listener = nil
+			l.last = nil
 		}
 	}
 }
@@ -107,10 +116,27 @@ func (l *Lab) Subscribe(fn func(*Catalog)) func() {
 // Callback only publishes an immutable value, never re-enters the source.
 func (l *Lab) publish() {
 	if l.listener != nil {
-		l.listener(l.snapshot())
+		l.last = l.snapshot()
+		l.listener(l.last)
 	}
 }
-func (l *Lab) Refresh()             { l.mu.Lock(); defer l.mu.Unlock(); l.publish() }
+func (l *Lab) Refresh() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.listener == nil {
+		return
+	}
+	// Change always advances the authorization epoch. Only a refresh
+	// with an identical projection, including epoch, can be suppressed.
+	var next Catalog
+	l.project(&next)
+	if l.last != nil && next == *l.last {
+		return
+	}
+	l.last = new(Catalog)
+	*l.last = next
+	l.listener(l.last)
+}
 func (l *Lab) Change(fn func(*Lab)) { l.mu.Lock(); defer l.mu.Unlock(); fn(l); l.Epoch++; l.publish() }
 func Fixture() *Lab {
 	l := &Lab{Status: "Connected", Epoch: 1, Pick: schema.HomePick{All: true}}

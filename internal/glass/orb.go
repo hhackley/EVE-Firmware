@@ -68,7 +68,10 @@ func (c canvas) activity(state string, frame, rate int) {
 		rx, ry, tone, alpha = 139, 141, 0xf2f4ff, .76
 	}
 	if tone != 0 {
-		src, base := canvas{homeBase()}, canvas{backdrop()}
+		// The animated rectangle lies entirely outside the fixed chrome.
+		layers.Lock()
+		defer layers.Unlock()
+		src, base := canvas{layers.load(layerKey{layout: homeShell})}, canvas{layers.base}
 		for j := -178; j <= 178; j++ {
 			row := (y+j)*c.Stride + (x-197)*4
 			copy(c.Pix[row:row+396*4], base.Pix[row:row+396*4])

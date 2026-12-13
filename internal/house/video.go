@@ -68,7 +68,13 @@ func (p *Pattern) Revoke(id uint16) {
 		p.stop()
 	}
 }
-func (p *Pattern) stop() { p.id = 0; p.frame = nil }
+func (p *Pattern) stop() {
+	p.id = 0
+	if p.frame != nil {
+		clear(p.frame.Pix)
+		p.frame = nil
+	}
+}
 func (p *Pattern) Close(token uint64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

@@ -3,7 +3,6 @@ package glass
 import (
 	"fmt"
 	"image"
-	"sync"
 	"time"
 	_ "time/tzdata"
 
@@ -225,11 +224,7 @@ func (c canvas) icon(x, y, n int, kind string) {
 	}
 }
 
-// Cache fixed home geometry once. Animation scales the original glass
-// layers and adds light locally without repeating the polar calculations.
-var homeBase = sync.OnceValue(func() *image.RGBA {
-	c := canvas{image.NewRGBA(image.Rect(0, 0, W, H))}
-	copy(c.Pix, backdrop().Pix)
+func paintHome(c canvas) {
 	c.panel(38, 137, 420, 386, 51)
 	for i := range 3 {
 		y := 137 + 130*i
@@ -237,9 +232,7 @@ var homeBase = sync.OnceValue(func() *image.RGBA {
 		c.panel(898, y+23, 60, 62, 21)
 	}
 	c.orb(656, 273, 200)
-	return c.RGBA
-})
-
+}
 func Render(m Model, now time.Time) *View {
 	return new(View).Draw(m, now)
 }
@@ -256,10 +249,9 @@ func (v *View) Draw(m Model, now time.Time) *View {
 		if m.Portrait {
 			return v.upright(m)
 		}
-		if v.RGBA == nil || v.Rect.Dx() != W {
-			v.canvas = canvas{image.NewRGBA(image.Rect(0, 0, W, H))}
-		}
-		copy(v.Pix, wallpaper().Pix)
+		v.resize(W, H)
+
+		v.background(plain, 0)
 		v.targets = v.targets[:0]
 		v.previous = m
 		v.lastDraw = now
@@ -269,9 +261,8 @@ func (v *View) Draw(m Model, now time.Time) *View {
 	if m.Portrait && (m.smart() || m.Page == "media" || m.Page == "Apps" || m.Page == "intercom" || m.Line.busy() || m.Nav.Result != "") {
 		return v.upright(m)
 	}
-	if v.RGBA == nil || v.Rect.Dx() != W {
-		v.canvas = canvas{image.NewRGBA(image.Rect(0, 0, W, H))}
-	}
+	v.resize(W, H)
+
 	// A phase-only tick changes no touch geometry or surrounding labels.
 	if m.FrameActive() && m == v.previous && m.bannerAt(now) == m.bannerAt(v.lastDraw) && now.Truncate(time.Minute) == v.lastDraw.Truncate(time.Minute) && !now.IsZero() {
 		v.activity(m.Status(), m.Frame(now), m.rate())
@@ -280,12 +271,20 @@ func (v *View) Draw(m Model, now time.Time) *View {
 	v.previous, v.lastDraw = m, now
 	v.targets = v.targets[:0]
 	home := m.Page == "" || m.Page == "Conversation"
+	if m.smart() && !m.Line.busy() && m.Nav.Result == "" {
+		for _, app := range applications {
+			if m.Page == app.id && app.available(m) {
+				v.household(m)
+				return v
+			}
+		}
+	}
 	if m.smart() || m.Line.busy() || m.Nav.Result != "" || m.Page == "intercom" || m.Page == "media" {
-		copy(v.Pix, wallpaper().Pix)
+		v.background(plain, 0)
 	} else if home {
-		copy(v.Pix, homeBase().Pix)
+		v.background(homeShell, 0)
 	} else {
-		copy(v.Pix, backdrop().Pix)
+		v.background(chrome, 0)
 	}
 
 	if m.Line.busy() || m.Nav.Result != "" {

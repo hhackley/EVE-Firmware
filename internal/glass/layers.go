@@ -1,0 +1,153 @@
+package glass
+
+import (
+	"image"
+	"math"
+	"sync"
+)
+
+// Each recipe fixes the clip, scale, spacing, radii and panel effects.
+// Only grid count and orientation vary in the current public theme.
+type recipe uint8
+
+const (
+	plain recipe = iota
+	chrome
+	homeShell
+	grid
+)
+
+type layerKey struct {
+	layout                            recipe
+	cards                             int
+	portrait                          bool
+	theme, material, source, audience uint64
+}
+
+// One pinned base plus one replaceable dependent (the only eviction
+// candidate). No references escape the lock. Neither contains user data.
+type layerCache struct {
+	sync.Mutex
+	base, composed *image.RGBA
+	key            layerKey
+}
+
+var layers layerCache
+
+func (v *View) resize(w, h int) {
+	if v.RGBA == nil {
+		v.RGBA = image.NewRGBA(image.Rect(0, 0, w, h))
+	}
+	if v.Rect.Dx() != w {
+		v.Rect = image.Rect(0, 0, w, h)
+		v.Stride = w * 4
+		v.previous = Model{}
+	}
+}
+
+func (c canvas) background(layout recipe, n int) {
+	layers.Lock()
+	defer layers.Unlock()
+	src := layers.load(layerKey{layout: layout, cards: n, portrait: c.Rect.Dx() == H})
+	copy(c.Pix, src.Pix)
+}
+
+// load requires the lock through the last read, including orb sampling.
+func (l *layerCache) load(k layerKey) *image.RGBA {
+	if l.base == nil || k.source != l.key.source || k.theme != l.key.theme || k.audience != l.key.audience {
+		if l.base == nil {
+			l.base = image.NewRGBA(image.Rect(0, 0, W, H))
+		}
+		l.base.Rect = image.Rect(0, 0, W, H)
+		l.base.Stride = W * 4
+		paintWallpaper(canvas{l.base})
+		l.key = layerKey{source: k.source, theme: k.theme, audience: k.audience}
+	}
+	if l.composed == nil && (k.layout != plain || k.portrait) {
+		l.composed = image.NewRGBA(l.base.Rect)
+	}
+	if k.portrait != l.key.portrait {
+		// Evict the composition first and transpose into its storage.
+		a, b := l.base, l.composed
+		w, h := a.Rect.Dx(), a.Rect.Dy()
+		b.Rect = image.Rect(0, 0, h, w)
+		b.Stride = h * 4
+		for y := range h {
+			for x := range w {
+				b.SetRGBA(y, x, a.RGBAAt(x, y))
+			}
+		}
+		l.base, l.composed = b, a
+		l.key = layerKey{portrait: k.portrait, source: k.source, theme: k.theme, audience: k.audience}
+	}
+	if k.layout == plain {
+		return l.base
+	}
+	if k != l.key {
+		c := canvas{l.composed}
+		c.Rect, c.Stride = l.base.Rect, l.base.Stride
+		copy(c.Pix, l.base.Pix)
+		switch k.layout {
+		case chrome, homeShell:
+			paintChrome(c)
+			if k.layout == homeShell {
+				paintHome(c)
+			}
+		case grid:
+			c.paintGrid(k.cards)
+		}
+		l.key = k
+	}
+	return l.composed
+}
+
+func gridSize(w int) (cols, dx, dy int) {
+	cols, dy = 3, 161
+	if w == H {
+		cols, dy = 2, 192
+	}
+	return cols, (w - 54) / cols, dy
+}
+
+// Evaluate the panel shader once per local pixel across the grid. Descending
+// local y then x preserves row-major painting at overlapping shadows. At a
+// shared pixel the upper panel has larger local y, the left one larger x.
+// The fixed 34px inset keeps the full 32px effect inside the opaque canvas.
+func (c canvas) paintGrid(n int) {
+	if n == 0 {
+		return
+	}
+	cols, dx, dy := gridSize(c.Rect.Dx())
+	var origins [9]int
+	for i := range n {
+		origins[i] = c.PixOffset(34+i%cols*dx, 154+i/cols*dy)
+	}
+	w, h := float64(dx-16), float64(dy-16)
+	for j := dy + 15; j >= -32; j-- {
+		v := float64(j) + .5
+		for i := dx + 15; i >= -32; i-- {
+			u := float64(i) + .5
+			x, y := math.Abs(u-w/2)-w/2+34, math.Abs(v-h/2)-h/2+34
+			d := math.Sqrt(sq(max(x, 0))+sq(max(y, 0))) + min(max(x, y), 0) - 34
+			var tint, shine, coverage float64
+			if d > 1 {
+				coverage = .13 * glow(d/17, 0) * clip(v/h+.1)
+			} else {
+				tint = .42 + .12*sq(1-v/h) + .13*glow(d/12, 0)
+				shine = (.75*glow(d/1.8, 0) + .24*glow(d/7, 0)) * (.35 + .65*math.Abs(u/w+v/h-1))
+				coverage = .5 - d
+			}
+			for _, origin := range origins[:n] {
+				at := origin + j*c.Stride + i*4
+				p := c.Pix[at : at+3]
+				base := rgb{float64(p[0]), float64(p[1]), float64(p[2])}
+				a := col(0x4d4aa3)
+				if d <= 1 {
+					a = base.mix(col(0xf3f5fc), tint).mix(col(white), shine)
+				}
+				a = base.mix(a, coverage)
+				p[0], p[1], p[2] = uint8(a.r+.5), uint8(a.g+.5), uint8(a.b+.5)
+			}
+		}
+	}
+}

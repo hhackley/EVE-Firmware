@@ -50,7 +50,8 @@ type glassPage struct {
 	lab              *house.Lab
 	catalog          atomic.Pointer[house.Catalog]
 	unsubscribe      func()
-	houseMu          sync.Mutex
+	houseMu          sync.Mutex // fences subscription, video, upload and hide
+	generation       atomic.Uint64
 	selection        *pendingSelect
 	newsMu           sync.Mutex
 	feed             sharedFeed
@@ -138,10 +139,11 @@ func (m *management) mount(ctx context.Context) {
 					delay = 250 * time.Millisecond
 				}
 				ticker.Reset(delay)
-				if !assistant.GlassVisible.Load() {
+				a, visible := visibleSample(m.sample)
+				if !visible {
+					last = glass.Model{}
 					continue
 				}
-				a := m.sample()
 				next := now.Unix()
 				f := 0
 				if delay < 250*time.Millisecond {
@@ -157,6 +159,13 @@ func (m *management) mount(ctx context.Context) {
 		}
 	}()
 }
+func visibleSample(sample func() glass.Model) (glass.Model, bool) {
+	if !assistant.GlassVisible.Load() {
+		return glass.Model{}, false
+	}
+	return sample(), true
+}
+
 func (m *management) sample() glass.Model {
 	a := glass.Model{Firmware: layout.Version, Line: snapshot()}
 	if m.client != nil {
@@ -175,6 +184,7 @@ func (m *management) sample() glass.Model {
 	return a
 }
 func (p *glassPage) build(w *gg.Window) gg.View {
+	generation := p.generation.Load()
 	if p.reset.Swap(false) {
 		p.model.Page = ""
 		p.model.StopVideo()
@@ -221,6 +231,10 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 	}
 	a.Viewer = p.model.Viewer
 	p.houseMu.Lock()
+	if generation != p.generation.Load() || !assistant.GlassVisible.Load() {
+		p.houseMu.Unlock()
+		return nil
+	}
 	if p.lab == nil {
 		p.lab = house.Fixture()
 		a.LoadLayout(layoutSlot())
@@ -228,12 +242,12 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 	if p.unsubscribe == nil {
 		p.unsubscribe = p.lab.Subscribe(p.catalog.Store)
 	}
-	p.houseMu.Unlock()
 	a.House.Catalog = p.catalog.Load()
 	if a.House.Result == "Accepted" {
 		p.lab.Observe(a.House.Request)
 		a.House.Catalog = p.catalog.Load()
 	}
+	p.houseMu.Unlock()
 	a.Observe(line)
 	a.ObserveDay(p.daily.value.Load(), time.Now())
 	a.CheckTask(time.Now())
@@ -279,6 +293,14 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 	requested := p.model.FPS
 	width, height := w.WindowSize()
 	a.Portrait = height > width
+	p.houseMu.Lock()
+	defer p.houseMu.Unlock()
+	if generation != p.generation.Load() || !assistant.GlassVisible.Load() {
+		return nil
+	}
+	if p.view == nil {
+		a.StopVideo()
+	}
 	a.SyncVideo(labVideo, true)
 	p.model = a
 	p.model.FPS = requested
@@ -289,7 +311,7 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 	minute, frame := now.Unix()/60, a.Frame(now)
 
 	native := int(width) == glass.W && int(height) == glass.H
-	if p.view == nil || p.last != a || minute != p.minute || frame != p.frame || !gg.HasImage(baseKey) || p.orb != "" && (!native || !gg.HasImage(orbKey)) {
+	if p.view == nil || !samePresentation(p.last, a) || minute != p.minute || frame != p.frame || !gg.HasImage(baseKey) || p.orb != "" && (!native || !gg.HasImage(orbKey)) {
 		started := time.Now()
 		p.upload(a, now, native)
 		p.elapsed = time.Since(started)
@@ -305,7 +327,13 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 				return
 			}
 			x, y := e.Event.MouseX-e.Layout.Shape.X, e.Event.MouseY-e.Layout.Shape.Y
+			p.houseMu.Lock()
+			if p.view == nil || generation != p.generation.Load() {
+				p.houseMu.Unlock()
+				return
+			}
 			action := p.view.Tap(int(x*float32(p.view.Rect.Dx())/float32(width)), int(y*float32(p.view.Rect.Dy())/float32(height)))
+			p.houseMu.Unlock()
 			if action == "Call settings" && p.model.Page == "intercom" {
 				lock.Get().Gate().Open(func() {
 					if shell.Get().Top() == p && p.model.Page == "intercom" && !p.reset.Load() {
@@ -364,6 +392,15 @@ const (
 	orbH    = 357
 )
 
+// Outside home and household, only catalog availability affects navigation.
+// Always process the full authoritative model before comparing pixels.
+func samePresentation(a, b glass.Model) bool {
+	if a.Page != "" && a.Page != "Conversation" && a.Page != "house" && a.House.Catalog != nil && b.House.Catalog != nil {
+		a.House.Catalog = b.House.Catalog
+	}
+	return a == b
+}
+
 func releaseGlass() { gg.DropImage(orbKey); gg.DropImage(baseKey) }
 
 // The registry owns each published byte slice indefinitely, including
@@ -399,6 +436,15 @@ func (p *glassPage) suspendHouse() {
 		p.unsubscribe = nil
 	}
 	labVideo.Close(0)
+	p.generation.Add(1)
+	p.catalog.Store(nil)
+	releaseGlass()
+	if p.view != nil {
+		clear(p.view.Pix)
+	}
+	p.view = nil
+	p.last = glass.Model{}
+	p.src, p.orb = "", ""
 }
 
 func (p *glassPage) localGate() {

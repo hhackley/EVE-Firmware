@@ -8,7 +8,9 @@ import (
 	"time"
 
 	gg "github.com/go-gui-org/go-gui/gui"
+	"github.com/ygelfand/LANovo/internal/feature/assistant"
 	"github.com/ygelfand/LANovo/internal/glass"
+	"github.com/ygelfand/LANovo/internal/house"
 	"github.com/ygelfand/LANovo/internal/interaction"
 	"github.com/ygelfand/LANovo/internal/terminal"
 )
@@ -102,5 +104,38 @@ func TestGlassVoiceSequence(t *testing.T) {
 	}
 	if a.Phase != "" || m.Apply(id, interaction.Playback) {
 		t.Fatal("revived")
+	}
+}
+
+func TestHiddenFrames(t *testing.T) {
+	old := assistant.GlassVisible.Swap(false)
+	defer assistant.GlassVisible.Store(old)
+	p := new(glassPage)
+	a := animated()
+	p.upload(a, time.Unix(100, 0), true)
+	published, _ := gg.LookupImage(p.src)
+	saved := bytes.Clone(published.Pix)
+	mutable := p.view.Pix
+	done := make(chan bool)
+	go func() { done <- bytes.Equal(published.Pix, saved) }()
+	p.suspendHouse()
+	if !<-done || !bytes.Equal(published.Pix, saved) || !bytes.Equal(mutable, make([]byte, len(mutable))) || gg.HasImage(baseKey) || gg.HasImage(orbKey) || p.view != nil {
+		t.Fatal("hide ownership")
+	}
+	for range 10 {
+		if _, ok := visibleSample(func() glass.Model { t.Fatal("hidden sample"); return a }); ok {
+			t.Fatal("hidden redraw")
+		}
+	}
+	a.Page = "diagnostics"
+	a.House.Catalog = house.Fixture().Discover()
+	b := a
+	b.House.Catalog = house.Fixture().Discover()
+	if !samePresentation(a, b) {
+		t.Fatal("unrelated update")
+	}
+	b.House.Catalog = nil
+	if samePresentation(a, b) {
+		t.Fatal("lost availability")
 	}
 }

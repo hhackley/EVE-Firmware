@@ -2,19 +2,13 @@ package glass
 
 import (
 	"fmt"
-	"image"
 	"strconv"
 )
 
 func (v *View) upright(m Model) *View {
-	if v.RGBA == nil || v.Rect.Dx() != H {
-		v.canvas = canvas{image.NewRGBA(image.Rect(0, 0, H, W))}
-	}
-	b := wallpaper()
-	for y := range W {
-		for x := range H {
-			v.SetRGBA(x, y, b.RGBAAt(y, x))
-		}
+	v.resize(H, W)
+	if !m.smart() || m.Line.busy() || m.Nav.Result != "" {
+		v.background(plain, 0)
 	}
 	v.targets = v.targets[:0]
 	if m.Line.busy() || m.Nav.Result != "" {

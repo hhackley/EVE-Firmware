@@ -95,7 +95,9 @@ type Actions interface {
 }
 
 func (l *Lab) valid(q Request) bool {
-	d, ok := l.snapshot().Find(q.ID)
+	var c Catalog
+	l.project(&c)
+	d, ok := c.Find(q.ID)
 	return ok && q.Epoch == l.Epoch && d.Allows(q)
 }
 func (l *Lab) Authorize(q Request) bool { l.mu.Lock(); defer l.mu.Unlock(); return l.valid(q) }

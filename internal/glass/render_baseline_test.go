@@ -14,13 +14,15 @@ import (
 func BenchmarkFirstWallpaper(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
-		wallpaper()
+		layers.Lock()
+		layers.load(layerKey{})
+		layers.Unlock()
 	}
 }
 
-// Test-only control for the landscape geometry cached by boardBase.
+// Test-only control for the landscape geometry cached by the grid cache.
 func composeBoard(c canvas, n int) {
-	copy(c.Pix, wallpaper().Pix)
+	c.background(plain, 0)
 	dx := (W - 54) / 3
 	for i := range n {
 		c.panel(34+i%3*dx, 154+i/3*161, dx-16, 145, 34)
@@ -29,8 +31,10 @@ func composeBoard(c canvas, n int) {
 func TestBaselineGeometry(t *testing.T) {
 	c := canvas{image.NewRGBA(image.Rect(0, 0, W, H))}
 	composeBoard(c, 9)
-	if !bytes.Equal(c.Pix, boardBase().Pix) {
-		t.Fatal("update the benchmark to match boardBase")
+	other := canvas{image.NewRGBA(c.Rect)}
+	other.background(grid, 9)
+	if !bytes.Equal(c.Pix, other.Pix) {
+		t.Fatal("update the benchmark to match the grid cache")
 	}
 	t.Logf("catalog=%d device=%d model=%d", unsafe.Sizeof(house.Catalog{}), unsafe.Sizeof(house.Device{}), unsafe.Sizeof(Model{}))
 }
@@ -46,8 +50,8 @@ func BenchmarkBaseline(b *testing.B) {
 			}
 		})
 	}
-	run("WallpaperCopy", func() { copy(c.Pix, wallpaper().Pix) })
-	run("NineCached", func() { copy(c.Pix, boardBase().Pix) })
+	run("WallpaperCopy", func() { c.background(plain, 0) })
+	run("NineCached", func() { c.background(grid, 9) })
 	run("NineUncached", func() { composeBoard(c, 9) })
 	run("SevenUncached", func() { composeBoard(c, 7) })
 	run("GlyphLine", func() { c.text(400, 300, 23, ink, 340, true, "Device information") })

@@ -108,22 +108,11 @@ func (v *View) dayView(m Model, now time.Time) *View {
 	if m.Portrait {
 		w, h = H, W
 	}
-	if v.RGBA == nil || v.Rect.Dx() != w {
-		v.canvas = canvas{image.NewRGBA(image.Rect(0, 0, w, h))}
-	}
+	v.resize(w, h)
 	v.targets = v.targets[:0]
 	v.lastDraw = now
 	v.previous = m
-	if m.Portrait {
-		b := wallpaper()
-		for y := range h {
-			for x := range w {
-				v.SetRGBA(x, y, b.RGBAAt(y, x))
-			}
-		}
-	} else {
-		copy(v.Pix, wallpaper().Pix)
-	}
+	v.background(plain, 0)
 	if m.alerting() {
 		base := m
 		d := *m.Day

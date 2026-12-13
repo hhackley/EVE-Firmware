@@ -43,8 +43,7 @@ func (c canvas) blend(x, y int, a rgb, f float64) { c.put(x, y, c.at(x, y).mix(a
 func sq(x float64) float64                        { return x * x }
 func glow(x, y float64) float64                   { return math.Exp(-x*x - y*y) }
 
-var wallpaper = sync.OnceValue(func() *image.RGBA {
-	c := canvas{image.NewRGBA(image.Rect(0, 0, W, H))}
+func paintWallpaper(c canvas) {
 	for y := range H {
 		for x := range W {
 			u, v := float64(x)/W, float64(y)/H
@@ -56,11 +55,8 @@ var wallpaper = sync.OnceValue(func() *image.RGBA {
 			c.put(x, y, a.mix(col(white), .34*glow(d/9, 0)+.12*glow(d/45, 0)).mix(col(0xffc1ef), clip(-d/50)*u*.86))
 		}
 	}
-	return c.RGBA
-})
-var backdrop = sync.OnceValue(func() *image.RGBA {
-	c := canvas{image.NewRGBA(wallpaper().Rect)}
-	copy(c.Pix, wallpaper().Pix)
+}
+func paintChrome(c canvas) {
 	c.panel(40, 25, 79, 72, 34)
 	c.orb(80, 61, 36)
 	c.text(188, 59, 45, ink, 130, true, "EVE")
@@ -68,9 +64,7 @@ var backdrop = sync.OnceValue(func() *image.RGBA {
 		c.panel(945+i*79, 29, 62, 62, 23)
 		c.panel(234+i*207, 636, 190, 119, 39)
 	}
-	return c.RGBA
-})
-
+}
 func (c canvas) box(x, y, w, h, r, fill int, alpha float64, glass bool) {
 	pad := 1
 	if glass {

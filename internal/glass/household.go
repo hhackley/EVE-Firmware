@@ -2,11 +2,10 @@ package glass
 
 import (
 	"fmt"
-	"github.com/ygelfand/LANovo/internal/house"
-	"image"
 	"slices"
 	"strings"
-	"sync"
+
+	"github.com/ygelfand/LANovo/internal/house"
 )
 
 type Household struct {
@@ -147,27 +146,16 @@ func (m *Model) houseAction(a string) string {
 	return ""
 }
 
-// Cache the common nine-card landscape shell only. It never holds display data.
-var boardBase = sync.OnceValue(func() *image.RGBA {
-	c := canvas{image.NewRGBA(image.Rect(0, 0, W, H))}
-	copy(c.Pix, wallpaper().Pix)
-	dx := (W - 54) / 3
-	for i := range 9 {
-		c.panel(34+i%3*dx, 154+i/3*161, dx-16, 145, 34)
-	}
-	return c.RGBA
-})
-
 func (v *View) household(m Model) {
-	if m.Page == "cameras" && v.video(m) {
-		return
+	if m.Page == "cameras" && m.Viewer.Token != 0 {
+		v.background(plain, 0)
+		if v.video(m) {
+			return
+		}
 	}
 	w, h := v.Rect.Dx(), v.Rect.Dy()
 	title, list := m.cards()
-	cached := !m.Portrait && len(list)-m.Nav.Offset >= 9
-	if cached {
-		copy(v.Pix, boardBase().Pix)
-	}
+	v.background(grid, min(9, max(0, len(list)-m.Nav.Offset)))
 	v.button(34, 30, 132, "< Back", "Back")
 	if m.Page == "house" {
 		v.button(w-166, 30, 132, "Refresh", "Refresh")
@@ -192,20 +180,13 @@ func (v *View) household(m Model) {
 		caption += "   /   " + m.House.Message
 	}
 	v.text(w/2, 112, 19, secondary, w-62, false, caption)
-	cols, dy := 3, 161
-	if m.Portrait {
-		cols, dy = 2, 192
-	}
-	dx := (w - 54) / cols
+	cols, dx, dy := gridSize(w)
 	start := min(m.Nav.Offset, len(list))
 	if start == len(list) {
 		v.text(w/2, h/2, 26, secondary, w-80, true, "No matching devices")
 	}
 	for i, item := range list[start:min(start+9, len(list))] {
 		x, y := 34+i%cols*dx, 154+i/cols*dy
-		if !cached {
-			v.panel(x, y, dx-16, dy-16, 34)
-		}
 		if item.icon == "clock" {
 			v.dial(x+47, y+54, violet, false)
 		} else {
