@@ -80,7 +80,7 @@ func (c canvas) primaryBase(k layerKey) {
 	}
 }
 
-func (v *View) primary(m Model, now time.Time) *View {
+func (v *View) primary(m Model, now time.Time, level float64) *View {
 	p := m.Portrait
 	w, h := choose(p, H, W), choose(p, W, H)
 	v.resize(w, h)
@@ -134,7 +134,7 @@ func (v *View) primary(m Model, now time.Time) *View {
 	}
 	layers.Unlock()
 	if tick {
-		v.activity(status, m.Frame(now), m.rate())
+		v.activity(status, m, now, level)
 		return v
 	}
 	v.previous, v.lastDraw = m, now
@@ -172,7 +172,7 @@ func (v *View) primary(m Model, now time.Time) *View {
 	if status == "Microphone muted" || status == "Offline" || status == "Voice unavailable" {
 		v.box(x-182, y-174, 364, 348, 174, 0xbec6dc, .76, false)
 	}
-	v.activity(status, m.Frame(now), m.rate())
+	v.activity(status, m, now, level)
 	label := status
 	if status == "Follow-up listening" {
 		label = "Follow-up window"

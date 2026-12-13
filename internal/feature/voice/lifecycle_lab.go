@@ -17,6 +17,7 @@ import (
 	"github.com/ygelfand/libcountertop/pkg/settings/storage"
 
 	"github.com/ygelfand/LANovo/internal/config"
+	"github.com/ygelfand/LANovo/internal/envelope"
 	"github.com/ygelfand/LANovo/internal/feature/arbitration"
 	"github.com/ygelfand/LANovo/internal/feature/privacy"
 	"github.com/ygelfand/LANovo/internal/hardware/buttons"
@@ -129,13 +130,27 @@ func (m captureMic) Listen(name string) (<-chan []int16, func()) {
 	frames, release := m.voiceMic.Listen(name)
 	id := active.Load()
 	wireID.Store(id)
+	input.Lock()
+	input.owner = id
+	input.level = envelope.Level{}
+	input.Unlock()
 	var once sync.Once
 	unsubscribe := m.Speech.Listen(func(f mic.Frame) {
 		if len(f.Samples) > 0 {
 			once.Do(func() { life.Apply(id, interaction.Capture) })
+			capturePeriod(id, f.Samples, f.At)
 		}
 	})
-	return frames, func() { unsubscribe(); release() }
+	return frames, func() {
+		unsubscribe()
+		input.Lock()
+		if input.owner == id {
+			input.owner = 0
+			input.level = envelope.Level{}
+		}
+		input.Unlock()
+		release()
+	}
 }
 
 func prepare(d *turn.Dependencies) {

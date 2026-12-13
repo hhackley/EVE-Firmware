@@ -13,6 +13,7 @@ import (
 	"github.com/ygelfand/LANovo/internal/house"
 	"github.com/ygelfand/LANovo/internal/interaction"
 	"github.com/ygelfand/LANovo/internal/terminal"
+	"github.com/ygelfand/libcountertop/pkg/display/idleview"
 )
 
 func animated() glass.Model {
@@ -110,7 +111,11 @@ func TestGlassVoiceSequence(t *testing.T) {
 }
 
 func TestHiddenFrames(t *testing.T) {
-	old := assistant.GlassVisible.Swap(false)
+	sleep := new(idleview.View)
+	if !sleep.Asleep() || glassVisible(sleep) {
+		t.Fatal("asleep shell")
+	}
+	old := assistant.GlassVisible.Swap(glassVisible(sleep))
 	defer assistant.GlassVisible.Store(old)
 	p := new(glassPage)
 	a := animated()

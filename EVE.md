@@ -197,3 +197,7 @@ done
 go build -tags eve_synthetic -o "$out/eve-lab" ./cmd/eve-lab
 file "$out"/*
 ```
+
+## P3B.1 host review
+
+In eve_synthetic the visible animated orb samples authorized speech or uniquely attributed reply levels. Both download and stream use the existing reply evidence. No mixed-output fallback. See sibling Core docs/P3B1_REVIEW.md for limitations and validation. Run the offline eve-preview living mode in a fresh directory. Leave pilot and production gates closed.

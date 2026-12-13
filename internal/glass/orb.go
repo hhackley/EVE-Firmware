@@ -1,6 +1,9 @@
 package glass
 
-import "math"
+import (
+	"math"
+	"time"
+)
 
 // Three offset lobes with separate edge highlights and a shared spectral wash.
 func (c canvas) orb(x, y, r int) {
@@ -42,25 +45,87 @@ func (c canvas) orb(x, y, r int) {
 	}
 }
 
-// The public shell supplies the base. Only the inner light moves.
-// Speaking is a playback lifecycle indicator, never a level meter.
-func (c canvas) activity(state string, frame, rate int) {
-	x, y := orbCenter(c.Rect.Dx() == H)
-	phase := float64(frame) * 2 * math.Pi / float64(rate*3)
-	wave := math.Sin(phase)
-	ribbon := func(height float64) {
-		for i := -104; i <= 104; i++ {
-			u := float64(i) / 104
-			for k := range 3 {
-				h := math.Sin(phase+u*4+float64(k)*.8) * height * (1 - u*u)
-				c.box(x+i-2, y+int(h)-2, 4, 4, 2, white, .75-float64(k)*.22, false)
+// Only harmless geometry eases. Audio, icons and labels switch immediately.
+type orbMotion struct {
+	at            time.Time
+	start, target float64
+}
+
+func (o *orbMotion) amplitude(now time.Time, target float64) float64 {
+	if o.at.IsZero() || now.Before(o.at) {
+		*o = orbMotion{now, target, target}
+	}
+	f := clip(now.Sub(o.at).Seconds() / .42)
+	value := o.start + (o.target-o.start)*f*f*(3-2*f)
+	if o.target != target {
+		*o = orbMotion{now, value, target}
+	}
+	return value
+}
+
+func (v *View) activity(state string, m Model, now time.Time, level float64) {
+	c := v.canvas
+	x, y := orbCenter(m.Portrait)
+	frame, rate := m.Frame(now), m.rate()
+	// Common 120 s timebase survives cadence changes and the short scheduler wrap.
+	phase := 0.
+	moving := m.FrameActive() && state != "Success"
+	if moving {
+		phase = float64((now.UnixMilli()%120000+120000)%120000) * math.Pi / 60000
+	} else {
+		v.motion = orbMotion{}
+	}
+	if !moving || state != "Listening" && state != "Speaking" || !(level > 0) {
+		level = 0
+	}
+	level = clip(level)
+	target := 16.
+	switch state {
+	case "Thinking":
+		target = 39
+	case "Listening":
+		target = 23
+	case "Speaking":
+		target = 30
+	case "Replying", "Follow-up listening":
+		target = 20
+	}
+	height := v.motion.amplitude(now, target)
+	if !moving {
+		v.motion = orbMotion{}
+	}
+	breath := math.Sin(phase * 17)
+	flow := phase*21 + .38*math.Sin(phase*11)
+	wavePhase := phase * 29
+	ribbon := func() {
+		span := 94 + int(3*breath+8*level)
+		dx, dy := 3*math.Sin(phase*9), 4*math.Sin(phase*13)
+		tint := col(0xd5e5fa).mix(col(0xf5c5e8), .5+.5*math.Sin(phase*7))
+		for k := range 3 {
+			z := float64(k)
+			tone := col(white).mix(tint, z*.38)
+			for i := -span; i <= span; i++ {
+				u := float64(i) / float64(span)
+				taper := 1 - u*u
+				h := dy + taper*((height+4*breath+29*level)*math.Sin(flow+u*4+z*.87)+6*math.Sin(wavePhase-u*3+z))
+				a := (.78 - .17*z + .06*breath + .12*level) * min(1, taper*5)
+				row := int(math.Floor(h))
+				for j := -5; j <= 5; j++ {
+					d := math.Abs(float64(row+j) - h)
+					c.blend(x+i+int(math.Round(dx)), y+row+j, tone, a*(.8*clip(2-d)+.2*clip(1-d/5)))
+				}
 			}
 		}
 	}
+	phase *= 31
 	path := func(cx, cy, ra, rb, tilt float64, n int, opacity float64) {
 		co, si := math.Cos(tilt), math.Sin(tilt)
-		for k := range 480 {
-			t := float64(k) * math.Pi / 240
+		steps := 480
+		if rate == 4 {
+			steps = 320
+		}
+		for k := range steps {
+			t := float64(k) * 2 * math.Pi / float64(steps)
 			p, q := ra*math.Cos(t), rb*math.Sin(t)
 			c.box(x+int(cx+p*co-q*si)-2, y+int(cy+p*si+q*co)-2, 4, 4, 2, n, opacity, false)
 		}
@@ -68,12 +133,15 @@ func (c canvas) activity(state string, frame, rate int) {
 	line := func(a, b, d, e, w, n int) { c.line(x+a, y+b, x+d, y+e, w, n) }
 	switch state {
 	case "Follow-up listening":
+		ribbon()
 		path(0, 0, 95, 46, -.5, white, .45)
 		c.box(x+int(83*math.Cos(phase)+22*math.Sin(phase))-6, y+int(-45*math.Cos(phase)+40*math.Sin(phase))-6, 12, 12, 6, white, 1, false)
 	case "Listening":
-		for k := range 3 {
-			f := math.Mod(phase/math.Pi+float64(k)/3, 1)
-			path(0, 0, 36+70*f, 36+70*f, 0, white, .85*(1-f))
+		ribbon()
+		for k := range 2 {
+			f := math.Mod(flow/math.Pi+float64(k)/2, 1)
+			radius := 34 + 60*f + 11*level
+			path(0, 0, radius, radius*.96, flow, white, (.34+.48*level)*math.Sin(math.Pi*f))
 		}
 		c.box(x-10, y-25, 20, 34, 10, white, 1, false)
 		line(-18, 2, -10, 16, 4, white)
@@ -81,21 +149,21 @@ func (c canvas) activity(state string, frame, rate int) {
 		line(10, 16, 18, 2, 4, white)
 		line(0, 16, 0, 26, 4, white)
 	case "Thinking":
-		ribbon(19)
+		ribbon()
 		for k := range 3 {
 			a := phase + float64(k)*math.Pi*2/3
-			path(0, 0, 94, 48, a, white, .42)
-			c.box(x+int(94*math.Cos(a))-10, y+int(94*math.Sin(a))-10, 20, 20, 10, white, .96, false)
+			path(0, 0, 91, 48, a, white, .25)
+			c.box(x+int(94*math.Cos(a))-6, y+int(94*math.Sin(a))-6, 12, 12, 6, white, .96, false)
 		}
 		c.box(x-19, y-19, 38, 38, 19, white, .9, false)
 	case "Starting", "Replying":
-		// Preparation has no speech waveform.
+		ribbon()
 		for i := range 3 {
 			r := 10 + int(4*math.Sin(phase-float64(i)))
 			c.box(x+(i-1)*44-r, y-r, 2*r, 2*r, r, white, .92, false)
 		}
 	case "Speaking":
-		ribbon(49 + 9*wave)
+		ribbon()
 	case "Confirm on a private device":
 		for k := range 4 {
 			p := []int{0, -78, 78, 0, 0, 78, -78, 0, 0, -78}
@@ -125,6 +193,6 @@ func (c canvas) activity(state string, frame, rate int) {
 		line(-24, 51, 24, -51, 16, white)
 		line(-24, 51, 24, -51, 6, secondary)
 	default:
-		ribbon(14 + 6*wave)
+		ribbon()
 	}
 }

@@ -428,7 +428,13 @@ func (p *glassPage) upload(a glass.Model, now time.Time, native bool) {
 	if p.view == nil {
 		p.view = new(glass.View)
 	}
-	p.view.Draw(a, now)
+	level := 0.
+	if a.FrameActive() {
+		level = voice.OrbLevel(a.Generation, a.Status())
+	} else {
+		voice.OrbLevel(0, "")
+	}
+	p.view.DrawLevel(a, now, level)
 	gg.DropImage(orbKey)
 	p.orb = ""
 	if partial && p.view.OrbOnly() {
@@ -453,6 +459,7 @@ func (p *glassPage) suspendHouse() {
 		p.unsubscribe()
 		p.unsubscribe = nil
 	}
+	voice.OrbLevel(0, "")
 	labVideo.Close(0)
 	p.generation.Add(1)
 	p.catalog.Store(nil)

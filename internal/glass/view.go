@@ -98,6 +98,7 @@ type target struct {
 	action string
 }
 type View struct {
+	motion orbMotion
 	canvas
 	targets  []target
 	previous Model
@@ -234,6 +235,11 @@ func Render(m Model, now time.Time) *View {
 
 // Draw reuses one caller-owned surface. Consume the pixels before the next draw.
 func (v *View) Draw(m Model, now time.Time) *View {
+	return v.DrawLevel(m, now, 0)
+}
+
+// DrawLevel samples a normalized, authorized scalar outside the screen cache key.
+func (v *View) DrawLevel(m Model, now time.Time, level float64) *View {
 	v.orbOnly = false
 	if m.Bulletins.Health != "" && !m.Line.busy() && !m.alerting() && m.Nav.Result == "" && m.Page != "Notifications" {
 		defer func() {
@@ -249,7 +255,7 @@ func (v *View) Draw(m Model, now time.Time) *View {
 		return v.dayView(m, now)
 	}
 	if (m.Page == "" || m.Page == "Conversation" || m.Page == "Apps") && !m.Line.busy() && m.Nav.Result == "" {
-		return v.primary(m, now)
+		return v.primary(m, now, level)
 	}
 	if m.Prefs.Enabled && m.Page == "Settings" && !m.Line.busy() && m.Nav.Result == "" {
 		if m.Portrait {

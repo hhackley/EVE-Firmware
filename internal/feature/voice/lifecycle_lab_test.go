@@ -180,3 +180,40 @@ func TestSeparatedStreamBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestCaptureLevel(t *testing.T) {
+	life = interaction.New()
+	defer func() { OrbLevel(0, ""); life = interaction.New(); active.Store(0); wireID.Store(0) }()
+	m := &mic.Mics{}
+	for range 2 {
+		id, _ := life.Begin(interaction.Manual, true, true)
+		active.Store(id)
+		_, stop := (captureMic{voiceMic{m}}).Listen("turn")
+		emit := func() { m.Speech.Emit(mic.Frame{Samples: []int16{8192}, At: time.Now()}) }
+		emit()
+		if OrbLevel(id, "Listening") != 0 {
+			t.Fatal("hidden")
+		}
+		capturePeriod(id+1, []int16{8192}, time.Now())
+		capturePeriod(id, []int16{8192}, time.Now().Add(-time.Second))
+		if OrbLevel(id, "Listening") != 0 {
+			t.Fatal("stale")
+		}
+		emit()
+		if OrbLevel(id, "Listening") == 0 {
+			t.Fatal("missing")
+		}
+		for _, label := range []string{"Microphone muted", "Offline", "Voice unavailable", "Speaking", ""} {
+			if OrbLevel(id, label) != 0 || OrbLevel(id, "Listening") != 0 {
+				t.Fatal(label)
+			}
+			emit()
+		}
+		life.Apply(id, interaction.Stop)
+		emit()
+		if OrbLevel(id, "Listening") != 0 {
+			t.Fatal("cancel")
+		}
+		stop()
+	}
+}

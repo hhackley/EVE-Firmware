@@ -38,3 +38,40 @@ func TestReplyEvidence(t *testing.T) {
 		t.Fatal("after drain")
 	}
 }
+
+func TestReplyLevel(t *testing.T) {
+	s := newSpeaker()
+	s.SetVolume(1)
+	r := &s.reply
+	r.owner = 9
+	r.until = period
+	r.verified = true
+	s.ReplyLevel(9)
+	rendered(s, media(30000, 30000))
+	r.written(period, 0)
+	if s.ReplyLevel(9) != 0 {
+		t.Fatal("media")
+	}
+	p := make([]int16, period*Channels)
+	for i := range p {
+		p[i] = 8192
+	}
+	s.Lane(schema.StreamVoice).Play(p)
+	parts, _, _ := s.engine.Parts(0, len(p))
+	rendered(s, parts)
+	r.written(period, period)
+	if s.ReplyLevel(9) != 0 {
+		t.Fatal("queued")
+	}
+	r.written(period, 0)
+	if s.ReplyLevel(9) == 0 {
+		t.Fatal("missing")
+	}
+	if s.ReplyLevel(10) != 0 || s.ReplyLevel(9) != 0 {
+		t.Fatal("replacement")
+	}
+	r.clear()
+	if s.ReplyLevel(9) != 0 {
+		t.Fatal("cancel")
+	}
+}
