@@ -56,6 +56,12 @@ func (c canvas) sky(x, y, s int, name string) {
 	circle(0, -4, 11, n)
 	circle(10, 2, 7, n)
 	c.box(x-10*s, y, 20*s, 9*s, 1, n, 1, false)
+	if strings.Contains(name, "lightning") {
+		c.line(x+2*s, y+2*s, x-3*s, y+10*s, 3*s, 0xffbc35)
+		c.line(x-3*s, y+10*s, x+3*s, y+10*s, 3*s, 0xffbc35)
+		c.line(x+3*s, y+10*s, x-2*s, y+18*s, 3*s, 0xffbc35)
+		return
+	}
 	for i := -1; i <= 1; i++ {
 		if strings.Contains(name, "snow") {
 			circle(8*i, 15, 2, white)
@@ -111,7 +117,11 @@ func (v *View) dayView(m Model, now time.Time) *View {
 	v.targets = v.targets[:0]
 	v.lastDraw = now
 	v.previous = m
-	v.background(plain, 0)
+	if m.Page == "weather" && (m.Nav.route() == "" || m.Nav.route() == "Daily forecast") {
+		v.weatherBackground(m.Day.Weather, m.Nav.route() == "Daily forecast")
+	} else {
+		v.background(plain, 0)
+	}
 	if m.alerting() {
 		base := m
 		d := *m.Day
@@ -196,7 +206,11 @@ func (v *View) daily(m Model) {
 		v.text(c, 36, 23, ink, w-390, true, title)
 		v.button(c-164, 59, 328, "Announcements / "+m.Bulletins.Health, "Announcements")
 	} else {
-		v.text(c, 69, 33, ink, w-392, true, title)
+		if m.Portrait && m.Page == "weather" {
+			v.text(c-36, 69, 26, ink, w-476, true, title)
+		} else {
+			v.text(c, 69, 33, ink, w-392, true, title)
+		}
 	}
 	if m.Page != "Notifications" {
 		_, count := m.Tools.Inbox.pending("")
@@ -209,7 +223,13 @@ func (v *View) daily(m Model) {
 		v.hit(w-264, 38, 66, 62, "Notifications")
 	}
 	v.button(w-182, 38, 140, "Home", "Home")
-	v.panel(l.x-22, l.y-23, l.w+44, 615, 48)
+	if m.Page == "weather" && m.Nav.route() == "" {
+		v.weatherOverview(m.Day.Weather)
+		return
+	}
+	if m.Page != "weather" || m.Nav.route() != "Daily forecast" {
+		v.panel(l.x-22, l.y-23, l.w+44, 615, 48)
+	}
 	switch m.Page {
 	case "weather":
 		l.weather(m)
@@ -265,13 +285,14 @@ func (l dayLayout) weather(m Model) {
 				continue
 			}
 			y := l.y + 44 + (i-m.Nav.Offset)*105
-			l.panel(l.x, y-44, l.w, 88, 29)
+			l.box(l.x, y-44, l.w, 88, 29, white, .45, false)
 			l.text(l.x+85, y, 22, ink, 135, true, d.Date)
 			l.sky(l.x+199, y, 1, d.Condition)
-			l.text(l.c, y, 21, secondary, l.w-480, false, d.Condition)
+			l.text(l.c, y, 21, secondary, l.w-480, false, skyName(d.Condition))
 			l.text(l.x+l.w-122, y, 21, ink, 224, true, "High "+fallback(d.High, "--")+"   Low "+fallback(d.Low, "--"))
 		}
-		l.label(455, 19, secondary, false, fallback(a.Forecast, "Home Assistant")+"   /   "+fallback(a.State, "Daily"))
+		l.label(438, 19, ink, true, fallback(a.Forecast, "Daily forecast"))
+		l.label(472, 19, ink, false, choose(a.State == "Stale", "Stale conditions - forecast age unknown", "Forecast age unknown"))
 		l.pages(m, a.DayCount)
 	case "Radar":
 		if a.Radar != nil {
@@ -300,30 +321,6 @@ func (l dayLayout) weather(m Model) {
 			l.button(l.x+l.w-185, l.y+412, 185, "Read more", "More text")
 		}
 		l.pair(498, "Radar", "Radar", "Dismiss warning", "Dismiss warning")
-	default:
-		if a.Title == "" {
-			l.mark(l.c, l.y+123, "cloud", secondary)
-			l.label(217, 38, ink, true, fallback(a.State, "Unavailable"))
-			l.label(285, 22, secondary, false, "Check your Home Assistant weather entity")
-		} else {
-			l.sky(l.c-173, l.y+113, 4, a.Title)
-			l.text(l.c+114, l.y+97, 77, ink, 312, true, fallback(a.Temperature, "--"))
-			l.text(l.c+114, l.y+170, 26, secondary, 310, true, a.Title)
-			labels := []string{"Feels like", "Humidity", "Wind"}
-			for i, s := range []string{a.Feels, a.Humidity, a.Wind} {
-				x := l.x + i*l.w/3
-				l.panel(x+6, l.y+228, l.w/3-12, 102, 27)
-				l.text(x+l.w/6, l.y+259, 18, secondary, l.w/3-35, false, labels[i])
-				l.text(x+l.w/6, l.y+298, 24, ink, l.w/3-35, true, fallback(s, "--"))
-			}
-		}
-		if a.WarningID != "" {
-			l.key(l.x+4, l.y+353, l.w-8, strings.TrimSpace(a.State+"   "+a.Warning+"   >"), "Warning", red)
-		} else {
-			l.label(382, 21, choose(a.State == "", secondary, amber), true, fallback(a.State, a.Entity))
-		}
-		l.pair(442, "Daily forecast", "Daily forecast", "Radar", "Radar")
-		l.button(l.c-175, l.y+517, 350, "Weather settings", "Weather settings")
 	}
 }
 func wrap(s string, width int) []string {

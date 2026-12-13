@@ -37,11 +37,47 @@ func radarFixture() *image.NRGBA {
 	}
 	return img
 }
-func daily() {
+func sampleDay() (time.Time, glass.Daily) {
 	now := time.Date(2026, 12, 12, 14, 36, 0, 0, time.FixedZone("CST", -21600))
 	d := glass.Daily{ClockValid: true, Connected: true, Zone: "America/Chicago", Face: "Digital"}
 	d.Weather = glass.Conditions{Title: "partly cloudy", Temperature: "68 F", Humidity: "54%", Feels: "67 F", Wind: "9 mph", Entity: "Garden station", Forecast: "Garden station", Alerts: true, DayCount: 5}
 	copy(d.Weather.Days[:], []glass.ForecastDay{{Date: "Sat 12", Condition: "partly cloudy", High: "69", Low: "51"}, {Date: "Sun 13", Condition: "sunny", High: "71", Low: "55"}, {Date: "Mon 14", Condition: "rainy", High: "65", Low: "46"}, {Date: "Tue 15", Condition: "cloudy", High: "61", Low: "43"}, {Date: "Wed 16", Condition: "sunny", High: "61", Low: "40"}})
+	return now, d
+}
+
+func weatherPreview() {
+	now, d := sampleDay()
+	for _, orientation := range []string{"landscape", "portrait"} {
+		for _, state := range []string{"current", "daily", "warning", "stale", "unavailable"} {
+			day := d
+			a := &day.Weather
+			switch state {
+			case "warning":
+				a.Title = "lightning rainy"
+				a.WarningID = "fixture"
+				a.Warning = "Test storm warning"
+			case "stale":
+				a.Title = "clear night"
+				a.State = "Stale"
+				a.DayCount = 0
+				day.Connected = false
+			case "unavailable":
+				*a = glass.Conditions{State: "Unavailable"}
+			}
+			m := glass.Model{Portrait: orientation == "portrait", Reduced: true}
+			m.ObserveDay(&day, now)
+			m.Apply("Apps")
+			m.Apply("weather")
+			if state == "daily" {
+				m.Apply("Daily forecast")
+			}
+			save(state+"-"+orientation, glass.Render(m, now).RGBA)
+		}
+	}
+}
+
+func daily() {
+	now, d := sampleDay()
 	manifest := collection{Fixture: "All times, rooms, settings, weather, events and radar pixels are synthetic. Renderer only. Native system overlays, native idle screens and hardware are outside these captures.", Animations: map[string][]string{}}
 	thumbs := map[string]*image.RGBA{}
 	var files []string
