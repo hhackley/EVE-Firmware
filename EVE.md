@@ -222,3 +222,14 @@ ownership and entry points. Calendar events have no native shared-display
 visibility classification. The Glass sampler reads neither backend. The
 offline `eve-preview everyday` mode supplies explicitly synthetic schedules
 and recipes. Cooking step position is transient view state.
+
+## P3C-R preservation and handoff
+
+P3C.6 is preserved at `5446f9b972e3cef6a813ba467acf54eae67c80d3` and visually
+accepted for continued development. Household functionality, live provider
+and communication authorization, physical privacy and recovery acceptance
+remain open. See sibling Core `docs/P3C_RECONCILIATION.md`,
+`docs/EVE_ACCEPTANCE_REGISTER.md`, `docs/P3F_REFINEMENT_BACKLOG.md` and
+`docs/PHYSICAL_TERMINAL_PILOT.md`. P3D Smart Home is the next checkpoint
+following administrator review. Preserve P27 containment and the one-unit
+TSV-01 sequence.
