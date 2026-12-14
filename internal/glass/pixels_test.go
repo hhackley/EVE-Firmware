@@ -13,13 +13,13 @@ import (
 )
 
 func TestPixels(t *testing.T) {
-	// SHA-256 of complete RGBA frames from 96a89c7, with Apps refreshed for P3B and Home for P3B.1.
+	// SHA-256 of complete RGBA frames from 96a89c7, with Apps refreshed for P3B Home for P3B.1 and Smart Home for P3D.1.
 	want := []string{"ed0999e11fe25ad312c99bb4e8aea273fc48f0d904ecfe0908e95e554e41618f",
 		"d4d98c31f758f950a4e9af646653123ab1dffd2a98bcabe75aed88c81592e0f1",
 		"f40e99041631c795c3e5c398163ad7a599e01bb8d95c72b667f2d3720bc0baab",
 		"bd8d44a43b2bb48833422bc23f0204e5436797615d89bdbb87c2e3427900913b",
-		"5333939146ff2bf7fccca96571a3ac33195561e4e559c1e25dc9ff1ba4400094",
-		"78d54c626523e9deb38ba33fe6046ef572e1927d54861c929a804c498ec140b7",
+		"512e32b1736e3005a646a1558ef4b7b78a88a7b697b0aeabefc987cad3595b4b",
+		"e53d6ff0b1b32f2fef86e02a64c141610cfbfe0d06f76b43b317c18220564f1d",
 		"7d26cfbbb6facf767737f071f4d6b88c3f57f365fe996f81f9b69d477b22a826",
 		"a7ef71bb001cb33f1501f5b3ab57cdb111eca13088795862fb9b25f0e7b39d32",
 		"7480056b43c1eb0e09b02c6ba4ef900f4c09607526900f2d1ae1a80a2016ab21",

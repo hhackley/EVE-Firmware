@@ -26,6 +26,7 @@ const (
 	directoryShell
 	sessionShell
 	everydayShell
+	smartShell
 )
 
 type layerKey struct {
@@ -106,6 +107,8 @@ func (l *layerCache) load(k layerKey) *image.RGBA {
 		c.Rect, c.Stride = l.base.Rect, l.base.Stride
 		copy(c.Pix, l.base.Pix)
 		switch k.layout {
+		case smartShell:
+			c.smartBase(k.portrait)
 		case everydayShell:
 			w, h := c.Rect.Dx(), c.Rect.Dy()
 			inset := (h - H) / 5

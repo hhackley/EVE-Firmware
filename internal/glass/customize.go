@@ -79,6 +79,15 @@ func (m Model) customCards(r string) ([]homeCard, bool) {
 	var list []homeCard
 	add := func(title, value, action string) { list = append(list, homeCard{title, value, action, "box"}) }
 	switch r {
+	case "Shortcuts":
+		for _, key := range h.Widgets {
+			if key != "" && key != "This room" {
+				w := m.widget(key)
+				if w.action != "" {
+					list = append(list, w)
+				}
+			}
+		}
 	case "Customize":
 		add("Add widget", "Device, room or group", "Widgets")
 		add("Favorite devices", "Manage shortcuts", "Pin devices")
@@ -95,8 +104,8 @@ func (m Model) customCards(r string) ([]homeCard, bool) {
 		}
 		keys := []string{"This room", "All devices", "Availability", "Favorites", "Lighting", "Climate", "Sensors"}
 		for _, d := range h.Catalog.Devices[:h.Catalog.Count] {
-			key := "area/" + d.Area
-			if !slices.Contains(keys, key) {
+			key := "area/" + d.AreaID
+			if d.AreaID != "" && !slices.Contains(keys, key) {
 				keys = append(keys, key)
 			}
 			keys = append(keys, "device/"+d.ID)

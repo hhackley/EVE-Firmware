@@ -65,7 +65,7 @@ func housePreview() {
 	for _, p := range [][2]string{{"All", "All devices"}, {"Rooms", "Rooms"}, {"Room", "This room"}, {"Favorites", "Favorites"}, {"Usage", "Frequently used"}, {"Lights", "Lighting"}, {"Climate", "Climate"}, {"Sensors", "Sensors"}, {"Offline", "Availability"}} {
 		snap(p[0], p[1], board(p[1]))
 	}
-	snap("Area", "Studio devices", board("Rooms", "area/Studio"))
+	snap("Area", "Studio devices", board("Rooms", "area/studio"))
 	for _, status := range []string{"Loading", "Disconnected", "Empty"} {
 		src := house.Fixture()
 		src.Status = status

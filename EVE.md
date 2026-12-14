@@ -233,3 +233,7 @@ remain open. See sibling Core `docs/P3C_RECONCILIATION.md`,
 `docs/PHYSICAL_TERMINAL_PILOT.md`. P3D Smart Home is the next checkpoint
 following administrator review. Preserve P27 containment and the one-unit
 TSV-01 sequence.
+
+## P3D.1 · Smart Home host review
+
+The existing tagged Glass lab uses the P2.5 `house.Fixture` projection and typed mock actions for Smart Home. The renderer groups authorized entities by explicit area ID and limits controls to projected capabilities. Drafts require confirmation. A mock receipt and a later synthetic observation are separate. Native Home Control, state followers, thermostat and PIN routes keep their existing ownership. Run `eve-preview smart-home` from an empty private directory with the pinned offline environment. See the sibling Core `docs/P3D1_REVIEW.md` for validation, performance and open live and physical gates.

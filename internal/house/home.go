@@ -13,11 +13,12 @@ import (
 const Limit = 32
 
 type Device struct {
-	Controls                      Controls
-	ID, Name, Area, Kind, Reading string
-	Offline, Writable             bool
-	Revision                      uint64
-	Uses                          int
+	Controls                              Controls
+	ID, Name, Area, AreaID, Kind, Reading string
+	Offline, Writable                     bool
+	Measured, Operating                   string
+	Revision                              uint64
+	Uses                                  int
 }
 type Panel struct{ Name, ID string }
 type Catalog struct {
@@ -29,6 +30,9 @@ type Catalog struct {
 }
 
 func (c *Catalog) Find(id string) (Device, bool) {
+	if c == nil || id == "" {
+		return Device{}, false
+	}
 	for i := range c.Count {
 		if c.Devices[i].ID == id {
 			return c.Devices[i], true
@@ -69,29 +73,83 @@ func (l *Lab) snapshot() *Catalog {
 
 // project fills a fresh zeroed catalog under the lab lock.
 func (l *Lab) project(c *Catalog) {
-	c.Panels, c.Status, c.Title, c.Epoch = l.Panels, l.Status, "Household", l.Epoch
+	c.Status, c.Title, c.Epoch = l.Status, "Household", l.Epoch
 	if c.Status != "Connected" {
 		return
 	}
 	for i := range l.Rows {
 		r := &l.Rows[i]
 		e := r.Entity
-		if !r.Visible || !homecontrol.Includes(l.Pick, e) {
-			continue
-		}
-		switch e.Domain() {
-		case "light", "switch", "climate", "sensor", "binary_sensor", "fan", "humidifier":
-		default:
+		if !l.includes(r) {
 			continue
 		}
 		if _, ok := c.Find(e.ID); ok || c.Count == Limit {
 			continue
 		}
 		d := r.Device
-		d.ID, d.Name, d.Area, d.Kind = e.ID, e.Name, e.Area, e.Domain()
+		d.ID, d.Name, d.Area, d.AreaID, d.Kind = e.ID, e.Name, e.Area, e.AreaID, e.Domain()
+		if d.AreaID == "" {
+			d.Area = ""
+		}
 		c.Devices[c.Count] = d
 		c.Count++
 	}
+	for i, p := range l.Panels {
+		if _, ok := c.Find(p.ID); ok || p.ID == "" {
+			c.Panels[i] = p
+		}
+	}
+}
+func (l *Lab) includes(r *Entry) bool {
+	switch r.Entity.Domain() {
+	case "light", "switch", "climate", "sensor", "binary_sensor", "fan", "humidifier":
+		return r.Visible && homecontrol.Includes(l.Pick, r.Entity)
+	default:
+		return false
+	}
+}
+
+// publishDevice replaces one row of the already filtered immutable snapshot.
+// Scope, membership and capability edits use Change and its full projection.
+func (l *Lab) publishDevice(id string, observed Device) {
+	if l.listener == nil || l.last == nil {
+		return
+	}
+	for i, d := range l.last.Devices[:l.last.Count] {
+		if d.ID == id {
+			observed.ID, observed.Name, observed.Area, observed.AreaID, observed.Kind = d.ID, d.Name, d.Area, d.AreaID, d.Kind
+			next := new(Catalog)
+			*next = *l.last
+			next.Devices[i] = observed
+			l.last = next
+			l.listener(next)
+			return
+		}
+	}
+}
+
+// UpdateReading simulates a state-only notification with no action in flight.
+// A prior revision and epoch fence delayed fixture observations.
+func (l *Lab) UpdateReading(id string, epoch, prior uint64, reading string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.Status != "Connected" || epoch != l.Epoch {
+		return false
+	}
+	for i := range l.Rows {
+		r := &l.Rows[i]
+		if r.Entity.ID != id || !l.includes(r) {
+			continue
+		}
+		if r.Device.Revision != prior || r.Device.Reading == reading {
+			return false
+		}
+		r.Device.Reading = reading
+		r.Device.Revision++
+		l.publishDevice(id, r.Device)
+		return true
+	}
+	return false
 }
 func (l *Lab) Discover() *Catalog { l.mu.Lock(); defer l.mu.Unlock(); return l.snapshot() }
 
@@ -137,7 +195,14 @@ func (l *Lab) Refresh() {
 	*l.last = next
 	l.listener(l.last)
 }
-func (l *Lab) Change(fn func(*Lab)) { l.mu.Lock(); defer l.mu.Unlock(); fn(l); l.Epoch++; l.publish() }
+func (l *Lab) Change(fn func(*Lab)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	fn(l)
+	l.Epoch++
+	clear(l.reserved)
+	l.publish()
+}
 func Fixture() *Lab {
 	l := &Lab{Status: "Connected", Epoch: 1, Pick: schema.HomePick{All: true}}
 	add := func(id, name, area, value string) {
@@ -145,6 +210,7 @@ func Fixture() *Lab {
 	}
 	add("light.desk", "Desk lamp", "Studio", "On  /  60%")
 	add("climate.hall", "Thermostat", "Hall", "21 C  /  Heating")
+	l.Rows[1].Device.Measured, l.Rows[1].Device.Operating = "21 C", "Heating"
 	add("switch.plug", "Reading nook", "Studio", "Off")
 	add("fan.loft", "Ceiling fan", "Loft", "On")
 	add("sensor.air", "Air quality", "Studio", "32 AQI")

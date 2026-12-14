@@ -1,6 +1,6 @@
 package house
 
-import "fmt"
+import "strconv"
 
 type Operation uint8
 
@@ -28,7 +28,7 @@ func (c Capability) Label(v int) string {
 	if c.Options[0] != "" && v >= 0 && v < len(c.Options) {
 		return c.Options[v]
 	}
-	return fmt.Sprint(v) + c.Unit
+	return strconv.Itoa(v) + c.Unit
 }
 func (o Operation) String() string {
 	if o >= operations {
@@ -115,11 +115,11 @@ func (l *Lab) Submit(q Request) Result {
 	}
 	l.reserved[q.ID] = q
 	switch l.Outcome {
-	case Failed:
+	case Failed, Denied:
 		delete(l.reserved, q.ID)
-		return Failed
+		return l.Outcome
 	case Unknown:
-		return Unknown
+		return l.Outcome
 	}
 	return Accepted
 }
@@ -133,21 +133,21 @@ func (l *Lab) Observe(q Request) {
 	}
 	for i := range l.Rows {
 		r := &l.Rows[i]
-		if r.Entity.ID != q.ID {
+		if r.Entity.ID != q.ID || !l.includes(r) {
 			continue
 		}
 		d := &r.Device
 		d.Controls[q.Op].Current = q.Value
 		d.Revision++
 		d.Uses++
-		if q.Op == Power || d.Controls[Power].Enabled {
+		if d.Controls[Power].Enabled {
 			d.Reading = d.Controls[Power].Label(d.Controls[Power].Current)
-			if d.Kind == "light" && d.Controls[Power].Current == 1 {
+			if r.Entity.Domain() == "light" && d.Controls[Power].Current == 1 && d.Controls[Brightness].Enabled {
 				d.Reading += "  /  " + d.Controls[Brightness].Label(d.Controls[Brightness].Current)
 			}
 		}
 		delete(l.reserved, q.ID)
-		l.publish()
+		l.publishDevice(q.ID, *d)
 		return
 	}
 }

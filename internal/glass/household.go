@@ -12,11 +12,78 @@ type Household struct {
 	Command
 	Catalog *house.Catalog
 	Layout
-	Message string
+	Message    string
+	Restricted bool
 }
 
 func (m Model) smart() bool     { return m.operations() || m.Page == "house" || m.Page == "cameras" }
 func houseEnabled(m Model) bool { return m.House.Catalog != nil }
+
+// ObserveHouse replaces the published projection before processing any input.
+func (m *Model) ObserveHouse(next *house.Catalog, resetScope bool) {
+	h := &m.House
+	previous := h.Catalog
+	if next == previous && !resetScope {
+		return
+	}
+	h.Catalog = next
+	epochChanged := previous != nil && next != nil && previous.Epoch != next.Epoch
+	lost := next == nil || next.Status != "Connected"
+	if resetScope || lost || epochChanged {
+		inbox := &m.Tools.Inbox
+		for _, n := range inbox.items[:inbox.count] {
+			if n.source == "Smart home" && n.id() == m.Tools.SelectedNotice {
+				m.Tools.SelectedNotice = ""
+				if m.Page == "Notifications" && m.Nav.route() == "Details" {
+					m.Nav.pop()
+				}
+				break
+			}
+		}
+		m.dropSource("Smart home", nil)
+		if m.Page == "house" && m.Nav.Depth != 0 {
+			m.Nav = Navigation{}
+			h.Restricted = !lost
+		}
+		if lost {
+			h.Restricted = false
+		}
+		h.Command = Command{}
+		h.Message = ""
+		for i, id := range h.Favorites {
+			if _, ok := next.Find(id); resetScope || !ok {
+				h.Favorites[i] = ""
+			}
+		}
+		for i, key := range h.Widgets {
+			if id, device := strings.CutPrefix(key, "device/"); device {
+				if _, ok := next.Find(id); resetScope || !ok {
+					h.Widgets[i] = ""
+				}
+			} else if id, room := strings.CutPrefix(key, "area/"); room {
+				allowed := false
+				if !resetScope && !lost {
+					for _, d := range next.Devices[:next.Count] {
+						allowed = allowed || d.AreaID == id
+					}
+				}
+				if !allowed {
+					h.Widgets[i] = ""
+				}
+			}
+		}
+	}
+	if h.Request.ID != "" {
+		q := h.Request
+		d, _ := next.Find(q.ID)
+		if !h.Command.applicable(next, d) || h.Result == house.Requested && !d.Allows(q) {
+			h.Command = Command{}
+		}
+	}
+	if previous != nil && previous.Status != "Connected" && !lost {
+		h.Restricted = false
+	}
+}
 
 type homeCard struct{ title, value, action, icon string }
 
@@ -62,29 +129,44 @@ func (m Model) cards() (string, []homeCard) {
 			return "Access unavailable", nil
 		}
 		add(d.Area, d.Reading, "", deviceIcon(d))
-		return d.Name, append(list, h.choices(d)...)
+		return d.Name, list
 	}
 	areas := map[string]int{}
 	for _, d := range c.Devices[:c.Count] {
-		areas[d.Area]++
+		if d.AreaID != "" {
+			areas[d.AreaID]++
+		}
 	}
-	devices := c.Devices
+	var order [house.Limit]int
+	for i := range c.Count {
+		order[i] = i
+	}
 	if r == "Frequently used" {
-		slices.SortStableFunc(devices[:c.Count], func(a, b house.Device) int { return b.Uses - a.Uses })
+		slices.SortStableFunc(order[:c.Count], func(a, b int) int { return c.Devices[b].Uses - c.Devices[a].Uses })
 	}
-	for _, d := range devices[:c.Count] {
+	for _, i := range order[:c.Count] {
+		d := c.Devices[i]
 		if r == "Rooms" {
-			if areas[d.Area] > 0 {
-				add(d.Area, fmt.Sprintf("%d devices", areas[d.Area]), "area/"+d.Area, "box")
-				delete(areas, d.Area)
+			if areas[d.AreaID] > 0 {
+				add(d.Area, fmt.Sprintf("%d devices", areas[d.AreaID]), "area/"+d.AreaID, "room")
+				delete(areas, d.AreaID)
 			}
 			continue
 		}
-		if r == "All devices" || r == "area/"+d.Area || r == "This room" && d.Area != "" && d.Area == m.Management.Config.Room || r == "Favorites" && slices.Contains(h.Favorites[:], d.ID) || r == "Frequently used" && d.Uses > 0 || r == "Lighting" && d.Kind == "light" || r == "Climate" && d.Kind == "climate" || r == "Sensors" && strings.HasSuffix(d.Kind, "sensor") || r == "Availability" && d.Offline {
-			add(d.Name, d.Area+"  /  "+d.Reading, "device/"+d.ID, deviceIcon(d))
+		if r == "All devices" || r == "area/"+d.AreaID || r == "This room" && d.Area != "" && d.Area == m.Management.Config.Room || r == "Favorites" && slices.Contains(h.Favorites[:], d.ID) || r == "Frequently used" && d.Uses > 0 || r == "Lighting" && d.Kind == "light" || r == "Climate" && d.Kind == "climate" || r == "Sensors" && strings.HasSuffix(d.Kind, "sensor") || r == "Availability" && d.Offline || r == "Switches & more" && (d.Kind == "switch" || d.Kind == "fan" || d.Kind == "humidifier") {
+			item := houseDeviceRow(d)
+			list = append(list, item)
 		}
 	}
-	return strings.TrimPrefix(r, "area/"), list
+	if id, ok := strings.CutPrefix(r, "area/"); ok {
+		for _, d := range c.Devices[:c.Count] {
+			if d.AreaID == id {
+				return d.Area, list
+			}
+		}
+		return "Access unavailable", nil
+	}
+	return r, list
 }
 func deviceIcon(d house.Device) string {
 	switch d.Kind {
@@ -98,11 +180,77 @@ func deviceIcon(d house.Device) string {
 	return "box"
 }
 func (m *Model) houseAction(a string) string {
-	m.House.Message = ""
+	h := &m.House
+	if h.Restricted || h.Catalog == nil || h.Catalog.Status != "Connected" {
+		switch a {
+		case "Back", "Overview":
+			h.Restricted = false
+			m.Nav.pop()
+		case "Refresh":
+			return "house-refresh"
+		}
+		return ""
+	}
+	h.Message = ""
+	if slices.Contains(houseNav[:], a) {
+		m.Nav = Navigation{}
+		if a != "Overview" {
+			m.Nav.push(a)
+		}
+		return ""
+	}
+	if id, ok := strings.CutPrefix(m.Nav.route(), "device/"); ok {
+		d, _ := h.Catalog.Find(id)
+		switch a {
+		case "submit":
+			if h.Result == house.Requested && h.Request.Epoch == h.Catalog.Epoch && d.Allows(h.Request) {
+				h.Result = house.Pending
+			}
+			return ""
+		case "Cancel request":
+			if h.Result == house.Requested {
+				h.Command = Command{}
+			}
+			return ""
+		}
+		var op, value int
+		if strings.HasPrefix(a, "set/") {
+			if n, _ := fmt.Sscanf(a, "set/%d/%d", &op, &value); n == 2 && op >= 0 && op < len(d.Controls) && a == fmt.Sprintf("set/%d/%d", op, value) {
+				q := house.Request{ID: id, Epoch: h.Catalog.Epoch, Revision: d.Revision, Op: house.Operation(op), Value: value}
+				if d.Allows(q) && h.canDraft(id) {
+					control := d.Controls[q.Op]
+					control.Current = 0
+					h.Command = Command{Request: q, Result: house.Requested, Control: control}
+				}
+			}
+			return ""
+		}
+	}
 	if a == "Customize" || a == "Household apps" {
 		m.Nav = Navigation{}
 		m.Nav.push(a)
 		return ""
+	}
+	if m.Nav.Depth == 0 {
+		if id, ok := strings.CutPrefix(a, "area/"); ok && id != "" {
+			for _, d := range h.Catalog.Devices[:h.Catalog.Count] {
+				if d.AreaID == id {
+					m.Nav.push(a)
+					return ""
+				}
+			}
+		}
+		switch a {
+		case "Shortcuts", "All devices", "Rooms", "Favorites", "Lighting", "Climate", "Sensors", "Availability", "This room", "Switches & more":
+			m.Nav.push(a)
+			return ""
+		}
+		if id, ok := strings.CutPrefix(a, "device/"); ok {
+			if _, allowed := h.Catalog.Find(id); allowed {
+				m.Nav.push(a)
+			}
+			return ""
+		}
 	}
 	_, list := m.cards()
 	switch a {
@@ -122,22 +270,6 @@ func (m *Model) houseAction(a string) string {
 				if m.customize(a) {
 					return "house-save"
 				}
-				h := &m.House
-				if a == "submit" && h.Result == house.Requested {
-					h.Result = house.Pending
-					return ""
-				}
-				if strings.HasPrefix(a, "set/") {
-					d, ok := h.Catalog.Find(strings.TrimPrefix(m.Nav.route(), "device/"))
-					var op house.Operation
-					var value int
-					fmt.Sscanf(a, "set/%d/%d", &op, &value)
-					q := house.Request{ID: d.ID, Epoch: h.Catalog.Epoch, Revision: d.Revision, Op: op, Value: value}
-					if ok && d.Allows(q) && !h.busy() {
-						h.Command = Command{Request: q, Result: house.Requested}
-					}
-					return ""
-				}
 				m.Nav.push(a)
 				break
 			}
@@ -147,6 +279,10 @@ func (m *Model) houseAction(a string) string {
 }
 
 func (v *View) household(m Model) {
+	if m.Page == "house" {
+		v.smartHome(m)
+		return
+	}
 	if m.Page == "cameras" && m.Viewer.Token != 0 {
 		v.background(plain, 0)
 		if v.video(m) {
@@ -157,16 +293,9 @@ func (v *View) household(m Model) {
 	title, list := m.cards()
 	v.background(grid, min(9, max(0, len(list)-m.Nav.Offset)))
 	v.button(34, 30, 132, "< Back", "Back")
-	if m.Page == "house" {
-		v.button(w-166, 30, 132, "Refresh", "Refresh")
-	} else {
-		v.button(w-166, 30, 132, "Apps", "Apps")
-	}
+	v.button(w-166, 30, 132, "Apps", "Apps")
 	v.text(w/2, 59, 32, ink, w-350, true, title)
 	caption := "Simulation   /   Video only"
-	if m.Page == "house" {
-		caption = "Simulation   /   Home Assistant   /   " + m.House.Catalog.Status
-	}
 	if m.operations() {
 		caption = "Local terminal"
 		if m.Page == "everyday" || m.Admin.Demo != 0 || m.Nav.route() == "Release simulation" || m.Nav.route() == "Maintenance" {
@@ -204,11 +333,5 @@ func (v *View) household(m Model) {
 	if start+9 < len(list) {
 		v.button(w-176, h-91, 142, "Next", "Next")
 	}
-	if m.Page == "house" {
-		v.button(w/2-196, h-91, 120, "Home", "Home")
-		v.button(w/2-66, h-91, 132, "Panels", "Household apps")
-		v.button(w/2+76, h-91, 130, "Customize", "Customize")
-	} else {
-		v.button(w/2-85, h-91, 170, "Home", "Home")
-	}
+	v.button(w/2-85, h-91, 170, "Home", "Home")
 }

@@ -11,7 +11,7 @@ func TestHouseBoard(t *testing.T) {
 	stop := l.Subscribe(func(c *house.Catalog) { m.House.Catalog = c })
 	m.Management.Config.Room = "Studio"
 	m.House.Favorites[0] = "light.desk"
-	for _, a := range []string{"Apps", "house", "Rooms", "area/Studio"} {
+	for _, a := range []string{"Apps", "house", "Rooms", "area/studio"} {
 		m.Apply(a)
 	}
 	check := func(n int) {

@@ -44,6 +44,28 @@ func layoutSlot() slot.Slot[glass.Layout] {
 }
 
 var labVideo = house.VideoFixture()
+var unavailableHouse = &house.Catalog{Status: "Disconnected"}
+var restrictedHouse = &house.Catalog{Status: "Restricted"}
+
+func houseScopeAvailable(s terminal.Snapshot) bool {
+	return s.State == terminal.Disabled || s.State == terminal.Connected
+}
+
+func sameHouseScope(a, b terminal.Snapshot) bool {
+	return houseScopeAvailable(a) && houseScopeAvailable(b) &&
+		a.Config.Room == b.Config.Room && a.Config.Revision == b.Config.Revision
+}
+
+func currentHouseScope(previous terminal.Snapshot) bool {
+	if c := labClient().client; c != nil {
+		return sameHouseScope(previous, c.Snapshot())
+	}
+	return previous.State == terminal.Disabled
+}
+
+func houseTouchCurrent(shown, model glass.Household, current *house.Catalog) bool {
+	return shown == model && (shown.Catalog == current || shown.Catalog == unavailableHouse || shown.Catalog == restrictedHouse)
+}
 
 type glassPage struct {
 	receiverSerial   uint64
@@ -53,6 +75,7 @@ type glassPage struct {
 	unsubscribe      func()
 	houseMu          sync.Mutex // fences subscription, video, upload and hide
 	generation       atomic.Uint64
+	houseHidden      atomic.Bool
 	selection        *pendingSelect
 	newsMu           sync.Mutex
 	feed             sharedFeed
@@ -270,17 +293,34 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 		p.houseMu.Unlock()
 		return nil
 	}
+	scopeChanged := a.Management != p.model.Management && !sameHouseScope(a.Management, p.model.Management) ||
+		a.Admin.ShortID != p.model.Admin.ShortID
+	hidden := p.houseHidden.Swap(false)
+	if (hidden || scopeChanged) && p.unsubscribe != nil {
+		p.unsubscribe()
+		p.unsubscribe = nil
+		p.catalog.Store(nil)
+	}
 	if p.lab == nil {
 		p.lab = house.Fixture()
 		a.LoadLayout(layoutSlot())
 	}
-	if p.unsubscribe == nil {
-		p.unsubscribe = p.lab.Subscribe(p.catalog.Store)
-	}
-	a.House.Catalog = p.catalog.Load()
-	if a.House.Result == "Accepted" {
-		p.lab.Observe(a.House.Request)
-		a.House.Catalog = p.catalog.Load()
+	if !houseScopeAvailable(a.Management) {
+		next := unavailableHouse
+		if withdrawn(a.Management) {
+			next = restrictedHouse
+		}
+		a.ObserveHouse(next, true)
+		a.House.Restricted = withdrawn(a.Management)
+	} else {
+		if p.unsubscribe == nil {
+			p.unsubscribe = p.lab.Subscribe(p.catalog.Store)
+		}
+		a.ObserveHouse(p.catalog.Load(), hidden || scopeChanged && p.model.House.Catalog != nil)
+		if a.House.Result == house.Accepted && a.Page == "house" {
+			p.lab.Observe(a.House.Request)
+			a.ObserveHouse(p.catalog.Load(), false)
+		}
 	}
 	p.houseMu.Unlock()
 	if withdrawn(a.Management) || a.Management.Config.Room != p.model.Management.Config.Room {
@@ -296,7 +336,6 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 	resetNoticeOwner(&a, p.model.Management)
 	a.ObserveDay(p.daily.value.Load(), time.Now())
 	a.CheckTask(time.Now())
-	a.Advance(p.lab)
 	a.HouseholdEvents(time.Now())
 	p.bulletins(&a)
 	a.UI = p.model.UI
@@ -343,6 +382,13 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 	if generation != p.generation.Load() || !assistant.GlassVisible.Load() {
 		return nil
 	}
+	if a.House.Request.ID != "" {
+		if a.House.Catalog == p.catalog.Load() && currentHouseScope(a.Management) {
+			a.Advance(p.lab)
+		} else {
+			a.House.Command = glass.Command{}
+		}
+	}
 	if p.view == nil {
 		a.StopVideo()
 	}
@@ -360,6 +406,8 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 		started := time.Now()
 		p.upload(a, now, native)
 		p.elapsed = time.Since(started)
+	} else {
+		p.last.House.Catalog = a.House.Catalog
 	}
 	content := []gg.View{gg.Image(gg.ImageCfg{Src: p.src, Width: float32(width), Height: float32(height)})}
 	if p.orb != "" {
@@ -368,6 +416,7 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 	}
 	presentedLine := a.Line
 	presentedScope := a.Management
+	presentedHouse := a.House
 	noticeFrame := p.noticeFrame
 	page, nav, portrait, day := a.Page, a.Nav, a.Portrait, a.Day
 	return gg.Column(gg.ContainerCfg{ID: "eve-glass", Sizing: gg.FillFill, Padding: gg.NoPadding,
@@ -378,8 +427,10 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 			}
 			x, y := e.Event.MouseX-e.Layout.Shape.X, e.Event.MouseY-e.Layout.Shape.Y
 			p.houseMu.Lock()
+			staleHouse := page == "house" && (!houseTouchCurrent(presentedHouse, p.model.House, p.catalog.Load()) ||
+				houseScopeAvailable(presentedScope) && !currentHouseScope(presentedScope))
 			staleNotice := noticeFrame != p.noticeFrame || page == "Notifications" && p.model.Tools.Inbox != p.last.Tools.Inbox
-			if (page == "intercom" || presentedLine.State != "" || p.model.Line.State != "") && (presentedLine != p.model.Line || presentedScope != p.model.Management) || staleNotice || p.reset.Load() || p.view == nil || generation != p.generation.Load() ||
+			if (page == "intercom" || presentedLine.State != "" || p.model.Line.State != "") && (presentedLine != p.model.Line || presentedScope != p.model.Management) || staleNotice || staleHouse || p.reset.Load() || p.view == nil || generation != p.generation.Load() ||
 				p.model.Page != page || p.model.Nav != nav || p.model.Portrait != portrait || p.model.Day != day {
 				p.houseMu.Unlock()
 				return
@@ -536,6 +587,7 @@ func (p *glassPage) suspendHouse() {
 	voice.OrbLevel(0, "")
 	labVideo.Close(0)
 	p.generation.Add(1)
+	p.houseHidden.Store(true)
 	p.catalog.Store(nil)
 	releaseGlass()
 	if p.view != nil {

@@ -101,13 +101,15 @@ type target struct {
 type View struct {
 	motion orbMotion
 	canvas
-	targets  []target
-	previous Model
-	lastDraw time.Time
-	field    fieldID
-	orbOnly  bool
-	zone     string
-	location *time.Location
+	targets     []target
+	sliders     [2]houseSlider
+	sliderCount int
+	previous    Model
+	lastDraw    time.Time
+	field       fieldID
+	orbOnly     bool
+	zone        string
+	location    *time.Location
 }
 
 func (v *View) hit(x, y, w, h int, a string) {
@@ -119,9 +121,27 @@ func (v *View) Tap(x, y int) string {
 			return t.action
 		}
 	}
+	for _, slider := range v.sliders[:v.sliderCount] {
+		if image.Pt(x, y).In(slider.Rectangle) {
+			width := slider.Dx() - 1
+			step := ((x-slider.Min.X)*slider.steps + width/2) / width
+			return houseSet(slider.op, slider.min+step*slider.step)
+		}
+	}
 	return ""
 }
 func (m *Model) Apply(a string) string {
+	if m.Page == "house" {
+		route := m.Nav.route()
+		defer func() {
+			if m.Page != "house" || m.Nav.route() != route {
+				m.House.Command = Command{}
+			}
+			if m.Page != "house" && m.House.Catalog != nil && m.House.Catalog.Status == "Connected" {
+				m.House.Restricted = false
+			}
+		}()
+	}
 	defer func() {
 		if m.Page != "admin" {
 			m.Admin.Demo = LocalStatus
@@ -241,6 +261,7 @@ func (v *View) Draw(m Model, now time.Time) *View {
 
 // DrawLevel samples a normalized, authorized scalar outside the screen cache key.
 func (v *View) DrawLevel(m Model, now time.Time, level float64) *View {
+	v.sliderCount = 0
 	v.orbOnly = false
 	if m.Bulletins.Health != "" && !m.Line.busy() && !m.alerting() && m.Nav.Result == "" && m.Page != "Notifications" {
 		defer func() {

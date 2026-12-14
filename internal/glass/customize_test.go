@@ -117,10 +117,10 @@ func TestHouseTouch(t *testing.T) {
 		s := house.VideoFixture()
 		m.SyncVideo(s, true)
 		var v View
-		for _, a := range []string{"house", "Rooms", "area/Studio", "device/light.desk", "set/1/65", "submit", "Home", "Apps", "cameras", "camera/1", "watch", "Full", "Stop", "Back"} {
+		for _, a := range []string{"house", "Rooms", "area/studio", "device/light.desk", "set/1/65", "submit", "Home", "Apps", "cameras", "camera/1", "watch", "Full", "Stop", "Back"} {
 			if !(portrait && m.Page == "") {
 				v.Draw(m, time.Unix(1, 0))
-				if !findTap(&v, a) {
+				if !findTap(&v, a) && !findSliderTap(&v, a) {
 					t.Fatalf("portrait=%v page=%s missing %q", portrait, m.Page, a)
 				}
 			}

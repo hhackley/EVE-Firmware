@@ -177,6 +177,38 @@ func intercom() {
 type sheetWriter func(string, int, int, int, int, int)
 type gifWriter func(string, ...string)
 
+func writeRenderGIF(name string, frames []*image.RGBA) {
+	g := gif.GIF{}
+	var palette color.Palette
+	// Sample the actual rendered frames for shared animation colors.
+	seen := map[color.RGBA]bool{}
+	for _, src := range frames {
+		for y := 0; y < min(400, src.Rect.Dy()); y += 9 {
+			for x := 0; x < min(640, src.Rect.Dx()); x += 11 {
+				p := src.RGBAAt(x, y)
+				p.R &= 240
+				p.G &= 240
+				p.B &= 240
+				if !seen[p] && len(palette) < 255 {
+					palette = append(palette, p)
+					seen[p] = true
+				}
+			}
+		}
+	}
+	palette = append(palette, color.White)
+	for _, src := range frames {
+		frame := image.NewPaletted(src.Rect, palette)
+		draw.Draw(frame, frame.Rect, src, image.Point{}, draw.Src)
+		g.Image = append(g.Image, frame)
+		g.Delay = append(g.Delay, 105)
+	}
+	f, e := os.Create(name + ".gif")
+	must(e)
+	must(gif.EncodeAll(f, &g))
+	must(f.Close())
+}
+
 func bundle(archive string, files []string, manifest collection, thumbs map[string]*image.RGBA, groups func(sheetWriter, gifWriter)) {
 	sheet := func(name string, first, last, cols, cw, ch int) {
 		img := solid(cols*cw, ((last-first+cols-1)/cols)*ch, color.RGBA{239, 243, 255, 255})
@@ -191,37 +223,11 @@ func bundle(archive string, files []string, manifest collection, thumbs map[stri
 		manifest.Sheets = append(manifest.Sheets, name+".png")
 	}
 	animate := func(name string, names ...string) {
-		g := gif.GIF{}
-		var palette color.Palette
-		// Sample the actual rendered frames for shared animation colors.
-		seen := map[color.RGBA]bool{}
+		frames := make([]*image.RGBA, 0, len(names))
 		for _, id := range names {
-			src := thumbs[id]
-			for y := 0; y < 400; y += 9 {
-				for x := 0; x < 640; x += 11 {
-					p := src.RGBAAt(x, y)
-					p.R &= 240
-					p.G &= 240
-					p.B &= 240
-					if !seen[p] && len(palette) < 255 {
-						palette = append(palette, p)
-						seen[p] = true
-					}
-				}
-			}
+			frames = append(frames, thumbs[id])
 		}
-		palette = append(palette, color.White)
-		for _, id := range names {
-			src := thumbs[id]
-			frame := image.NewPaletted(src.Rect, palette)
-			draw.Draw(frame, frame.Rect, src, image.Point{}, draw.Src)
-			g.Image = append(g.Image, frame)
-			g.Delay = append(g.Delay, 105)
-		}
-		f, e := os.Create(name + ".gif")
-		must(e)
-		must(gif.EncodeAll(f, &g))
-		must(f.Close())
+		writeRenderGIF(name, frames)
 		files = append(files, name+".gif")
 		manifest.Animations[name+".gif"] = names
 	}
