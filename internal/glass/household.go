@@ -41,7 +41,7 @@ func (m *Model) ObserveHouse(next *house.Catalog, resetScope bool) {
 			}
 		}
 		m.dropSource("Smart home", nil)
-		if m.Page == "house" && m.Nav.Depth != 0 {
+		if (m.Page == "house" || m.Page == "litter") && m.Nav.Depth != 0 {
 			m.Nav = Navigation{}
 			h.Restricted = !lost
 		}

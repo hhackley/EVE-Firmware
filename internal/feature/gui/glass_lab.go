@@ -183,7 +183,7 @@ func (m *management) mount(ctx context.Context) {
 					last = glass.Model{}
 					continue
 				}
-				page.checkVideoScope(a.Management, m.client)
+				page.checkHouseholdScope(a.Management, m.client)
 				next := now.Unix()
 				f := 0
 				if delay < 250*time.Millisecond {
@@ -462,7 +462,7 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 			}
 			x, y := e.Event.MouseX-e.Layout.Shape.X, e.Event.MouseY-e.Layout.Shape.Y
 			p.houseMu.Lock()
-			staleHouse := page == "house" && (!houseTouchCurrent(presentedHouse, p.model.House, p.catalog.Load()) ||
+			staleHouse := (page == "house" || page == "litter") && (!houseTouchCurrent(presentedHouse, p.model.House, p.catalog.Load()) ||
 				houseScopeAvailable(presentedScope) && !currentHouseScope(presentedScope))
 			staleVideo := page == "cameras" && (cameraSerial != p.receiverSerial || !cameraTouchCurrent(presentedVideo, p.model.Viewer) ||
 				p.videoInvalidated.Load() || presentedVideo.Source != nil && (privacy.Get().CameraCovered() || !currentHouseScope(presentedScope)))
@@ -480,7 +480,7 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 					p.model.SaveLayout(layoutSlot())
 				}
 				if p.model.Page != page || p.model.Nav != nav && nav.Depth != 0 || before != 0 && p.model.Viewer.Token == 0 {
-					p.clearVideoPresentation()
+					p.clearHouseholdPresentation()
 				}
 				p.houseMu.Unlock()
 				e.Consume()
@@ -547,7 +547,10 @@ const (
 // Outside home and household, only catalog availability affects navigation.
 // Always process the full authoritative model before comparing pixels.
 func samePresentation(a, b glass.Model) bool {
-	if a.Page != "" && a.Page != "Conversation" && a.Page != "house" && a.House.Catalog != nil && b.House.Catalog != nil {
+	_, applianceBefore := a.House.Catalog.LitterCount()
+	_, applianceAfter := b.House.Catalog.LitterCount()
+	if a.Page != "" && a.Page != "Conversation" && a.Page != "house" && a.Page != "litter" && a.House.Catalog != nil && b.House.Catalog != nil &&
+		(a.Page != "Apps" || applianceBefore == applianceAfter) {
 		a.House.Catalog = b.House.Catalog
 	}
 	if a.Page == b.Page && a.Day != nil && b.Day != nil && a.Day != b.Day && (a.Page == "Notifications" || a.IgnoreCountdown() && b.IgnoreCountdown()) {
@@ -601,7 +604,7 @@ func publicationTime(m glass.Model, now time.Time) int64 {
 		return 0
 	}
 	if m.Line.State == "" && (m.Day == nil || !m.Day.AlarmRinging && !m.Day.TimerRinging) {
-		if m.Page == "recipes" {
+		if m.Page == "recipes" || m.Page == "litter" {
 			return 0
 		}
 		if m.Page == "calendar" || m.Page == "Notifications" && m.Day != nil {
@@ -648,7 +651,7 @@ func (p *glassPage) upload(a glass.Model, now time.Time, native bool) {
 
 // The caller holds houseMu. Registry removal leaves immutable copies already
 // acquired by consumers under their existing ownership contract.
-func (p *glassPage) clearVideoPresentation() {
+func (p *glassPage) clearHouseholdPresentation() {
 	releaseGlass()
 	if p.view != nil {
 		clear(p.view.Pix)
@@ -669,16 +672,28 @@ func (p *glassPage) withdrawVideoLocked() {
 	p.videoInvalidated.Store(true)
 	if p.last.Page == "cameras" {
 		p.generation.Add(1)
-		p.clearVideoPresentation()
+		p.clearHouseholdPresentation()
 	}
 }
 
-func (p *glassPage) checkVideoScope(current terminal.Snapshot, owner *terminal.Client) {
+func (p *glassPage) checkHouseholdScope(current terminal.Snapshot, owner *terminal.Client) {
 	p.houseMu.Lock()
 	defer p.houseMu.Unlock()
 	if p.last.Page == "cameras" && p.last.Viewer.Source != nil &&
 		(p.videoOwner != owner || !sameHouseScope(p.last.Management, current) || !p.last.Viewer.CatalogCurrent()) {
 		p.withdrawVideoLocked()
+	}
+	if shown := p.last.House.Catalog; p.last.Page == "litter" && shown.LitterSynthetic() {
+		projected := p.catalog.Load()
+		if p.videoOwner != owner || !sameHouseScope(p.last.Management, current) ||
+			projected == nil || projected.Epoch != shown.Epoch || projected.Status != shown.Status {
+			p.generation.Add(1)
+			if p.model.Page == "litter" {
+				p.model.ObserveHouse(restrictedHouse, true)
+				p.model.House.Restricted = true
+			}
+			p.clearHouseholdPresentation()
+		}
 	}
 }
 
@@ -694,6 +709,9 @@ func (p *glassPage) suspendHouse() {
 	p.generation.Add(1)
 	p.houseHidden.Store(true)
 	p.catalog.Store(nil)
+	if p.model.Page == "litter" {
+		p.model.ObserveHouse(nil, true)
+	}
 	releaseGlass()
 	if p.view != nil {
 		clear(p.view.Pix)

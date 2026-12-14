@@ -306,9 +306,10 @@ func (v *View) launcher(m Model, items []tile, first, total int) {
 				break
 			}
 		}
-		if a.enabled {
+		if a.enabled || a.id == "litter" {
 			v.hit(r.Min.X, y, r.Dx(), r.Dy(), a.id)
-		} else {
+		}
+		if !a.enabled {
 			v.box(x-41, y+19, 82, 82, 27, frost, .52, false)
 		}
 		v.text(x, y+128, 21, ink, r.Dx()-12, true, a.name)

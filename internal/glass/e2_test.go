@@ -91,6 +91,10 @@ func TestLifecycleAndBounds(t *testing.T) {
 	}
 	m.Apply("litter")
 	m.Apply("Resolve")
+	if m.Demo.drawer().resolved {
+		t.Fatal("appliance page resolved a notification")
+	}
+	m.Demo.items[0].resolved = true
 	if !m.Demo.drawer().resolved || m.Demo.arrive(n) {
 		t.Fatal("stale")
 	}
@@ -138,11 +142,6 @@ func TestRoutes(t *testing.T) {
 		if m.Demo.drawer().resolved || Render(m, instant).Tap(1010, 540) == "Resolve" {
 			t.Fatal("stale")
 		}
-		m.Demo.Stale = false
-		m.Apply(Render(m, instant).Tap(1010, 540))
-		if _, k := m.Demo.pending(""); k != 0 {
-			t.Fatal("unresolved")
-		}
 		m.Apply("Back")
 		if m.Page != route {
 			t.Fatal("back")
@@ -150,7 +149,7 @@ func TestRoutes(t *testing.T) {
 	}
 	m := sample()
 	m.Apply("Apps")
-	for _, bad := range []string{"unknown", "litter", "lights", "<script>", "file:///etc"} {
+	for _, bad := range []string{"unknown", "lights", "<script>", "file:///etc"} {
 		if m.Apply(bad) != "" || m.Page != "Apps" {
 			t.Fatal("route")
 		}

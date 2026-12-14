@@ -1,0 +1,255 @@
+package glass
+
+import (
+	"image"
+	"strconv"
+
+	"github.com/ygelfand/LANovo/internal/house"
+)
+
+const litterInk = 0x454582
+
+type litterLayout struct {
+	hero, drawer, level, maintenance, controls image.Rectangle
+}
+
+func litterGeometry(portrait bool) litterLayout {
+	if portrait {
+		return litterLayout{
+			rect(36, 130, 728, 440), rect(36, 590, 354, 192), rect(410, 590, 354, 192),
+			rect(36, 802, 728, 206), rect(36, 1028, 728, 196),
+		}
+	}
+	return litterLayout{
+		rect(36, 130, 788, 405), rect(844, 130, 400, 192), rect(844, 343, 400, 192),
+		rect(36, 555, 584, 199), rect(640, 555, 604, 199),
+	}
+}
+
+func litterCollection(portrait bool) image.Rectangle {
+	if portrait {
+		return rect(36, 130, 728, 770)
+	}
+	return rect(36, 130, 1208, 604)
+}
+
+func (c canvas) litterPlate(r image.Rectangle) {
+	c.box(r.Min.X, r.Min.Y, r.Dx(), r.Dy(), 29, 0xf4f6ff, .82, false)
+	c.box(r.Min.X+2, r.Min.Y+2, r.Dx()-4, r.Dy()-4, 27, 0xbfc8f5, .37, false)
+}
+
+func (c canvas) litterBase(portrait, detail bool) {
+	if !detail {
+		c.litterPlate(litterCollection(portrait))
+		return
+	}
+	l := litterGeometry(portrait)
+	for _, r := range [...]image.Rectangle{l.hero, l.drawer, l.level, l.maintenance, l.controls} {
+		c.litterPlate(r)
+	}
+	c.litterShape(l.hero.Min.X+157, l.hero.Min.Y+l.hero.Dy()/2, 215)
+}
+
+// The selection offset refers only to the positively projected appliance list.
+func (m *Model) litterAction(action string) string {
+	count, _ := m.House.Catalog.LitterCount()
+	if m.House.Restricted || count < 2 {
+		return ""
+	}
+	if action == "Back" {
+		m.Nav.pop()
+		return ""
+	}
+	if m.Nav.Depth != 0 {
+		return ""
+	}
+	switch action {
+	case "Next":
+		if m.Nav.Offset+3 < count {
+			m.Nav.Offset += 3
+		}
+	case "Previous":
+		m.Nav.Offset = max(0, m.Nav.Offset-3)
+	default:
+		for i := m.Nav.Offset; i < min(m.Nav.Offset+3, count); i++ {
+			d := m.House.Catalog.LitterAt(i)
+			if action == "appliance/"+d.ID && d.ID != "" {
+				m.Nav.push(action)
+				break
+			}
+		}
+	}
+	return ""
+}
+
+func (v *View) litterApp(m Model) {
+	c := m.House.Catalog
+	w := v.Rect.Dx()
+	l := litterGeometry(m.Portrait)
+	n, available := c.LitterCount()
+
+	status, body := "", ""
+	switch {
+	case m.House.Restricted || c != nil && c.Status == "Restricted":
+		status, body = "Access restricted", "Appliance data is unavailable on this display."
+	case !available:
+		status, body = "Appliance service unavailable", "No appliance source is available on this display."
+	case n == 0:
+		status, body = "No shared appliances", "The authorized appliance catalog is empty."
+	}
+	var d house.LitterObservation
+	if status == "" {
+		if n == 1 && m.Nav.Depth == 0 {
+			d = c.LitterAt(0)
+		} else if m.Nav.Depth != 0 {
+			for i := range n {
+				item := c.LitterAt(i)
+				if m.Nav.route() == "appliance/"+item.ID {
+					d = item
+					break
+				}
+			}
+			if d.ID == "" {
+				status, body = "Access restricted", "Choose a currently shared appliance."
+			}
+		}
+	}
+	layout := choose(d.ID != "", litterShell, litterCollectionShell)
+	layers.Lock()
+	copy(v.Pix, layers.load(layerKey{layout: layout, field: litterField, portrait: m.Portrait}).Pix)
+	layers.Unlock()
+	v.cameraKey(36, 30, 100, "Back", "Back", false)
+	v.cameraKey(w-168, 30, 62, "Home", "Home", false)
+	v.cameraKey(w-98, 30, 62, "Apps", "Apps", false)
+	v.aligned(160, 52, 34, ink, w-350, true, "Litter-Robot", true)
+	v.aligned(161, 87, 18, litterInk, w-350, false, choose(c.LitterSynthetic(), "Synthetic appliance data", "Appliance status"), true)
+	if d.ID == "" {
+		r := litterCollection(m.Portrait)
+		if status == "" {
+			v.litterCatalog(l.hero, m, n)
+			if m.Portrait {
+				v.litterShape(w/2, r.Max.Y-196, 245)
+			} else {
+				v.litterShape(r.Max.X-220, r.Min.Y+r.Dy()/2, 254)
+			}
+		} else {
+			x, y := r.Min.X+r.Dx()/2, r.Min.Y+r.Dy()/2
+			v.litterShape(x, y-82, 154)
+			v.text(x, y+48, 30, ink, r.Dx()-48, true, status)
+			v.text(x, y+93, 19, secondary, r.Dx()-48, false, body)
+		}
+		return
+	}
+	v.litterHero(l.hero, d)
+	v.litterGauge(l.drawer, "Waste drawer", "box", 0x26796a, d.Drawer)
+	v.litterGauge(l.level, "Litter level", "cloud", 0x6254a8, d.Level)
+	v.litterMaintenance(l.maintenance, d)
+	r := l.controls
+	v.aligned(r.Min.X+26, r.Min.Y+38, 24, ink, r.Dx()-52, true, "Appliance controls", true)
+	v.box(r.Min.X+26, r.Min.Y+72, r.Dx()-52, 73, 16, 0xf3f4fc, .86, false)
+	v.cameraGlyph(r.Min.X+61, r.Min.Y+108, "lock")
+	v.aligned(r.Min.X+109, r.Min.Y+108, 20, secondary, r.Dx()-135, false, "Remote controls unavailable", true)
+}
+
+func (v *View) litterCatalog(r image.Rectangle, m Model, count int) {
+	x, y, width := r.Min.X+26, r.Min.Y+28, r.Dx()-52
+	v.aligned(x, y+10, 25, ink, width, true, "Shared appliances", true)
+	for i := m.Nav.Offset; i < min(count, m.Nav.Offset+3); i++ {
+		d := m.House.Catalog.LitterAt(i)
+		row := y + 48 + (i-m.Nav.Offset)*79
+		v.box(x, row, width, 68, 16, 0xf4f5ff, .91, false)
+		v.mark(x+31, row+34, "cat", litterInk)
+		v.aligned(x+64, row+22, 20, ink, width-254, true, d.Name, true)
+		v.aligned(x+64, row+47, 16, secondary, width-254, false, d.Area, true)
+		state, tone := litterState(d)
+		v.aligned(x+width-123, row+34, 19, tone, 141, true, state, false)
+		v.text(x+width-25, row+34, 22, litterInk, 30, true, ">")
+		v.hit(x, row, width, 68, "appliance/"+d.ID)
+	}
+	if m.Nav.Offset > 0 {
+		v.cameraKey(x, r.Max.Y-80, 116, "Previous", "Previous", false)
+	}
+	if m.Nav.Offset+3 < count {
+		v.cameraKey(r.Max.X-142, r.Max.Y-80, 116, "Next", "Next", false)
+	}
+}
+
+// A stylized enclosure and drawer use the existing rounded raster primitives.
+func (v canvas) litterShape(x, y, size int) {
+	v.box(x-size/2-8, y+size/2-9, size+16, 18, 9, 0x7986bd, .24, false)
+	v.box(x-size*3/8, y+size/4, size*3/4, size/3, size/9, 0x8a91bf, 1, false)
+	v.box(x-size/2, y-size/2, size, size, size*46/100, 0xadb8e1, 1, false)
+	v.box(x-size*43/100, y-size*44/100, size*86/100, size*86/100, size*39/100, 0xe5eaff, 1, false)
+	v.box(x-size*35/100, y-size*36/100, size*70/100, size*70/100, size*32/100, 0x373f69, 1, false)
+	v.box(x-size*28/100, y+size/8, size*56/100, size/8, size/15, 0x5c658b, 1, false)
+	v.box(x-size/4, y+size*39/100, size/2, size/11, size/25, 0xc3c9e8, 1, false)
+}
+
+func litterState(d house.LitterObservation) (string, int) {
+	state, tone := fallback(d.State, "Unknown"), litterInk
+	switch {
+	case d.Offline:
+		state, tone = "Unavailable", secondary
+	case d.State == "Ready":
+		tone = 0x26735d
+	case d.State == "Fault":
+		tone = 0x923c46
+	}
+	return state, tone
+}
+
+func (v *View) litterHero(r image.Rectangle, d house.LitterObservation) {
+	x, y, width := r.Min.X+300, r.Min.Y+47, r.Dx()-326
+	v.aligned(x, y, 33, ink, width, true, d.Name, true)
+	if d.Area != "" {
+		v.aligned(x, y+43, 20, secondary, width, false, d.Area, true)
+	}
+	state, tone := litterState(d)
+	v.box(x, y+93, width, 152, 21, 0xf4f6ff, .88, false)
+	v.aligned(x+21, y+122, 18, secondary, width-42, false, "Operating state", true)
+	v.aligned(x+21, y+171, 37, tone, width-42, true, state, true)
+	freshness := "No current observation"
+	if d.State != "" && !d.Offline {
+		freshness = "Connected  /  Fixture observation"
+	}
+	v.aligned(x, y+282, 19, secondary, width, false, freshness, true)
+}
+
+func (v *View) litterGauge(r image.Rectangle, title, icon string, tone int, value house.LitterMetric) {
+	x, y, width := r.Min.X+26, r.Min.Y+38, r.Dx()-52
+	v.mark(x+19, y, icon, tone)
+	v.aligned(x+49, y, 22, ink, width-49, true, title, true)
+	label := fallback(value.Status, "Unavailable")
+	if value.Numeric {
+		label = strconv.Itoa(value.Percent) + "%"
+		v.box(x, y+104, width, 13, 6, 0xc0c9ec, 1, false)
+		if bar := width * value.Percent / 100; bar > 0 {
+			v.box(x, y+104, bar, 13, min(6, bar/2), tone, 1, false)
+		}
+	}
+	v.aligned(x, y+57, choose(value.Numeric, 43, 30), choose(label == "Unavailable", secondary, tone), width, true, label, true)
+}
+
+func (v *View) litterMaintenance(r image.Rectangle, d house.LitterObservation) {
+	x, y, width := r.Min.X+26, r.Min.Y+38, r.Dx()-52
+	v.aligned(x, y, 24, ink, width, true, "Status & maintenance", true)
+	line := 1
+	for _, message := range [...]string{
+		choose(d.State == "Fault", "Appliance reports a fault", ""),
+		choose(d.Drawer.Status == "Near capacity" || d.Drawer.Status == "Full", "Waste drawer needs attention", ""),
+		choose(d.Level.Status == "Low", "Litter level is low", ""),
+	} {
+		if message != "" {
+			v.mark(x+16, y+line*40, "bell", 0x8d512f)
+			v.aligned(x+47, y+line*40, 18, 0x774124, width-47, true, message, true)
+			line++
+		}
+	}
+	if line == 1 {
+		label := "No maintenance status reported"
+		if d.ID == "" || d.Offline {
+			label = "Maintenance status unavailable"
+		}
+		v.aligned(x, y+55, 19, secondary, width, false, label, true)
+	}
+}

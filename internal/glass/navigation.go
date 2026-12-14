@@ -45,6 +45,7 @@ type application struct {
 }
 
 var applications = []application{
+	{"litter", "Litter-Robot", alwaysAvailable, (*View).litterApp, (*Model).litterAction},
 	{"calendar", "Agenda", alwaysAvailable, (*View).everydayApp, (*Model).everydayAction},
 	{"recipes", "Recipes", alwaysAvailable, (*View).everydayApp, (*Model).everydayAction},
 	{"everyday", "Everyday apps", adminEnabled, (*View).household, (*Model).utilityAction},
@@ -114,6 +115,12 @@ func (m *Model) applicationAction(a string) (string, bool) {
 			return "", true
 		}
 	}
+	if a == "litter" && (m.Page == "Apps" || m.Demo.Enabled && (m.Page == "" || m.Page == "Notifications")) {
+		m.Demo.back = m.Page
+		m.Page = a
+		m.Nav = Navigation{}
+		return "", true
+	}
 	for _, app := range applications {
 		if (m.Page == "Apps" || m.Page == "" && (a == "media" || a == "house")) && a == app.id && app.available(*m) {
 			if dailyPage(a) {
@@ -130,6 +137,8 @@ func (m *Model) applicationAction(a string) (string, bool) {
 				m.Page = "Apps"
 				if a == "Home" {
 					m.Page = ""
+				} else if a == "Back" && app.id == "litter" {
+					m.Page = m.Demo.back
 				}
 				return "", true
 			}
@@ -300,7 +309,7 @@ func (m Model) tiles() []tile {
 		items = append(items, tile{"Settings", "Settings", "Device", true})
 	}
 	for _, a := range applications {
-		if a.available(m) {
+		if a.id != "litter" && a.available(m) {
 			status := "Available"
 			if a.id == "house" || a.id == "cameras" || a.id == "everyday" {
 				status = "Simulation"
@@ -330,6 +339,17 @@ func (m Model) tiles() []tile {
 			continue
 		}
 		if m.Day != nil && a.id == "weather" {
+			continue
+		}
+		if a.id == "litter" {
+			_, available := m.House.Catalog.LitterCount()
+			status := "Unavailable"
+			if available {
+				status = "Simulation"
+			} else if m.Demo.Enabled {
+				status = choose(m.Demo.Stale, "Stale", "Demo")
+			}
+			items = append(items, tile{a.id, a.name, status, available || m.Demo.Enabled})
 			continue
 		}
 		enabled := a.demo && m.Demo.Enabled

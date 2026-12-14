@@ -157,15 +157,6 @@ func (m *Model) navigate(action string) bool {
 	case "Back":
 		m.Page = d.back
 		return true
-	case "Resolve":
-		if d.Enabled && !d.Stale && m.Page == "litter" {
-			for i := range d.items[:d.count] {
-				if d.items[i].key == 1 {
-					d.items[i].resolved = true
-				}
-			}
-		}
-		return true
 	case "Stale":
 		if d.Enabled && m.Page == "Settings" {
 			d.Stale = !d.Stale

@@ -131,6 +131,13 @@ func (v *View) Tap(x, y int) string {
 	return ""
 }
 func (m *Model) Apply(a string) string {
+	if m.Page == "litter" {
+		defer func() {
+			if m.Page != "litter" && m.House.Catalog != nil && m.House.Catalog.Status == "Connected" {
+				m.House.Restricted = false
+			}
+		}()
+	}
 	if m.Page == "house" {
 		route := m.Nav.route()
 		defer func() {
@@ -301,11 +308,16 @@ func (v *View) DrawLevel(m Model, now time.Time, level float64) *View {
 		v.media(m)
 		return v
 	}
-	if everydayPage(m.Page) && !m.Line.busy() && m.Nav.Result == "" {
+	if (everydayPage(m.Page) || m.Page == "litter") && !m.Line.busy() && m.Nav.Result == "" {
 		v.resize(choose(m.Portrait, H, W), choose(m.Portrait, W, H))
 		v.lastDraw = now
 		v.targets = v.targets[:0]
-		v.everydayApp(m)
+		if m.Page == "litter" {
+			v.previous = Model{}
+			v.litterApp(m)
+		} else {
+			v.everydayApp(m)
+		}
 		return v
 	}
 	if m.Portrait && (m.smart() || m.Page == "media" || m.Page == "intercom" || m.Line.busy() || m.Nav.Result != "") {

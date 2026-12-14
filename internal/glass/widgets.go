@@ -273,45 +273,7 @@ func (v *View) appPage(m Model) bool {
 		v.mark(487, 151, a.icon, violet)
 		v.text(649, 151, 30, ink, 277, true, a.name)
 		v.freshness(1022, 151, m.Demo.Stale, "10:54 AM")
-		if a.id == "litter" {
-			v.litter(m.Demo)
-		} else {
-			v.statusCard(303, 269, 674, a.name, a.status+"  /  Synthetic example")
-		}
+		v.statusCard(303, 269, 674, a.name, a.status+"  /  Synthetic example")
 	}
 	return true
-}
-func (v *View) litter(d Demo) {
-	n := d.drawer()
-	if n.key == 0 {
-		v.message("No demo snapshot", false)
-		v.button(455, 455, 370, "Load demo events", "Load demo")
-		return
-	}
-	value := 100
-	label := "Waste drawer full"
-	tone := amber
-	if n.resolved {
-		value = 0
-		label = "Resolved  /  Drawer empty"
-		tone = green
-	}
-	v.statusCard(64, 216, 425, "Litter-Robot 4", "Laundry Room")
-	v.availability(277, 324, !d.Stale, map[bool]string{true: "Offline", false: "Demo online"}[d.Stale])
-	v.metric(522, 204, "Waste drawer", value, tone)
-	v.metric(879, 204, "Litter level", 76, violet)
-	v.panel(64, 376, 581, 223, 37)
-	v.text(354, 413, 22, ink, 450, true, "Activity")
-	v.activityRow(160, 460, "10:52 AM", "Drawer reached capacity")
-	v.activityRow(160, 507, "10:46 AM", "Last cleaning cycle")
-	v.activityRow(160, 554, "10:41 AM", "Visit recorded")
-	v.panel(664, 376, 544, 223, 37)
-	v.text(936, 418, 22, tone, 500, true, label)
-	v.text(936, 461, 18, secondary, 487, false, "Notification  /  "+n.state())
-	v.button(682, 505, 240, "Cycle unavailable", "")
-	if !n.resolved && !d.Stale {
-		v.button(940, 505, 248, "Simulate empty", "Resolve")
-	} else {
-		v.button(940, 505, 248, "Notifications", "Notifications")
-	}
 }

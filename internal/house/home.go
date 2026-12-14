@@ -27,6 +27,9 @@ type Catalog struct {
 	Epoch         uint64
 	Devices       [Limit]Device
 	Count         int
+	litter        [Limit]litterRow
+	litterCount   uint8
+	litterSource  bool
 }
 
 func (c *Catalog) Find(id string) (Device, bool) {
@@ -63,6 +66,7 @@ type Lab struct {
 	listener   func(*Catalog)
 	last       *Catalog
 	generation uint64
+	litter     [Limit]litterBinding
 }
 
 func (l *Lab) snapshot() *Catalog {
@@ -74,6 +78,7 @@ func (l *Lab) snapshot() *Catalog {
 // project fills a fresh zeroed catalog under the lab lock.
 func (l *Lab) project(c *Catalog) {
 	c.Status, c.Title, c.Epoch = l.Status, "Household", l.Epoch
+	c.litterSource = l.litter[0].device != ""
 	if c.Status != "Connected" {
 		return
 	}
@@ -93,6 +98,16 @@ func (l *Lab) project(c *Catalog) {
 		}
 		c.Devices[c.Count] = d
 		c.Count++
+	}
+	for _, binding := range l.litter {
+		if binding.device == "" {
+			break
+		}
+		device := c.litterIndex(binding.device)
+		if device != 0 {
+			c.litter[c.litterCount] = litterRow{device, c.litterIndex(binding.drawer), c.litterIndex(binding.level)}
+			c.litterCount++
+		}
 	}
 	for i, p := range l.Panels {
 		if _, ok := c.Find(p.ID); ok || p.ID == "" {

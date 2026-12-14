@@ -34,7 +34,7 @@ func TestCameraScopeWithdrawalAndImmutablePublication(t *testing.T) {
 	mutable := p.view.Pix
 	changed := m.Management
 	changed.Config.Room = "Studio"
-	p.checkVideoScope(changed, nil)
+	p.checkHouseholdScope(changed, nil)
 	if p.view != nil || gg.HasImage(baseKey) || !p.videoInvalidated.Load() || p.generation.Load() != 1 ||
 		!bytes.Equal(published.Pix, saved) || !bytes.Equal(mutable, make([]byte, len(mutable))) ||
 		labVideo.Poll(m.Viewer.Token) == "Viewing" {

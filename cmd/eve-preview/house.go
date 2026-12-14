@@ -161,7 +161,7 @@ func housePreview() {
 	snap("Apps", "Favorite applications", route(custom, "Pin apps", "app/media"))
 	snap("Panels", "Mapped and missing integrations", board("Household apps"))
 	snap("Energy", "Energy panel", board("Household apps", "device/sensor.power"))
-	snap("Litter", "Litter-Robot demo", route(base, "Apps", "litter"))
+	snap("Litter", "Litter-Robot source unavailable", route(base, "Apps", "litter"))
 	finish("Customization")
 	for _, p := range []struct {
 		name string

@@ -251,3 +251,15 @@ EVE tag combinations. Run `eve-preview cameras` in a fresh private directory
 using the pinned offline environment. See sibling Core
 `docs/P3D2_REVIEW.md` for native functions, tests, performance and the
 separate live and physical gates.
+
+## P3D.3 · Litter-Robot host review
+
+Glass has a dedicated read-only appliance route. The offline renderer
+`eve-preview litter-robot` uses isolated P2.5 sensor aliases and explicit
+appliance associations. The ordinary tagged catalog has no appliance
+bindings and renders source unavailability. A source grant, explicit room
+alias and visibility checks precede projection. Litter-Robot has no command
+targets or notification writes. Device model, freshness timestamps, real
+capabilities, live grants and manufacturer safety integration require
+separate evidence. See sibling Core `docs/P3D3_REVIEW.md` for the native
+ownership map, pinned host validation, P3D status and physical gates.
