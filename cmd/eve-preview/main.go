@@ -26,6 +26,10 @@ func save(name string, img image.Image) {
 	must(f.Close())
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "p3e1-settings" {
+		p3e1SettingsPreview()
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "litter-robot" {
 		litterPreview()
 		return

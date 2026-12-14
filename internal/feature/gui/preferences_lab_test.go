@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSettingsNativeReload(t *testing.T) {
@@ -149,5 +150,125 @@ func TestSettingsHASelector(t *testing.T) {
 		if s.chosen != "Two" || s.slot != 1 {
 			t.Fatal("wrong slot")
 		}
+	}
+}
+
+func TestSettingsPermit(t *testing.T) {
+	now := time.Unix(100, 0)
+	for _, reason := range []string{"active", "hidden", "rotated", "changed draft", "generation", "new tap", "timeout"} {
+		t.Run(reason, func(t *testing.T) {
+			p := glassPage{model: glass.Model{Page: "Settings"}}
+			p.model.UI.Pending = "brightness"
+			permit := p.settingPermit(now)
+			top, when := true, now
+			switch reason {
+			case "hidden":
+				top = false
+			case "rotated":
+				p.model.Portrait = true
+			case "changed draft":
+				p.model.UI.Draft++
+			case "generation":
+				p.settingsEpoch.Add(1)
+			case "new tap":
+				p.receiverSerial++
+			case "timeout":
+				when = now.Add(45 * time.Second)
+			}
+			if permit(when, top) != (reason == "active") || permit(now, true) {
+				t.Fatal("invalid or repeated native continuation")
+			}
+		})
+	}
+}
+
+func TestSettingsPresentationUpdates(t *testing.T) {
+	m := glass.Model{Page: "Settings", Prefs: glass.Preferences{Enabled: true, Board: true, Brightness: 65}}
+	m.Apply("category/Display")
+	if !samePresentation(m, m) {
+		t.Fatal("identical Settings presentation must be reusable")
+	}
+	updated := m
+	updated.Prefs.Brightness = 35
+	if samePresentation(m, updated) {
+		t.Fatal("changed native report must redraw the visible preference")
+	}
+	updated = m
+	updated.Portrait = true
+	if samePresentation(m, updated) {
+		t.Fatal("orientation must redraw")
+	}
+	m.Page = ""
+	updated = m
+	updated.Media.Levels[0] = 70
+	if !samePresentation(m, updated) {
+		t.Fatal("hidden Sound level invalidated Home")
+	}
+}
+
+// Exercise the pinned shell's real keypad transition. Glass drops its frame
+// under the prompt, while the ordinary preference remains scoped to this action.
+func TestSettingsNativePromptContinuation(t *testing.T) {
+	for _, scenario := range []string{"approved", "wrong then approved", "cancelled", "interrupted"} {
+		t.Run(scenario, func(t *testing.T) {
+			sh := shell.New()
+			c := schema.Lock{PIN: "8416"}
+			gate := lockview.New(lockview.Options{Shell: sh, Read: func() schema.Lock { return c }, Save: func(v schema.Lock) error { c = v; return nil }})
+			p := glassPage{model: glass.Model{Prefs: glass.Preferences{Enabled: true, Locked: true}}}
+			p.model.Apply("Settings")
+			p.model.Apply("category/Accessibility")
+			p.model.Apply("pref/motion")
+			if p.model.Apply("Apply") != "protected-setting" {
+				t.Fatal("missing native request")
+			}
+			sh.Push(&p)
+			sh.Changed.Listen(func(change shell.Change) {
+				p.settingsShellChange(change)
+				if change.To != &p {
+					p.suspendHouse()
+				}
+			})
+			start := time.Now()
+			permit := p.settingPermit(start)
+			request, ok := p.model.SettingRequest()
+			if !ok {
+				t.Fatal("missing option")
+			}
+			writes := 0
+			gate.Open(func() {
+				if permit(start, sh.Top() == &p) {
+					runSetting(&p.model, request, func(o glass.Option, value, slot int) error {
+						writes++
+						return nil
+					}, nil)
+				}
+			})
+			if _, ok := sh.Top().(*lockview.Prompt); !ok || p.generation.Load() == 0 {
+				t.Fatal("missing native prompt or frame withdrawal")
+			}
+			switch scenario {
+			case "wrong then approved":
+				gate.Enter(c.PIN + "1")
+				if writes != 0 {
+					t.Fatal("wrong PIN accepted")
+				}
+			case "cancelled":
+				sh.Pop()
+				// The resumed Glass build invalidates the dismissed prompt.
+				p.settingsEpoch.Add(1)
+			case "interrupted":
+				sh.Push(&shell.Page{Title: "Interruption"})
+				sh.Pop()
+			}
+			gate.Enter(c.PIN)
+			gate.Enter(c.PIN)
+			want := 1
+			if scenario == "cancelled" || scenario == "interrupted" {
+				want = 0
+			}
+			if writes != want {
+				t.Fatal("wrong number of native writes", writes, want)
+			}
+		})
 	}
 }

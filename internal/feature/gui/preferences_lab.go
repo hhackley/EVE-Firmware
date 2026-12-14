@@ -4,6 +4,10 @@ package gui
 
 import (
 	"errors"
+	"strconv"
+	"strings"
+	"time"
+
 	"github.com/ygelfand/LANovo/internal/board"
 	"github.com/ygelfand/LANovo/internal/config"
 	"github.com/ygelfand/LANovo/internal/feature/call"
@@ -13,6 +17,7 @@ import (
 	"github.com/ygelfand/LANovo/internal/feature/idle"
 	"github.com/ygelfand/LANovo/internal/feature/lock"
 	"github.com/ygelfand/LANovo/internal/feature/microphone"
+	"github.com/ygelfand/LANovo/internal/feature/privacy"
 	"github.com/ygelfand/LANovo/internal/feature/remember"
 	"github.com/ygelfand/LANovo/internal/feature/screen"
 	"github.com/ygelfand/LANovo/internal/feature/sensors"
@@ -22,19 +27,20 @@ import (
 	"github.com/ygelfand/LANovo/internal/feature/wakeword"
 	"github.com/ygelfand/LANovo/internal/feature/weather"
 	"github.com/ygelfand/LANovo/internal/glass"
+	"github.com/ygelfand/LANovo/internal/hardware/buttons"
+	"github.com/ygelfand/LANovo/internal/hardware/display"
 	"github.com/ygelfand/LANovo/internal/hardware/wifi"
 	"github.com/ygelfand/LANovo/internal/lib/wake"
 	"github.com/ygelfand/LANovo/internal/parts"
 	"github.com/ygelfand/libcountertop/pkg/assistant/wakesettings"
+	"github.com/ygelfand/libcountertop/pkg/display/lockview"
 	native "github.com/ygelfand/libcountertop/pkg/display/settings"
+	nativeshell "github.com/ygelfand/libcountertop/pkg/display/shell"
 	"github.com/ygelfand/libcountertop/pkg/homeassistant"
 	models "github.com/ygelfand/libcountertop/pkg/inference/wake"
 	slot "github.com/ygelfand/libcountertop/pkg/runtime/remember"
 	"github.com/ygelfand/libcountertop/pkg/say"
 	"github.com/ygelfand/libcountertop/pkg/settings/schema"
-	"strconv"
-	"strings"
-	"time"
 )
 
 func reducedMotion() slot.Slot[bool] {
@@ -94,6 +100,14 @@ func loadPreferences(m *glass.Model) {
 		p.SpeechHelper = len(parts.Speech()) > 0
 		p.GainMax = microphone.MaxInputGain()
 		p.Motion = b.Motion
+		p.CameraPresent = b.HasCamera()
+		if p.CameraPresent {
+			covered, known := buttons.Get().State(buttons.CameraCover)
+			p.CameraKnown = known
+			if known {
+				p.CameraCovered = covered || privacy.Get().CameraCovered()
+			}
+		}
 		if p.Size == "" {
 			p.Size = b.UISize
 		}
@@ -258,17 +272,56 @@ func runSetting(m *glass.Model, expected glass.Option, apply func(glass.Option, 
 		m.FinishSetting("Could not save or apply. Check the current value.")
 		return
 	}
-	m.FinishSetting("Saved")
+	m.FinishSetting("Preference saved")
 }
+
+// The native keypad hides Glass and drops its frame. An immediate return
+// from that keypad still belongs to the request that opened it.
+func (p *glassPage) settingsShellChange(change nativeshell.Change) {
+	_, fromPIN := change.From.(*lockview.Prompt)
+	_, toPIN := change.To.(*lockview.Prompt)
+	if change.Idle || !(change.From == p && toPIN || fromPIN && change.To == p) {
+		p.settingsEpoch.Add(1)
+	}
+}
+
+// A native PIN callback is single-use and tied to the visible Settings request.
+func (p *glassPage) settingPermit(now time.Time) func(time.Time, bool) bool {
+	nav, ui, portrait := p.model.Nav, p.model.UI, p.model.Portrait
+	p.receiverSerial++
+	serial, epoch := p.receiverSerial, p.settingsEpoch.Load()
+	until := now.Add(45 * time.Second)
+	return func(now time.Time, top bool) bool {
+		if p.receiverSerial != serial {
+			return false
+		}
+		p.receiverSerial++
+		return top && p.settingsEpoch.Load() == epoch && !p.reset.Load() && now.Before(until) &&
+			p.model.Page == "Settings" && p.model.Nav == nav && p.model.UI == ui && p.model.Portrait == portrait
+	}
+}
+
 func (p *glassPage) protectedSetting() {
+	if shell.Get().Top() != p || p.reset.Load() {
+		return
+	}
 	expected, ok := p.model.SettingRequest()
 	if !ok {
 		p.model.FinishSetting("Setting changed. Open it again.")
 		return
 	}
-	nav, ui := p.model.Nav, p.model.UI
+	permit := p.settingPermit(time.Now())
+	orientation := display.Get().Orientation()
+	client := labClient()
+	state := glass.ManagementPresentation(client.terminalSnapshot()).State
 	lock.Get().Gate().Open(func() {
-		if shell.Get().Top() != p || p.reset.Load() || p.model.Page != "Settings" || p.model.Nav != nav || p.model.UI != ui {
+		if !permit(time.Now(), shell.Get().Top() == p) || display.Get().Orientation() != orientation {
+			return
+		}
+		current := labClient()
+		if current.client != client.client || glass.ManagementPresentation(current.terminalSnapshot()).State != state {
+			p.model.FinishSetting("Terminal state changed. Open the setting again.")
+			shell.Get().Redraw()
 			return
 		}
 		loadPreferences(&p.model)

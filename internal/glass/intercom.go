@@ -16,8 +16,6 @@ func (v *View) upright(m Model) *View {
 		v.event(m)
 	} else if m.smart() {
 		v.household(m)
-	} else if m.Page == "Settings" {
-		v.preferences(m)
 	} else if m.Page == "media" {
 		v.media(m)
 	} else {

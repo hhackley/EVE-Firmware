@@ -1,7 +1,7 @@
 package glass
 
 import (
-	"strings"
+	"slices"
 	"testing"
 	"time"
 )
@@ -24,8 +24,9 @@ func TestSettingsNavigation(t *testing.T) {
 	for _, portrait := range []bool{false, true} {
 		m := settingsModel()
 		m.Portrait = portrait
+		m.Admin.Enabled = true
 		v := Render(m, time.Time{})
-		if len(v.targets) != 14 {
+		if len(v.targets) != len(settingsCategories)+3 {
 			t.Fatal(len(v.targets))
 		}
 		for _, hit := range v.targets {
@@ -36,14 +37,23 @@ func TestSettingsNavigation(t *testing.T) {
 			if v.Tap(pt.X, pt.Y) != hit.action {
 				t.Fatal("overlap")
 			}
-			if !strings.HasPrefix(hit.action, "pref/") {
+			if !slices.ContainsFunc(settingsCategories[:], func(c settingsCategory) bool { return hit.action == "category/"+c.route }) {
 				continue
 			}
 			n := m
-			stage(t, &n, strings.TrimPrefix(hit.action, "pref/"))
-			n.Apply("Back")
-			if n.Nav.Depth != 0 || n.Page != "Settings" {
-				t.Fatal(hit)
+			if n.Apply(hit.action) != "" || n.UI.Pending != "" {
+				t.Fatal("category read requested device approval", hit)
+			}
+			if n.Page == "Settings" {
+				if n.Nav.Depth != 1 {
+					t.Fatal("missing category detail", hit)
+				}
+				n.Apply("Back")
+				if n.Nav.Depth != 0 {
+					t.Fatal(hit)
+				}
+			} else if n.Page != "admin" && n.Page != "diagnostics" {
+				t.Fatal("wrong destination", hit)
 			}
 		}
 		stage(t, &m, "Voice")
@@ -217,10 +227,12 @@ func TestSettingsDisplayTouches(t *testing.T) {
 			if !h.In(v.Rect) || h.Dx() < 48 || h.Dy() < 48 {
 				t.Fatal(h)
 			}
-			if h.action == "value/10" {
-				m.Apply(v.Tap(h.Min.X+1, h.Min.Y+1))
-			}
 		}
+		slider := v.preferenceSlider
+		if !slider.In(v.Rect) || slider.Dy() < 48 || v.Tap(slider.Max.X-1, slider.Min.Y) != "value/100" {
+			t.Fatal("slider bounds or endpoint", slider)
+		}
+		m.Apply(v.Tap(slider.Min.X, slider.Min.Y))
 		if m.UI.Draft != 10 {
 			t.Fatal("brightness floor")
 		}

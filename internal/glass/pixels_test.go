@@ -13,10 +13,11 @@ import (
 )
 
 func TestPixels(t *testing.T) {
-	// P3E.1-R changes Administration to an unavailable notice and removes the device and room labels from Home.
-	// Apps retains its historical expectation.
-	want := []string{"a9089f676033983cce34836095dc1572d6d2cecd2948cb78e9b197565297f3fc",
-		"340c6a57800a76ff1128a044ddbe53d292f4585a2564e8a7f254330240a3b614",
+	// P3E.1 changes the public Administration layout. Keep the historical Apps
+	// expectation visible until launcher reconciliation. The native-only label
+	// has its own independent assertion.
+	want := []string{"68249e111a5ad37f26d7d57a25cab562620bf630806c9fd611f6f4c2b0fbf16f",
+		"032bf3df868bdc74b5bb5901f8a6175ce9862b902e339aaa9c3da9600e1434c7",
 		"f40e99041631c795c3e5c398163ad7a599e01bb8d95c72b667f2d3720bc0baab",
 		"bd8d44a43b2bb48833422bc23f0204e5436797615d89bdbb87c2e3427900913b",
 		"512e32b1736e3005a646a1558ef4b7b78a88a7b697b0aeabefc987cad3595b4b",

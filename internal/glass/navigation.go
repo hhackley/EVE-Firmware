@@ -311,6 +311,9 @@ func (m Model) tiles() []tile {
 	for _, a := range applications {
 		if a.id != "litter" && a.available(m) {
 			status := "Available"
+			if a.id == "admin" {
+				status = "LANovo only"
+			}
 			if a.id == "house" || a.id == "cameras" || a.id == "everyday" {
 				status = "Simulation"
 			}

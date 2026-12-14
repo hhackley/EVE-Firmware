@@ -100,15 +100,16 @@ type target struct {
 type View struct {
 	motion orbMotion
 	canvas
-	targets     []target
-	sliders     [2]houseSlider
-	sliderCount int
-	previous    Model
-	lastDraw    time.Time
-	field       fieldID
-	orbOnly     bool
-	zone        string
-	location    *time.Location
+	targets          []target
+	sliders          [2]houseSlider
+	sliderCount      int
+	preferenceSlider houseSlider
+	previous         Model
+	lastDraw         time.Time
+	field            fieldID
+	orbOnly          bool
+	zone             string
+	location         *time.Location
 }
 
 func (v *View) hit(x, y, w, h int, a string) {
@@ -127,7 +128,7 @@ func (v *View) Tap(x, y int) string {
 			return houseSet(slider.op, slider.min+step*slider.step)
 		}
 	}
-	return ""
+	return v.preferenceValueAt(x, y)
 }
 func (m *Model) Apply(a string) string {
 	m.EnforceAdministrationBoundary()
@@ -163,6 +164,15 @@ func (m *Model) Apply(a string) string {
 	}
 	if m.navigate(a) {
 		return ""
+	}
+	if m.Page == "Recovery" {
+		switch a {
+		case "Back":
+			m.Page = choose(m.Nav.route() == "Terminal", "Settings", "Enrollment")
+			return ""
+		case "Home", "Apps":
+			m.Nav = Navigation{}
+		}
 	}
 	switch a {
 	case "Home":
@@ -267,6 +277,7 @@ func (v *View) DrawLevel(m Model, now time.Time, level float64) *View {
 	m.EnforceAdministrationBoundary()
 	m.Management = ManagementPresentation(m.Management)
 	v.sliderCount = 0
+	v.preferenceSlider = houseSlider{}
 	v.orbOnly = false
 	if m.Bulletins.Health != "" && !m.Line.busy() && !m.alerting() && m.Nav.Result == "" && m.Page != "Notifications" {
 		defer func() {
@@ -284,18 +295,24 @@ func (v *View) DrawLevel(m Model, now time.Time, level float64) *View {
 	if (m.Page == "" || m.Page == "Conversation" || m.Page == "Apps") && !m.Line.busy() && m.Nav.Result == "" {
 		return v.primary(m, now, level)
 	}
-	if m.Prefs.Enabled && m.Page == "Settings" && !m.Line.busy() && m.Nav.Result == "" {
-		if m.Portrait {
-			return v.upright(m)
+	if !m.Line.busy() && m.Nav.Result == "" {
+		switch {
+		case m.Prefs.Enabled && m.Page == "Settings":
+			v.resize(choose(m.Portrait, H, W), choose(m.Portrait, W, H))
+			v.lastDraw = now
+			v.settingsBackground(settingsShell, m.Portrait, 0)
+			v.targets = v.targets[:0]
+			v.preferences(m)
+			return v
+		case m.Page == "Recovery" || m.Page == "admin" && adminEnabled(m):
+			v.resize(choose(m.Portrait, H, W), choose(m.Portrait, W, H))
+			v.lastDraw = now
+			recovery := m.Page == "Recovery"
+			v.settingsBackground(guidanceShell, m.Portrait, choose(recovery, 1, 0))
+			v.targets = v.targets[:0]
+			v.headerControls(choose(recovery, "Recovery", "Administration"), "Back")
+			return v
 		}
-		v.resize(W, H)
-
-		v.background(plain, 0)
-		v.targets = v.targets[:0]
-		v.previous = m
-		v.lastDraw = now
-		v.preferences(m)
-		return v
 	}
 	if m.Page == "media" && !m.Line.busy() && m.Nav.Result == "" {
 		v.resize(choose(m.Portrait, H, W), choose(m.Portrait, W, H))
@@ -317,7 +334,7 @@ func (v *View) DrawLevel(m Model, now time.Time, level float64) *View {
 		}
 		return v
 	}
-	if m.Portrait && (m.Page == "System" || m.Page == "Enrollment" || m.Page == "Recovery") && !m.Line.busy() && m.Nav.Result == "" {
+	if m.Portrait && (m.Page == "System" || m.Page == "Enrollment") && !m.Line.busy() && m.Nav.Result == "" {
 		v.resize(H, W)
 		v.background(chrome, 0)
 		v.targets = v.targets[:0]
@@ -414,8 +431,6 @@ func (v *View) detail(m Model) {
 	case "Enrollment":
 		rows = []string{"Welcome to EVE", "Enrollment requires a local administrator.", "Household enrollment is unavailable.", "Credential recovery"}
 		actions = []string{"", "", "", "Recovery"}
-	case "Recovery":
-		rows = []string{"Administrator only", "Return to the original LANovo interface.", "Follow the approved same-device recovery procedure."}
 	case "Microphone":
 		rows = []string{m.Status(), "Use the physical microphone switch.", "On-screen mute is unavailable."}
 	}

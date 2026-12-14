@@ -15,6 +15,7 @@ import (
 	gg "github.com/go-gui-org/go-gui/gui"
 	"github.com/ygelfand/libcountertop/pkg/assistant/turn"
 	entry "github.com/ygelfand/libcountertop/pkg/display/drawer"
+	"github.com/ygelfand/libcountertop/pkg/display/geometry"
 	"github.com/ygelfand/libcountertop/pkg/display/screens"
 	shared "github.com/ygelfand/libcountertop/pkg/display/shell"
 
@@ -26,6 +27,7 @@ import (
 	"github.com/ygelfand/LANovo/internal/feature/lock"
 	"github.com/ygelfand/LANovo/internal/feature/privacy"
 	"github.com/ygelfand/LANovo/internal/feature/remember"
+	"github.com/ygelfand/LANovo/internal/feature/sensors"
 	"github.com/ygelfand/LANovo/internal/feature/settings"
 	"github.com/ygelfand/LANovo/internal/feature/shell"
 	"github.com/ygelfand/LANovo/internal/feature/voice"
@@ -70,6 +72,7 @@ func houseTouchCurrent(shown, model glass.Household, current *house.Catalog) boo
 
 type glassPage struct {
 	receiverSerial        uint64
+	settingsEpoch         atomic.Uint64
 	noticeFrame           uint64
 	lab                   *house.Lab
 	catalog               atomic.Pointer[house.Catalog]
@@ -123,7 +126,8 @@ func (m *management) mount(ctx context.Context) {
 			s.Push(page)
 		}
 	}})
-	unwatch := s.Changed.Listen(func(shared.Change) {
+	unwatch := s.Changed.Listen(func(change shared.Change) {
+		page.settingsShellChange(change)
 		visible := glassVisible(s.Top())
 		assistant.GlassVisible.Store(visible)
 		if !visible {
@@ -148,6 +152,7 @@ func (m *management) mount(ctx context.Context) {
 			s.Redraw()
 		}
 	})
+	unturn := sensors.Get().Turned.Listen(func(geometry.Orientation) { page.settingsEpoch.Add(1) })
 	go page.daily.run(ctx)
 	if page.feed.Events != nil {
 		go page.monitor(ctx, m)
@@ -158,6 +163,7 @@ func (m *management) mount(ctx context.Context) {
 	go func() {
 		defer announcement.stop()
 		defer unwatch()
+		defer unturn()
 		defer page.suspendHouse()
 		defer unvoice()
 		defer unprivacy()
@@ -308,6 +314,9 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 	}
 	scopeChanged := scope != p.scope && !sameHouseScope(scope, p.scope) || p.videoOwner != client.client
 	hidden := p.houseHidden.Swap(false)
+	if hidden {
+		p.settingsEpoch.Add(1)
+	}
 	videoInvalid := p.videoInvalidated.Swap(false)
 	if hidden || scopeChanged || videoInvalid {
 		a.InvalidateVideo()
@@ -360,7 +369,7 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 	}
 	if a.Page == "Settings" {
 		loadPreferences(&a)
-		if a.Line.State != "" || a.Day != nil && (a.Day.AlarmRinging || a.Day.TimerRinging) {
+		if p.videoOwner != client.client || a.Management.State != p.model.Management.State || a.Line.State != "" || a.Day != nil && (a.Day.AlarmRinging || a.Day.TimerRinging) {
 			a.FinishSetting("")
 		}
 	}
@@ -390,6 +399,9 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 		cadence.Store(0)
 	}
 	requested := p.model.FPS
+	if a.Page == "Settings" {
+		a.FPS = requested
+	}
 	width, height := w.WindowSize()
 	a.Portrait = height > width
 	p.houseMu.Lock()
@@ -459,6 +471,7 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 	cameraSerial := p.receiverSerial
 	noticeFrame := p.noticeFrame
 	page, nav, portrait, day := a.Page, a.Nav, a.Portrait, a.Day
+	shownSettings := a.UI
 	return gg.Column(gg.ContainerCfg{ID: "eve-glass", Sizing: gg.FillFill, Padding: gg.NoPadding,
 		Content: content,
 		OnClick: func(e gg.EventCtx) {
@@ -473,7 +486,7 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 				p.videoInvalidated.Load() || presentedVideo.Source != nil && (privacy.Get().CameraCovered() || !currentHouseScope(presentedScope)))
 			staleNotice := noticeFrame != p.noticeFrame || page == "Notifications" && p.model.Tools.Inbox != p.last.Tools.Inbox
 			if (page == "intercom" || presentedLine.State != "" || p.model.Line.State != "") && (presentedLine != p.model.Line || presentedScope != p.scope) || staleNotice || staleHouse || staleVideo || p.reset.Load() || p.view == nil || generation != p.generation.Load() ||
-				p.model.Page != page || p.model.Nav != nav || p.model.Portrait != portrait || p.model.Day != day {
+				page == "Settings" && p.model.UI != shownSettings || p.model.Page != page || p.model.Nav != nav || p.model.Portrait != portrait || p.model.Day != day {
 				p.houseMu.Unlock()
 				return
 			}
@@ -551,7 +564,7 @@ const (
 // Outside home and household, only catalog availability affects navigation.
 // Always process the full authoritative model before comparing pixels.
 func samePresentation(a, b glass.Model) bool {
-	if a.Page == "admin" && b.Page == "admin" {
+	if a.Page == b.Page && (a.Page == "admin" || a.Page == "Recovery") {
 		// The unavailable notice has no household or management inputs. The
 		// live model still applies withdrawal before comparing the frame.
 		a.House, a.Management = b.House, b.Management
@@ -599,7 +612,10 @@ func cameraTouchCurrent(shown, current glass.Viewer) bool {
 // Keep only fields consumed outside Music. Native dispatch uses the full model.
 func visibleMedia(m glass.Model) glass.Playback {
 	b := m.Media
-	out := glass.Playback{Enabled: b.Enabled, Active: b.Active, Board: b.Board, Levels: b.Levels, Providers: b.Providers}
+	out := glass.Playback{Enabled: b.Enabled, Active: b.Active, Board: b.Board, Providers: b.Providers}
+	if m.Page == "Settings" {
+		out.Levels = b.Levels
+	}
 	if m.Page == "" || m.Page == "Conversation" {
 		out.Title, out.Source = b.Title, b.Source
 	}

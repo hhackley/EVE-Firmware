@@ -64,8 +64,6 @@ func (m Model) adminCards() (string, []homeCard) {
 		return m.utilityCards()
 	case "diagnostics":
 		return m.diagnosticCards()
-	case "admin":
-		return "Administration", []homeCard{item("Unavailable in Glass", "Use the original LANovo interface")}
 	}
 	return "Unavailable", nil
 }

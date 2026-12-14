@@ -274,7 +274,32 @@ same-device recovery keep their existing independence and admission policy.
 
 The terminal management projection admits public connectivity and clock
 presentation fields. Native and GUI scope owners retain room and revision
-for policy checks, outside the renderer model. The host checkpoint requires
-administrator and architect review before P3E.1 Settings implementation.
-Physical display disposal, native focus and independent recovery are
+for policy checks, outside the renderer model. The architect accepted the host remediation for continued development.
+Physical display disposal, native focus and independent recovery remain
 separate pilot checks.
+
+
+## P3E.1 · Settings and Administration host review
+
+The synthetic Glass Settings view groups Display, Sound, Privacy, Accessibility,
+Appearance, Assistant, Terminal information and Connectivity. Landscape places
+categories beside their details. Portrait gives each group a dedicated page.
+Native screen, idle, dashboard and mixer owners retain ordinary writes and
+persistence. The existing remember slot stores reduced motion. Glass quality is a
+session preference and uses the existing adaptive cadence. Drafts are revalidated
+after the one-shot native device PIN callback. The native keypad still hides the
+Glass frame. Stale, interrupted or duplicate continuations cannot apply a draft.
+
+The Apps Administration tile says LANovo only. Its public page and the public
+Recovery guide offer instructions. Original LANovo retains protected editors,
+native PIN policy and independent same-device recovery. The Terminal projection
+allows public firmware, hardware and clock information and coarse connectivity.
+Native network information and protected Core configuration stay with their
+owners. P27-01 media-only handoffs and tagged RTSP containment apply in both tag
+combinations. P3E.2 Diagnostics and future room-aware presentation require their
+own reviewed data contracts.
+
+Run `eve-preview p3e1-settings` in an empty directory with the pinned offline
+toolchain. See Core `docs/P3E1_REVIEW.md` for the rendered archive, native and
+host test results, baseline launcher debt, performance and outstanding physical
+checks. Host review is pending. TSV-01 remains the separate physical gate.
