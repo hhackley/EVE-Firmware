@@ -239,7 +239,7 @@ func TestCenterOwnership(t *testing.T) {
 		d := glass.Daily{Weather: glass.Conditions{WarningID: "example"}}
 		m.ObserveDay(&d, time.Unix(20, 0))
 		m.Apply("View/1.1")
-		resetNoticeOwner(&m, old)
+		resetNoticeOwner(&m, next, old)
 		if m.Tools.SelectedNotice != "" || m.Tools.Inbox != (glass.Demo{}) {
 			t.Fatal("retained selection")
 		}

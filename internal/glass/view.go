@@ -1,7 +1,6 @@
 package glass
 
 import (
-	"fmt"
 	"image"
 	"time"
 	_ "time/tzdata"
@@ -131,6 +130,10 @@ func (v *View) Tap(x, y int) string {
 	return ""
 }
 func (m *Model) Apply(a string) string {
+	m.EnforceAdministrationBoundary()
+	if protectedAdministrationRoute(a) {
+		return ""
+	}
 	if m.Page == "litter" {
 		defer func() {
 			if m.Page != "litter" && m.House.Catalog != nil && m.House.Catalog.Status == "Connected" {
@@ -149,16 +152,6 @@ func (m *Model) Apply(a string) string {
 			}
 		}()
 	}
-	defer func() {
-		if m.Page != "admin" {
-			m.Admin.Demo = LocalStatus
-		}
-		if m.Page != "admin" || (m.Nav.route() != "Maintenance" && !(m.Admin.Task == NativeAbout && m.Nav.Depth == 0)) {
-			if m.Admin.Task != NoTask || m.Admin.Result != "" {
-				m.clearTask("")
-			}
-		}
-	}()
 	defer func() {
 		if m.Page != "cameras" && (m.Viewer.Selected != 0 || m.Viewer.State != "") {
 			m.StopVideo()
@@ -179,7 +172,9 @@ func (m *Model) Apply(a string) string {
 	case "Motion":
 		m.Reduced = !m.Reduced
 	case "Device settings":
-		return a
+		if m.Page == "Settings" && !m.Prefs.Enabled {
+			return a
+		}
 	case "Cancel voice":
 		if m.Phase != "" {
 			m.Cancel()
@@ -269,6 +264,8 @@ func (v *View) Draw(m Model, now time.Time) *View {
 
 // DrawLevel samples a normalized, authorized scalar outside the screen cache key.
 func (v *View) DrawLevel(m Model, now time.Time, level float64) *View {
+	m.EnforceAdministrationBoundary()
+	m.Management = ManagementPresentation(m.Management)
 	v.sliderCount = 0
 	v.orbOnly = false
 	if m.Bulletins.Health != "" && !m.Line.busy() && !m.alerting() && m.Nav.Result == "" && m.Page != "Notifications" {
@@ -318,6 +315,15 @@ func (v *View) DrawLevel(m Model, now time.Time, level float64) *View {
 		} else {
 			v.everydayApp(m)
 		}
+		return v
+	}
+	if m.Portrait && (m.Page == "System" || m.Page == "Enrollment" || m.Page == "Recovery") && !m.Line.busy() && m.Nav.Result == "" {
+		v.resize(H, W)
+		v.background(chrome, 0)
+		v.targets = v.targets[:0]
+		v.detail(m)
+		v.button(36, 35, 132, "Home", "Home")
+		v.button(H-168, 35, 132, "Apps", "Apps")
 		return v
 	}
 	if m.Portrait && (m.smart() || m.Page == "media" || m.Page == "intercom" || m.Line.busy() || m.Nav.Result != "") {
@@ -386,9 +392,9 @@ func (v *View) DrawLevel(m Model, now time.Time, level float64) *View {
 	return v
 }
 func (v *View) detail(m Model) {
-	v.panel(93, 130, 1094, 467, 48)
-	v.text(640, 198, 38, ink, 960, true, m.Page)
-	cfg := m.Management.Config
+	w := v.Rect.Dx()
+	v.panel(choose(m.Portrait, 36, 93), 130, w-choose(m.Portrait, 72, 186), 467, 48)
+	v.text(w/2, 198, 38, ink, w-132, true, m.Page)
 	rows := []string{}
 	var actions []string
 	switch m.Page {
@@ -404,17 +410,12 @@ func (v *View) detail(m Model) {
 		if firmware == "" {
 			firmware = "Unavailable"
 		}
-		rev := "No settings"
-		if cfg.Revision > 0 {
-			rev = fmt.Sprintf("Revision %d    /    %s    /    %s", cfg.Revision, cfg.Name, cfg.Room)
-		}
-		rows = []string{"Core  /  " + state, "Home Assistant  /  " + map[bool]string{true: "Connected", false: "Offline"}[m.Voice], "LANovo  " + firmware + "    /    Protocol 1", rev}
+		rows = []string{"Core  /  " + state, "Home Assistant  /  " + map[bool]string{true: "Connected", false: "Offline"}[m.Voice], "LANovo  " + firmware + "    /    Protocol 1"}
 	case "Enrollment":
 		rows = []string{"Welcome to EVE", "Enrollment requires a local administrator.", "Household enrollment is unavailable.", "Credential recovery"}
 		actions = []string{"", "", "", "Recovery"}
 	case "Recovery":
-		rows = []string{"Administrator only", "Revoke the old credential in Core.", "Stop the client before local reset and rotation.", "Device settings"}
-		actions = []string{"", "", "", "Device settings"}
+		rows = []string{"Administrator only", "Return to the original LANovo interface.", "Follow the approved same-device recovery procedure."}
 	case "Microphone":
 		rows = []string{m.Status(), "Use the physical microphone switch.", "On-screen mute is unavailable."}
 	}
@@ -422,12 +423,13 @@ func (v *View) detail(m Model) {
 		y := 246 + 81*i
 		n := secondary
 		if i < len(actions) && actions[i] != "" {
-			v.panel(192, y, 896, 68, 27)
-			v.hit(192, y, 896, 68, actions[i])
+			inset := choose(m.Portrait, 72, 192)
+			v.panel(inset, y, w-2*inset, 68, 27)
+			v.hit(inset, y, w-2*inset, 68, actions[i])
 			n = ink
 			s += "   >"
 		}
-		v.text(640, y+34, 23, n, 850, false, s)
+		v.text(w/2, y+34, 23, n, w-choose(m.Portrait, 152, 430), false, s)
 	}
 }
 

@@ -273,6 +273,7 @@ func (p *glassPage) dispatch(a string) {
 		return
 	}
 	m := p.model
+	scope := p.scope
 	fresh := snapshot()
 	if a == "Discard" {
 		announcement.Lock()
@@ -289,7 +290,7 @@ func (p *glassPage) dispatch(a string) {
 		}
 		return
 	}
-	if !currentScope(m.Management) {
+	if !currentScope(scope) {
 		announcement.stop()
 		if a == "Mute" && !m.Line.Muted || a == "Camera" && !m.Line.CameraOff {
 			control(call.Get(), m, a, discovery.Get().Find)
@@ -305,7 +306,7 @@ func (p *glassPage) dispatch(a string) {
 	switch a {
 	case "Advanced", "Trust", "Sync", "Incoming", "Automatic", "Auto camera", "Audience", "Wake", "Receive", "Permission":
 		lock.Get().Gate().Open(func() {
-			if shell.Get().Top() == page && currentScope(m.Management) && snapshot() == fresh {
+			if shell.Get().Top() == page && currentScope(scope) && snapshot() == fresh {
 				configure(a, m)
 			}
 		})

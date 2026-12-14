@@ -63,7 +63,7 @@ func (m Model) widget(key string) homeCard {
 		label = fmt.Sprintf("%d offline", len(cards))
 	}
 	if key == "This room" {
-		label = fallback(m.Management.Config.Room, "Unassigned") + "  /  " + label
+		label = "Unavailable"
 	}
 	if c.Status != "Connected" {
 		label = c.Status

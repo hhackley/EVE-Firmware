@@ -37,6 +37,7 @@ func TestLitterScopeAndImmutablePublication(t *testing.T) {
 	m.ObserveHouse(house.LitterFixture().Discover(), false)
 	p.catalog.Store(m.House.Catalog)
 	p.model = m
+	p.scope = m.Management
 	p.upload(m, time.Unix(0, 0), true)
 	published, ok := gg.LookupImage(p.src)
 	if !ok {

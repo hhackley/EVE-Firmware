@@ -98,11 +98,13 @@ func (p *glassPage) monitor(ctx context.Context, m *management) {
 		p.newsMu.Unlock()
 	}
 }
-func (p *glassPage) bulletins(m *glass.Model) {
+func (p *glassPage) bulletins(m *glass.Model, room string) {
 	p.newsMu.Lock()
 	defer p.newsMu.Unlock()
-	p.prepareFeed(m.Management.Config.Room)
-	m.ObserveBulletins(glass.Bulletin{View: p.news.View, Policy: p.news.Policy}, time.Now())
+	p.prepareFeed(room)
+	policy := p.news.Policy
+	policy.Room = ""
+	m.ObserveBulletins(glass.Bulletin{View: p.news.View, Policy: policy}, time.Now())
 }
 func (p *glassPage) policy(effect string) bool {
 	a, ok := strings.CutPrefix(effect, "policy/")

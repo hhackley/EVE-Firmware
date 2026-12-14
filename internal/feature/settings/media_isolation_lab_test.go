@@ -3,8 +3,12 @@
 package settings
 
 import (
-	native "github.com/ygelfand/libcountertop/pkg/display/settings"
 	"testing"
+
+	shareddrawer "github.com/ygelfand/libcountertop/pkg/display/drawer"
+	native "github.com/ygelfand/libcountertop/pkg/display/settings"
+
+	"github.com/ygelfand/LANovo/internal/feature/drawer"
 )
 
 func TestReceiverScope(t *testing.T) {
@@ -38,4 +42,15 @@ func TestReceiverScope(t *testing.T) {
 			t.Fatal("unauthorized editor")
 		}
 	}
+}
+
+// Native Settings registration does not need a Glass view or management client.
+func TestNativeRecoveryEntryRegistered(t *testing.T) {
+	Get()
+	for _, entry := range drawer.Get().Entries() {
+		if entry.Order == shareddrawer.OrderSettings && entry.Open != nil && entry.Label() != "" {
+			return
+		}
+	}
+	t.Fatal("original Settings drawer entry is unavailable")
 }

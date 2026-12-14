@@ -199,8 +199,8 @@ func TestSettingsLinksAndReadOnly(t *testing.T) {
 		t.Fatal(m.Page)
 	}
 	m.Apply("Recovery")
-	if m.Apply("Device settings") != "Device settings" {
-		t.Fatal("recovery")
+	if m.Page != "Recovery" || m.Apply("Device settings") != "" {
+		t.Fatal("recovery guide issued a native settings request")
 	}
 }
 func TestSettingsDisplayTouches(t *testing.T) {

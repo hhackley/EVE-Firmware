@@ -57,12 +57,9 @@ func preferencesOf(c config.Config) glass.Preferences {
 		Leveling:   c.Microphone.Leveling,
 		Denoise:    c.Microphone.Denoise,
 		Input:      c.Microphone.Sensitivity,
-		Verified:   c.Network.Verify,
-		ViaHome:    c.Network.ViaHome,
 		Alerts:     c.Weather.Alerts,
 	}
 	p.Night = c.Idle.Night.Label()
-	p.Adopted = c.API.Adopted
 	p.Commands = c.Voice.Commands
 	p.Gain = c.Microphone.Gain - config.DefaultMicGain
 	p.Weather = "Automatic"

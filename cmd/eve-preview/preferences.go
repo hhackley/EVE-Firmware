@@ -51,7 +51,7 @@ func settingsPreview() {
 	base.Line.PauseWake = true
 	base.Line.Broadcasts = true
 	base.Firmware = "Lab build"
-	base.Prefs = glass.Preferences{Enabled: true, Board: true, Motion: true, Sensor: true, Brightness: 68, Language: "English", Zone: "America/Chicago", Timeout: "2m", Saver: "Clock", Wake: "Tap", Night: "Dim", Adopted: true, Gain: 5, GainMax: 32, SpeechHelper: true, Commands: true, Face: "Digital", Size: "medium", Keyboard: "Compact", HA: true, Allowed: true, Wireless: true, Verified: true, Weather: "Selected", Forecast: "Selected", Leveling: true, Denoise: true, Input: 8, Voices: [2]glass.VoiceOptions{{Word: "Computer", Sensitivity: 64, Screen: true, Listen: 15, Think: 90, Buffer: 650}, {Word: "Off", Sensitivity: 60, Listen: 20, Think: 100, Buffer: 750}}}
+	base.Prefs = glass.Preferences{Enabled: true, Board: true, Motion: true, Sensor: true, Brightness: 68, Language: "English", Zone: "America/Chicago", Timeout: "2m", Saver: "Clock", Wake: "Tap", Night: "Dim", Gain: 5, GainMax: 32, SpeechHelper: true, Commands: true, Face: "Digital", Size: "medium", Keyboard: "Compact", HA: true, Allowed: true, Wireless: true, Weather: "Selected", Forecast: "Selected", Leveling: true, Denoise: true, Input: 8, Voices: [2]glass.VoiceOptions{{Word: "Computer", Sensitivity: 64, Screen: true, Listen: 15, Think: 90, Buffer: 650}, {Word: "Off", Sensitivity: 60, Listen: 20, Think: 100, Buffer: 750}}}
 	route := func(path ...string) glass.Model {
 		m := base
 		m.Apply("Settings")

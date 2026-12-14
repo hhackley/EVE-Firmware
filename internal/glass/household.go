@@ -113,7 +113,7 @@ func (m Model) cards() (string, []homeCard) {
 			}
 		}
 
-		for _, a := range [][3]string{{"All devices", fmt.Sprintf("%d shared devices", c.Count), "box"}, {"Rooms", "Browse by area", "lens"}, {"This room", fallback(m.Management.Config.Room, "Unassigned"), "bulb"}, {"Favorites", "Pinned devices", "bell"}, {"Frequently used", "Recent activity", "clock"}, {"Lighting", "Lights", "bulb"}, {"Climate", "Heating and cooling", "sun"}, {"Sensors", "Read only", "cloud"}, {"Availability", "Offline devices", "cloud"}} {
+		for _, a := range [][3]string{{"All devices", fmt.Sprintf("%d shared devices", c.Count), "box"}, {"Rooms", "Browse by area", "lens"}, {"This room", "Unavailable", "bulb"}, {"Favorites", "Pinned devices", "bell"}, {"Frequently used", "Recent activity", "clock"}, {"Lighting", "Lights", "bulb"}, {"Climate", "Heating and cooling", "sun"}, {"Sensors", "Read only", "cloud"}, {"Availability", "Offline devices", "cloud"}} {
 			if !slices.Contains(h.Widgets[:], a[0]) {
 				add(a[0], a[1], a[0], a[2])
 			}
@@ -150,7 +150,7 @@ func (m Model) cards() (string, []homeCard) {
 			}
 			continue
 		}
-		if r == "All devices" || r == "area/"+d.AreaID || r == "This room" && d.Area != "" && d.Area == m.Management.Config.Room || r == "Favorites" && slices.Contains(h.Favorites[:], d.ID) || r == "Frequently used" && d.Uses > 0 || r == "Lighting" && d.Kind == "light" || r == "Climate" && d.Kind == "climate" || r == "Sensors" && strings.HasSuffix(d.Kind, "sensor") || r == "Availability" && d.Offline || r == "Switches & more" && (d.Kind == "switch" || d.Kind == "fan" || d.Kind == "humidifier") {
+		if r == "All devices" || r == "area/"+d.AreaID || r == "Favorites" && slices.Contains(h.Favorites[:], d.ID) || r == "Frequently used" && d.Uses > 0 || r == "Lighting" && d.Kind == "light" || r == "Climate" && d.Kind == "climate" || r == "Sensors" && strings.HasSuffix(d.Kind, "sensor") || r == "Availability" && d.Offline || r == "Switches & more" && (d.Kind == "switch" || d.Kind == "fan" || d.Kind == "humidifier") {
 			item := houseDeviceRow(d)
 			list = append(list, item)
 		}
@@ -293,11 +293,8 @@ func (v *View) household(m Model) {
 	caption := "Simulation   /   Video only"
 	if m.operations() {
 		caption = "Local terminal"
-		if m.Page == "everyday" || m.Admin.Demo != 0 || m.Nav.route() == "Release simulation" || m.Nav.route() == "Maintenance" {
+		if m.Page == "everyday" {
 			caption = "Simulation  /  No live operations"
-		}
-		if m.Admin.Message != "" {
-			caption += "  /  " + m.Admin.Message
 		}
 	}
 	if !m.operations() && m.House.Message != "" {

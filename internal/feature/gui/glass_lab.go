@@ -19,7 +19,6 @@ import (
 	shared "github.com/ygelfand/libcountertop/pkg/display/shell"
 
 	bulletin "github.com/ygelfand/LANovo/internal/announcement"
-	"github.com/ygelfand/LANovo/internal/board"
 	"github.com/ygelfand/LANovo/internal/config"
 	"github.com/ygelfand/LANovo/internal/feature/assistant"
 	"github.com/ygelfand/LANovo/internal/feature/clock"
@@ -70,38 +69,39 @@ func houseTouchCurrent(shown, model glass.Household, current *house.Catalog) boo
 }
 
 type glassPage struct {
-	receiverSerial   uint64
-	noticeFrame      uint64
-	lab              *house.Lab
-	catalog          atomic.Pointer[house.Catalog]
-	unsubscribe      func()
-	houseMu          sync.Mutex // fences subscription, video, upload and hide
-	generation       atomic.Uint64
-	houseHidden      atomic.Bool
-	videoInvalidated atomic.Bool
-	videoNext        time.Time
-	videoOwner       *terminal.Client
-	selection        *pendingSelect
-	newsMu           sync.Mutex
-	feed             sharedFeed
-	news             *bulletin.Engine
-	newsRoom         string
-	output           bulletin.Audio
-	player           mediaBridge
-	daily            dailySource
-	ctx              context.Context
-	request          <-chan bool
-	requestDraft     uint64
-	model, last      glass.Model
-	answered, ending string
-	reset            atomic.Bool
-	view             *glass.View
-	minute           int64
-	frame            int
-	src              string
-	orb              string
-	budget           glass.Budget
-	elapsed          time.Duration
+	receiverSerial        uint64
+	noticeFrame           uint64
+	lab                   *house.Lab
+	catalog               atomic.Pointer[house.Catalog]
+	unsubscribe           func()
+	houseMu               sync.Mutex // fences subscription, video, upload and hide
+	generation            atomic.Uint64
+	houseHidden           atomic.Bool
+	videoInvalidated      atomic.Bool
+	videoNext             time.Time
+	videoOwner            *terminal.Client
+	selection             *pendingSelect
+	newsMu                sync.Mutex
+	feed                  sharedFeed
+	news                  *bulletin.Engine
+	newsRoom              string
+	output                bulletin.Audio
+	player                mediaBridge
+	daily                 dailySource
+	ctx                   context.Context
+	request               <-chan bool
+	requestDraft          uint64
+	model, last           glass.Model
+	scope, publishedScope terminal.Snapshot
+	answered, ending      string
+	reset                 atomic.Bool
+	view                  *glass.View
+	minute                int64
+	frame                 int
+	src                   string
+	orb                   string
+	budget                glass.Budget
+	elapsed               time.Duration
 }
 
 var page = &glassPage{model: glass.Model{Demo: glass.Fixtures(time.Now(), 0)}}
@@ -178,12 +178,16 @@ func (m *management) mount(ctx context.Context) {
 					delay = 250 * time.Millisecond
 				}
 				ticker.Reset(delay)
-				a, visible := visibleSample(m.sample)
+				var scope terminal.Snapshot
+				a, visible := visibleSample(func() glass.Model {
+					scope = m.terminalSnapshot()
+					return m.sample(scope)
+				})
 				if !visible {
 					last = glass.Model{}
 					continue
 				}
-				page.checkHouseholdScope(a.Management, m.client)
+				page.checkHouseholdScope(scope, m.client)
 				next := now.Unix()
 				f := 0
 				if delay < 250*time.Millisecond {
@@ -206,13 +210,15 @@ func visibleSample(sample func() glass.Model) (glass.Model, bool) {
 	return sample(), true
 }
 
-func (m *management) sample() glass.Model {
-	a := glass.Model{Firmware: layout.Version, Line: snapshot()}
+func (m *management) terminalSnapshot() terminal.Snapshot {
 	if m.client != nil {
-		a.Management = m.client.Snapshot()
-	} else {
-		a.Management.State = terminal.Disabled
+		return m.client.Snapshot()
 	}
+	return terminal.Snapshot{State: terminal.Disabled}
+}
+
+func (m *management) sample(management terminal.Snapshot) glass.Model {
+	a := glass.Model{Firmware: layout.Version, Line: snapshot(), Management: glass.ManagementPresentation(management)}
 	muted, known := buttons.Get().State(buttons.MicMute)
 	v := voice.Get()
 	a.Connect(v.Ready(), muted || privacy.Get().MicMuted(), known)
@@ -243,9 +249,9 @@ func currentScope(previous terminal.Snapshot) bool {
 	}
 	return previous.State == terminal.Disabled
 }
-func resetNoticeOwner(a *glass.Model, previous terminal.Snapshot) {
-	revoked := a.Management.State == terminal.Revoked || a.Management.State == terminal.Unenrolled
-	if a.Management.Config.Room != previous.Config.Room || revoked && a.Management.State != previous.State {
+func resetNoticeOwner(a *glass.Model, current, previous terminal.Snapshot) {
+	revoked := current.State == terminal.Revoked || current.State == terminal.Unenrolled
+	if current.Config.Room != previous.Config.Room || revoked && current.State != previous.State {
 		// Retain the serial so old detail actions cannot select a replacement.
 		a.Tools.Inbox = glass.Demo{}
 		a.Tools.SelectedNotice = ""
@@ -264,7 +270,10 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 		p.model.Nav = glass.Navigation{}
 		p.model.Tools = glass.Tools{Pending: p.request != nil, TimerDraft: p.model.Tools.TimerDraft + 1}
 	}
-	a := labClient().sample()
+	client := labClient()
+	management := client.terminalSnapshot()
+	scope := terminal.Snapshot{State: management.State, Config: terminal.Config{Room: management.Config.Room, Revision: management.Config.Revision}}
+	a := client.sample(management)
 	a.Media = p.player.sampleMedia(p.model.Page == "media" && p.model.Nav.Depth == 0)
 	if p.model.Page == "media" && p.model.Media.Revision != a.Media.Revision {
 		p.model.Nav.Offset = 0
@@ -286,33 +295,21 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 		a.Admin.Everyday = glass.EverydayFixture()
 	}
 	a.Admin.Enabled = true
-	switch channel := config.Get().Update.Channel; channel {
-	case "stable", "dev":
-		a.Admin.Channel = channel
-	default:
-		a.Admin.Channel = ""
-	}
+	a.EnforceAdministrationBoundary()
 	if a.Page == "diagnostics" && a.Admin.At.IsZero() {
 		a.Admin.Metrics = sampleMetrics(glass.Metrics{})
 	}
 	a.HealthTick(time.Now(), p.model.Management.State)
-	if board.Detected() == nil {
-		a.Admin.Hardware = board.Current().Model
-	}
-	if client := labClient().client; client != nil {
-		a.Admin.ShortID, a.Admin.LastSync = client.DisplayInfo()
-	}
 	a.Viewer = p.model.Viewer
 	p.houseMu.Lock()
 	if generation != p.generation.Load() || !assistant.GlassVisible.Load() {
 		p.houseMu.Unlock()
 		return nil
 	}
-	scopeChanged := a.Management != p.model.Management && !sameHouseScope(a.Management, p.model.Management) ||
-		a.Admin.ShortID != p.model.Admin.ShortID
+	scopeChanged := scope != p.scope && !sameHouseScope(scope, p.scope) || p.videoOwner != client.client
 	hidden := p.houseHidden.Swap(false)
 	videoInvalid := p.videoInvalidated.Swap(false)
-	if hidden || scopeChanged || videoInvalid || p.videoOwner != labClient().client {
+	if hidden || scopeChanged || videoInvalid {
 		a.InvalidateVideo()
 	}
 	if (hidden || scopeChanged) && p.unsubscribe != nil {
@@ -324,13 +321,13 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 		p.lab = house.Fixture()
 		a.LoadLayout(layoutSlot())
 	}
-	if !houseScopeAvailable(a.Management) {
+	if !houseScopeAvailable(scope) {
 		next := unavailableHouse
-		if withdrawn(a.Management) {
+		if withdrawn(scope) {
 			next = restrictedHouse
 		}
 		a.ObserveHouse(next, true)
-		a.House.Restricted = withdrawn(a.Management)
+		a.House.Restricted = withdrawn(scope)
 	} else {
 		if p.unsubscribe == nil {
 			p.unsubscribe = p.lab.Subscribe(p.catalog.Store)
@@ -342,21 +339,20 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 		}
 	}
 	p.houseMu.Unlock()
-	if withdrawn(a.Management) || a.Management.Config.Room != p.model.Management.Config.Room {
+	if withdrawn(scope) || scope.Config.Room != p.scope.Config.Room {
 		announcement.stop()
 		line.Rooms = [32]glass.Room{}
 		line.Count = 0
 		line.Restricted = true
-		if a.Page == "intercom" && (a.Management != p.model.Management || a.Nav.Sheet != "") {
+		if a.Page == "intercom" && (scope != p.scope || a.Nav.Sheet != "") {
 			a.Nav = glass.Navigation{}
 		}
 	}
 	a.Observe(line)
-	resetNoticeOwner(&a, p.model.Management)
+	resetNoticeOwner(&a, scope, p.scope)
 	a.ObserveDay(p.daily.value.Load(), time.Now())
-	a.CheckTask(time.Now())
 	a.HouseholdEvents(time.Now())
-	p.bulletins(&a)
+	p.bulletins(&a, scope.Config.Room)
 	a.UI = p.model.UI
 	a.Prefs.Enabled = true
 	if !p.model.Prefs.Enabled {
@@ -402,18 +398,18 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 		return nil
 	}
 	if a.House.Request.ID != "" {
-		if a.House.Catalog == p.catalog.Load() && currentHouseScope(a.Management) {
+		if a.House.Catalog == p.catalog.Load() && currentHouseScope(scope) {
 			a.Advance(p.lab)
 		} else {
 			a.House.Command = glass.Command{}
 		}
 	}
-	cameraBlocked := privacy.Get().CameraCovered() || withdrawn(a.Management)
+	cameraBlocked := privacy.Get().CameraCovered() || withdrawn(scope)
 	var video house.Video
-	if !cameraBlocked && houseScopeAvailable(a.Management) && currentHouseScope(a.Management) {
+	if !cameraBlocked && houseScopeAvailable(scope) && currentHouseScope(scope) {
 		video = labVideo
 	}
-	p.videoOwner = labClient().client
+	p.videoOwner = client.client
 	a.Viewer.Blocked = cameraBlocked
 	tick := time.Now()
 	poll := !tick.Before(p.videoNext)
@@ -427,6 +423,7 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 		p.videoNext = time.Time{}
 	}
 	p.model = a
+	p.scope = scope
 	p.model.FPS = requested
 	now := time.Now()
 	if !clock.Get().Valid() {
@@ -448,7 +445,15 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 		content = append(content, widgets.Placed(ui.Rect{X: r.Min.X, Y: r.Min.Y, W: orbW, H: orbH}, gg.Image(gg.ImageCfg{Src: p.orb, Width: orbW, Height: orbH})))
 	}
 	presentedLine := a.Line
-	presentedScope := a.Management
+	var presentedScope terminal.Snapshot
+	switch a.Page {
+	case "house", "litter", "cameras", "intercom":
+		presentedScope = scope
+	default:
+		if a.Line.State != "" {
+			presentedScope = scope
+		}
+	}
 	presentedHouse := a.House
 	presentedVideo := a.Viewer
 	cameraSerial := p.receiverSerial
@@ -467,7 +472,7 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 			staleVideo := page == "cameras" && (cameraSerial != p.receiverSerial || !cameraTouchCurrent(presentedVideo, p.model.Viewer) ||
 				p.videoInvalidated.Load() || presentedVideo.Source != nil && (privacy.Get().CameraCovered() || !currentHouseScope(presentedScope)))
 			staleNotice := noticeFrame != p.noticeFrame || page == "Notifications" && p.model.Tools.Inbox != p.last.Tools.Inbox
-			if (page == "intercom" || presentedLine.State != "" || p.model.Line.State != "") && (presentedLine != p.model.Line || presentedScope != p.model.Management) || staleNotice || staleHouse || staleVideo || p.reset.Load() || p.view == nil || generation != p.generation.Load() ||
+			if (page == "intercom" || presentedLine.State != "" || p.model.Line.State != "") && (presentedLine != p.model.Line || presentedScope != p.scope) || staleNotice || staleHouse || staleVideo || p.reset.Load() || p.view == nil || generation != p.generation.Load() ||
 				p.model.Page != page || p.model.Nav != nav || p.model.Portrait != portrait || p.model.Day != day {
 				p.houseMu.Unlock()
 				return
@@ -500,8 +505,6 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 			}
 			p.receiverSerial++
 			switch effect := p.model.Apply(action); effect {
-			case "local-gate":
-				p.localGate()
 			case "local-metrics":
 				p.model.Admin.Metrics = sampleMetrics(p.model.Admin.Metrics)
 			case "house-save":
@@ -527,7 +530,8 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 			case "Stop":
 				voice.Get().CancelVoice()
 			case "Talk":
-				fresh := labClient().sample()
+				client := labClient()
+				fresh := client.sample(client.terminalSnapshot())
 				if fresh.Known && !fresh.Muted && fresh.Voice && !voice.Get().Turn().Busy() {
 					voice.Get().Start(0)
 				}
@@ -547,6 +551,11 @@ const (
 // Outside home and household, only catalog availability affects navigation.
 // Always process the full authoritative model before comparing pixels.
 func samePresentation(a, b glass.Model) bool {
+	if a.Page == "admin" && b.Page == "admin" {
+		// The unavailable notice has no household or management inputs. The
+		// live model still applies withdrawal before comparing the frame.
+		a.House, a.Management = b.House, b.Management
+	}
 	_, applianceBefore := a.House.Catalog.LitterCount()
 	_, applianceAfter := b.House.Catalog.LitterCount()
 	if a.Page != "" && a.Page != "Conversation" && a.Page != "house" && a.Page != "litter" && a.House.Catalog != nil && b.House.Catalog != nil &&
@@ -617,6 +626,8 @@ func publicationTime(m glass.Model, now time.Time) int64 {
 // The registry owns each published byte slice indefinitely, including
 // across DropImage. Never publish the mutable drawing surface itself.
 func (p *glassPage) upload(a glass.Model, now time.Time, native bool) {
+	a.EnforceAdministrationBoundary()
+	a.Management = glass.ManagementPresentation(a.Management)
 	if a.Page == "Notifications" || p.last.Page == "Notifications" {
 		p.noticeFrame++
 	}
@@ -647,6 +658,10 @@ func (p *glassPage) upload(a glass.Model, now time.Time, native bool) {
 		p.src = gg.UseImage(baseKey, p.view.Rect.Dx(), p.view.Rect.Dy(), bytes.Clone(p.view.Pix))
 	}
 	p.last, p.minute, p.frame = a, minute, a.Frame(now)
+	p.publishedScope = terminal.Snapshot{}
+	if a.Page == "cameras" || a.Page == "litter" {
+		p.publishedScope = p.scope
+	}
 }
 
 // The caller holds houseMu. Registry removal leaves immutable copies already
@@ -658,6 +673,7 @@ func (p *glassPage) clearHouseholdPresentation() {
 		p.view = nil
 	}
 	p.last = glass.Model{}
+	p.publishedScope = terminal.Snapshot{}
 	p.src, p.orb = "", ""
 }
 
@@ -680,12 +696,12 @@ func (p *glassPage) checkHouseholdScope(current terminal.Snapshot, owner *termin
 	p.houseMu.Lock()
 	defer p.houseMu.Unlock()
 	if p.last.Page == "cameras" && p.last.Viewer.Source != nil &&
-		(p.videoOwner != owner || !sameHouseScope(p.last.Management, current) || !p.last.Viewer.CatalogCurrent()) {
+		(p.videoOwner != owner || !sameHouseScope(p.publishedScope, current) || !p.last.Viewer.CatalogCurrent()) {
 		p.withdrawVideoLocked()
 	}
 	if shown := p.last.House.Catalog; p.last.Page == "litter" && shown.LitterSynthetic() {
 		projected := p.catalog.Load()
-		if p.videoOwner != owner || !sameHouseScope(p.last.Management, current) ||
+		if p.videoOwner != owner || !sameHouseScope(p.publishedScope, current) ||
 			projected == nil || projected.Epoch != shown.Epoch || projected.Status != shown.Status {
 			p.generation.Add(1)
 			if p.model.Page == "litter" {
@@ -718,21 +734,8 @@ func (p *glassPage) suspendHouse() {
 	}
 	p.view = nil
 	p.last = glass.Model{}
+	p.publishedScope = terminal.Snapshot{}
 	p.src, p.orb = "", ""
-}
-
-func (p *glassPage) localGate() {
-	id := p.model.Admin.Serial
-	lock.Get().Gate().Open(func() {
-		if p.reset.Load() || shell.Get().Top() != p {
-			return
-		}
-		current := labClient().sample()
-		p.model.Management = current.Management
-		p.model.ResolveTask(id, current.Line.State == "" && !p.reset.Load(), time.Now())
-		p.model.OpenAbout(id, time.Now(), func() bool { return settings.OpenEditor("about", 0) })
-		shell.Get().Redraw()
-	})
 }
 
 // GUI-thread only. Bind a single PIN continuation to the initiating route.

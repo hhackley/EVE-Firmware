@@ -247,15 +247,9 @@ func (v *View) glances(m Model, now time.Time) {
 			v.text(214, 900, 21, ink, 322, false, "Weather unavailable")
 		}
 	}
-	device := cfg.Name + " / " + cfg.Room
-	if cfg.Name == "" {
-		device = "No configuration"
-	}
+	device := "This terminal"
 	state := fallback(string(m.Management.State), "Disabled")
 	action := "System"
-	if state == "Unenrolled" {
-		device, action = "Administrator setup", "Enrollment"
-	}
 	title, value, route := "Smart home", "Unavailable", ""
 	if houseEnabled(m) {
 		title, value, route = "Smart home / Lab", m.House.Catalog.Status+" / "+strconv.Itoa(m.House.Catalog.Count)+" shared", "house"

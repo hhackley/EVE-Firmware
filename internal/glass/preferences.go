@@ -10,12 +10,12 @@ import (
 // Preferences is a comparable projection. Never put a PIN, network name,
 // credentials, raw HA response or configuration object into a frame.
 type Preferences struct {
-	Commands, SpeechHelper, Adopted                      bool
+	Commands, SpeechHelper                               bool
 	Gain, GainMax                                        int
 	Night                                                string
 	Enabled, Locked, Waiting                             bool
 	Board, Sensor, Motion, Automatic                     bool
-	Wireless, HA, Allowed, Verified, ViaHome             bool
+	Wireless, HA, Allowed                                bool
 	Leveling, Denoise, Hours24, Alerts                   bool
 	Brightness, Input                                    int
 	Language, Zone, Size, Keyboard                       string
@@ -76,7 +76,6 @@ func pickRow(key, title, value, choices string) Option {
 }
 func (m Model) options() []Option {
 	p := m.Prefs
-	cfg := m.Management.Config
 	line := m.Line
 	mic := choose(m.Known, choose(m.Muted, "Muted by hardware or privacy", "Available"), "Unknown")
 	connected := choose(p.HA, "Connected", "Disconnected")
@@ -112,8 +111,6 @@ func (m Model) options() []Option {
 		}
 	case "General":
 		return []Option{
-			row("", "EVE device / Core", fallback(cfg.Name, "Unassigned")),
-			row("", "Room / Core", fallback(cfg.Room, "Unassigned")),
 			row("language", "Native language", p.Language),
 			row("zone", "Time zone", p.Zone),
 			flagRow("hours", "24-hour clock", p.Hours24),
@@ -231,7 +228,7 @@ func (m Model) options() []Option {
 		}
 	case "Home Assistant":
 		return []Option{
-			row("", "HA connection", connected+choose(p.Adopted, " / adopted", " / not adopted")),
+			row("", "HA connection", connected),
 			row("", "Service access", choose(allowed, "Allowed", "Unavailable")),
 			link(allowed, "pipeline", "Assist pipeline", "Assistant 1"),
 			link(allowed, "entity", "Weather entity", p.Weather),
@@ -242,8 +239,6 @@ func (m Model) options() []Option {
 		return []Option{
 			row("wifi", "Wi-Fi", choose(p.Wireless, "Connected", "Disconnected")),
 			row("network", "Network and DHCP", "Native settings"),
-			row("", "Certificate verification", state(p.Verified)),
-			row("", "Route via home", state(p.ViaHome)),
 			row("Receivers", "Receivers", "Bluetooth, AirPlay and Cast"),
 		}
 	case "Receivers":

@@ -13,6 +13,7 @@ type Bulletin struct {
 }
 
 func (m *Model) ObserveBulletins(b Bulletin, now time.Time) {
+	b.Policy.Room = ""
 	m.Bulletins = b
 	m.dropSource("Announcements", func(id string) bool {
 		for _, r := range b.History {
@@ -93,12 +94,12 @@ func (l dayLayout) prefs(m Model) bool {
 	case "Announcements":
 		l.row(0, "Spoken alerts", state(p.Spoken), "policy/speech")
 		l.row(1, "Minimum severity", map[int]string{1: "Advisories", 2: "Watches", 3: "Warnings", 4: "Tornado warnings"}[p.Threshold], "policy/severity")
-		l.row(2, "Delivery", choose(p.Whole, "Whole home", fallback(p.Room, "Select this room")), "Delivery")
+		l.row(2, "Delivery", choose(p.Whole, "Whole home", "This room"), "Delivery")
 		l.row(3, "Quiet hours", state(p.Quiet), "Quiet hours")
 		l.pair(426, "Test announcement", "policy/test", "Recent history", "History")
 		l.label(540, 20, secondary, true, "Weather feed   /   "+b.Health)
 	case "Delivery":
-		l.row(0, "Target", choose(p.Whole, "Whole home", fallback(p.Room, "Select this room")), "policy/target")
+		l.row(0, "Target", choose(p.Whole, "Whole home", "This room"), "policy/target")
 		l.row(1, "Announcement volume", fmt.Sprintf("%d%%", p.Volume), "policy/volume")
 		l.row(2, "Material updates", state(p.Changes), "policy/changes")
 		l.row(3, "Speak resolutions", state(p.Resolution), "policy/resolution")

@@ -25,6 +25,7 @@ func TestCameraScopeWithdrawalAndImmutablePublication(t *testing.T) {
 	if m.Viewer.Token == 0 {
 		t.Fatal("fixture failed to open")
 	}
+	p.scope = m.Management
 	p.upload(m, time.Unix(0, 0), true)
 	published, ok := gg.LookupImage(p.src)
 	if !ok {

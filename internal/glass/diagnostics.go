@@ -156,7 +156,7 @@ func (m Model) diagnosticCards() (string, []homeCard) {
 		case terminal.Reconnecting:
 			core = Degraded
 		}
-		return r, []homeCard{item("EVE Core", core.String()), item("Home Assistant", d.HA.String()), item("Assist", choose(m.Voice, "Ready", "Unavailable")), item("Wake engine", d.Wake.String()), item("Intercom", choose(m.Line.Enabled, "Configured", "Unavailable")), item("Media receivers", choose(m.Media.Enabled, "See Media", "Unavailable")), item("Camera viewer", choose(m.Viewer.Source != nil, "Synthetic only", "Unavailable")), item("Config sync", choose(m.Management.Config.Revision > 0, "Revision stored", "Unknown")), item("Trusted announcements", "Unconfigured")}
+		return r, []homeCard{item("EVE Core", core.String()), item("Home Assistant", d.HA.String()), item("Assist", choose(m.Voice, "Ready", "Unavailable")), item("Wake engine", d.Wake.String()), item("Intercom", choose(m.Line.Enabled, "Configured", "Unavailable")), item("Media receivers", choose(m.Media.Enabled, "See Media", "Unavailable")), item("Camera viewer", choose(m.Viewer.Source != nil, "Synthetic only", "Unavailable")), item("Trusted announcements", "Unconfigured")}
 	case "Voice stages":
 		var list []homeCard
 		for i, n := range []string{"Wake detection", "Microphone", "Recognition", "Assistant request", "Response delivery", "Synthesis", "Playback"} {

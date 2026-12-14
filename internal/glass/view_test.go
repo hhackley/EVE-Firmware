@@ -95,8 +95,8 @@ func TestTouch(t *testing.T) {
 			}
 			m.Management.Config.Room = "Other"
 			alt := Render(m, time.Time{})
-			if imageEqual(v, alt, image.Rect(970, 190, 1225, 240)) {
-				t.Fatal("label")
+			if !imageEqual(v, alt, v.Bounds()) {
+				t.Fatal("room assignment changed shared Home pixels")
 			}
 		}
 	}

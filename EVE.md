@@ -263,3 +263,18 @@ targets or notification writes. Device model, freshness timestamps, real
 capabilities, live grants and manufacturer safety integration require
 separate evidence. See sibling Core `docs/P3D3_REVIEW.md` for the native
 ownership map, pinned host validation, P3D status and physical gates.
+
+### P3E.1-R Administration admission
+
+Glass Administration presents an unavailable notice. Protected detail,
+enrollment lifecycle, maintenance, update and About routes remain outside
+Glass. The native PIN gate continues the admitted native action. Glass retains
+no administrative grant or pending continuation. The native drawer and
+same-device recovery keep their existing independence and admission policy.
+
+The terminal management projection admits public connectivity and clock
+presentation fields. Native and GUI scope owners retain room and revision
+for policy checks, outside the renderer model. The host checkpoint requires
+administrator and architect review before P3E.1 Settings implementation.
+Physical display disposal, native focus and independent recovery are
+separate pilot checks.
