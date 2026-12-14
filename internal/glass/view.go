@@ -153,8 +153,9 @@ func (m *Model) Apply(a string) string {
 		}
 	}()
 	defer func() {
-		if m.Page != "cameras" {
+		if m.Page != "cameras" && (m.Viewer.Selected != 0 || m.Viewer.State != "") {
 			m.StopVideo()
+			m.Viewer.Selected = 0
 		}
 	}()
 	if effect, ok := m.applicationAction(a); ok {

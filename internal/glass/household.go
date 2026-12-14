@@ -91,9 +91,6 @@ func (m Model) cards() (string, []homeCard) {
 	if m.operations() {
 		return m.adminCards()
 	}
-	if m.Page == "cameras" {
-		return m.cameraCards()
-	}
 	h := m.House
 	c := h.Catalog
 	r := m.Nav.route()
@@ -283,11 +280,9 @@ func (v *View) household(m Model) {
 		v.smartHome(m)
 		return
 	}
-	if m.Page == "cameras" && m.Viewer.Token != 0 {
-		v.background(plain, 0)
-		if v.video(m) {
-			return
-		}
+	if m.Page == "cameras" {
+		v.cameraView(m)
+		return
 	}
 	w, h := v.Rect.Dx(), v.Rect.Dy()
 	title, list := m.cards()

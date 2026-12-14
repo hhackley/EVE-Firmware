@@ -62,7 +62,7 @@ var fields = [...]struct {
 	clockField:    {"Clock", 0xf7b398, 0xffe6bf, 0xffcfad},
 	smartField:    {"Smart home", 0xc3c5ed, 0xe1edda, 0xd0dfdf},
 	settingsField: {"Settings", 0xadbed8, 0xd9e8fc, 0xe8e8f3},
-	cameraField:   {"Cameras", 0x879fbf, 0xb3c9eb, 0xc8d7e7},
+	cameraField:   {"Cameras", 0x9ea5dd, 0xb7c5ee, 0xdcd1f1},
 	neutralField:  {"Fallback", 0xc2c9db, 0xe6edf9, 0xe5e2f5},
 }
 

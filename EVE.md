@@ -237,3 +237,17 @@ TSV-01 sequence.
 ## P3D.1 · Smart Home host review
 
 The existing tagged Glass lab uses the P2.5 `house.Fixture` projection and typed mock actions for Smart Home. The renderer groups authorized entities by explicit area ID and limits controls to projected capabilities. Drafts require confirmation. A mock receipt and a later synthetic observation are separate. Native Home Control, state followers, thermostat and PIN routes keep their existing ownership. Run `eve-preview smart-home` from an empty private directory with the pinned offline environment. See the sibling Core `docs/P3D1_REVIEW.md` for validation, performance and open live and physical gates.
+
+## P3D.2 · Cameras host review
+
+Glass Cameras uses the existing in-process pattern provider for explicitly
+shared fixture metadata and a single explicitly opened stream. Opening,
+first frame, interruption, stop and access withdrawal are distinct.
+The shell adapter checks scope, visibility and privacy before publication.
+Doorbell presentation uses an ordered host fixture with independent event
+and viewing grants. Native Cameras, Doorbell, capture, settings, PIN and
+recovery retain their existing owners. P27-01 containment applies to both
+EVE tag combinations. Run `eve-preview cameras` in a fresh private directory
+using the pinned offline environment. See sibling Core
+`docs/P3D2_REVIEW.md` for native functions, tests, performance and the
+separate live and physical gates.

@@ -27,6 +27,8 @@ const (
 	sessionShell
 	everydayShell
 	smartShell
+	cameraShell
+	cameraDetailShell
 )
 
 type layerKey struct {
@@ -107,6 +109,8 @@ func (l *layerCache) load(k layerKey) *image.RGBA {
 		c.Rect, c.Stride = l.base.Rect, l.base.Stride
 		copy(c.Pix, l.base.Pix)
 		switch k.layout {
+		case cameraShell, cameraDetailShell:
+			c.cameraBase(k.portrait, k.layout == cameraDetailShell)
 		case smartShell:
 			c.smartBase(k.portrait)
 		case everydayShell:

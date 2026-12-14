@@ -1,6 +1,9 @@
 package glass
 
 import (
+	"bytes"
+	"slices"
+
 	"github.com/ygelfand/LANovo/internal/house"
 	"image"
 	"testing"
@@ -118,5 +121,102 @@ func TestHouseRedaction(t *testing.T) {
 	m.SyncVideo(s, true)
 	if m.Viewer.List[0].Name != "Camera" || m.Viewer.State != "Stream failed" || m.Viewer.Token != 0 {
 		t.Fatal("raw metadata")
+	}
+}
+
+func TestCameraRestrictedPixelsAndTouches(t *testing.T) {
+	base := house.VideoFixture().DiscoverCameras()
+	mixed := base
+	mixed[5], mixed[0] = mixed[0], house.Camera{ID: 80, Allowed: true, Name: "Restricted location"}
+	mixed[7] = house.Camera{ID: 81, Metadata: true, Name: "Undiscoverable", Location: "Private room", Doorbell: true, Event: true}
+	// Preserve the authorized relative order across hidden slots.
+	mixed[1], mixed[2], mixed[5] = mixed[5], mixed[1], mixed[2]
+	now := time.Unix(0, 0)
+	for _, portrait := range []bool{false, true} {
+		var views [2]*View
+		for i, rows := range []house.Cameras{base, mixed} {
+			src := house.NewVideoFixture(rows)
+			m := Model{Page: "cameras", Portrait: portrait}
+			m.SyncVideo(src, true)
+			m.Doorbell(DoorbellEvent{80, 1, true}, now)
+			m.Doorbell(DoorbellEvent{81, 2, true}, now)
+			m.Apply("camera/81")
+			if m.Nav.Depth != 0 || m.Viewer.Selected != 0 || m.Tools.Inbox.count != 0 {
+				t.Fatal("unauthorized data reached presentation")
+			}
+			views[i] = Render(m, now)
+		}
+		if !bytes.Equal(views[0].Pix, views[1].Pix) || !slices.Equal(views[0].targets, views[1].targets) {
+			t.Fatal("unauthorized rows changed pixels or touch geometry")
+		}
+	}
+}
+
+func TestCameraRevocationAndReconnection(t *testing.T) {
+	for _, poll := range []bool{false, true} {
+		s := house.VideoFixture()
+		m := Model{Page: "cameras"}
+		m.SyncVideo(s, true)
+		m.Apply("camera/1")
+		m.Doorbell(DoorbellEvent{1, 1, true}, time.Unix(0, 0))
+		m.Apply("watch")
+		m.SyncVideo(s, true)
+		token := m.Viewer.Token
+		if poll {
+			m.SyncVideo(s, true)
+		}
+		s.Revoke(1)
+		m.SyncVideo(s, true)
+		target := image.NewRGBA(image.Rect(0, 0, 16, 9))
+		if s.Present(token, target, target.Rect) || m.Viewer.Selected != 0 || m.Viewer.Token != 0 ||
+			m.Viewer.EventCamera != 0 || m.Viewer.State != "Access restricted" || m.Tools.Inbox.count != 0 ||
+			m.Nav.route() != cameraDetailRoute || findTap(Render(m, time.Unix(0, 0)), "watch") {
+			t.Fatal("withdrawal left protected state or a viewing action")
+		}
+		m.SyncVideo(nil, true)
+		m.SyncVideo(house.VideoFixture(), true)
+		if m.Viewer.Selected != 0 || m.Viewer.Token != 0 || m.Nav.Depth != 0 {
+			t.Fatal("reconnection retained selection or reopened")
+		}
+	}
+}
+
+func TestCameraIndependentDoorbellPermission(t *testing.T) {
+	rows := house.VideoFixture().DiscoverCameras()
+	rows[0].View = false
+	rows[1].Doorbell = true
+	s := house.NewVideoFixture(rows)
+	m := Model{Page: "cameras"}
+	m.SyncVideo(s, true)
+	m.Doorbell(DoorbellEvent{2, 1, true}, time.Unix(0, 0))
+	if m.Tools.Inbox.count != 0 {
+		t.Fatal("camera metadata granted event metadata")
+	}
+	m.Doorbell(DoorbellEvent{1, 2, true}, time.Unix(0, 0))
+	m.Apply("camera/1")
+	m.Apply("watch")
+	m.SyncVideo(s, true)
+	if m.Tools.Inbox.count != 1 || m.Viewer.Token != 0 || findTap(Render(m, time.Unix(0, 0)), "watch") {
+		t.Fatal("doorbell metadata granted viewing")
+	}
+}
+
+func TestCameraDuplicateBuildAndStop(t *testing.T) {
+	s := house.VideoFixture()
+	m := Model{Page: "cameras"}
+	m.SyncVideo(s, true)
+	m.Apply("camera/1")
+	m.Apply("watch")
+	m.SyncVideo(s, true)
+	m.SyncVideo(s, true)
+	before := m.Viewer
+	m.UpdateVideo(s, true, false)
+	if m.Viewer != before {
+		t.Fatal("duplicate layout build requested a frame")
+	}
+	m.Apply("Stop")
+	m.SyncVideo(s, true)
+	if m.Viewer.Token != 0 || m.Viewer.State != "Stopped" || !findTap(Render(m, time.Unix(0, 0)), "watch") {
+		t.Fatal("explicit stop did not leave a ready action")
 	}
 }

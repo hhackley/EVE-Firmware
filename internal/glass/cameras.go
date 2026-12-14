@@ -1,27 +1,30 @@
 package glass
 
 import (
-	"fmt"
-	"github.com/ygelfand/LANovo/internal/house"
-	"github.com/ygelfand/libcountertop/pkg/display/cameraview"
-	"image"
 	"regexp"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
+
+	"github.com/ygelfand/LANovo/internal/house"
 )
 
-// Only display-safe aliases cross into Glass. Stream failures are fixed labels.
+// The lab supplies fixed aliases. Keep malformed data out of the renderer.
 var cameraAlias = regexp.MustCompile("^[[:alnum:]][[:alnum:] _-]{0,35}$")
 
+const cameraDetailRoute = "Camera detail"
+const camerasPerPage = 4
+
 type Viewer struct {
-	LastRing       uint64
-	Source         house.Video
-	List           house.Cameras
-	Selected, Ring uint16
-	Token, Frame   uint64
-	State          string
-	Full, Portrait bool
-	Stars          [8]uint16
+	LastRing                         uint64
+	Source                           house.Video
+	List                             house.Cameras
+	Selected, Ring, EventCamera      uint16
+	Token, Frame                     uint64
+	State                            string
+	Enabled, Full, Portrait, Blocked bool
+	Stars                            [8]uint16
 }
 
 func (m *Model) StopVideo() {
@@ -29,96 +32,149 @@ func (m *Model) StopVideo() {
 	if v.Token != 0 {
 		v.Source.Close(v.Token)
 	}
-	v.Token = 0
+	v.Token, v.Frame = 0, 0
 	v.Full = false
 	v.State = ""
 }
-func (m *Model) SyncVideo(src house.Video, awake bool) {
-	v := &m.Viewer
-	if v.Source != src {
-		m.StopVideo()
-		v.Source = src
+
+func (m *Model) forgetCameraEvent() {
+	q := &m.Tools.Inbox
+	for _, n := range q.items[:q.count] {
+		if n.source == "Doorbell" && n.id() == m.Tools.SelectedNotice {
+			m.Tools.SelectedNotice = ""
+			if m.Page == "Notifications" && m.Nav.route() == "Details" {
+				m.Nav.pop()
+			}
+		}
 	}
-	v.List = src.DiscoverCameras()
-	for i, c := range v.List {
-		if !c.Allowed || c.ID == 0 {
-			v.List[i] = house.Camera{}
+	m.dropSource("Doorbell", nil)
+	m.Viewer.Ring, m.Viewer.EventCamera = 0, 0
+}
+
+// InvalidateVideo is the scope/visibility barrier for the lab adapter.
+func (m *Model) InvalidateVideo() {
+	v := &m.Viewer
+	m.StopVideo()
+	m.forgetCameraEvent()
+	v.Selected, v.LastRing = 0, 0
+	v.List, v.Stars = house.Cameras{}, [8]uint16{}
+	m.House.Stars = [8]uint16{}
+	if m.Page == "cameras" {
+		m.Nav = Navigation{}
+	}
+}
+
+func cameraProjection(src house.Video) house.Cameras {
+	var list house.Cameras
+	if src == nil {
+		return list
+	}
+	n := 0
+	for _, c := range src.DiscoverCameras() {
+		if !c.Allowed || !c.Metadata || c.ID == 0 || list.Get(c.ID).ID != 0 {
 			continue
 		}
 		if !cameraAlias.MatchString(c.Name) {
-			v.List[i].Name = "Camera"
+			c.Name = "Camera"
+		}
+		if !cameraAlias.MatchString(c.Location) {
+			c.Location = ""
+		}
+		list[n] = c
+		n++
+	}
+	return list
+}
+
+func (v Viewer) CatalogCurrent() bool { return v.List == cameraProjection(v.Source) }
+
+func (m *Model) SyncVideo(src house.Video, awake bool) {
+	m.UpdateVideo(src, awake, true)
+}
+
+// UpdateVideo reconciles authority on every build. Only the cadence owner
+// asks the source to produce a frame.
+func (m *Model) UpdateVideo(src house.Video, awake, sampleFrame bool) {
+	v := &m.Viewer
+	v.Enabled = true
+	if v.Source != src {
+		if v.Source != nil {
+			m.InvalidateVideo()
+		}
+		v.Source = src
+	}
+	if !awake {
+		m.InvalidateVideo()
+		return
+	}
+	v.List = cameraProjection(src)
+	for i, id := range v.Stars {
+		if id != 0 && v.List.Get(id).ID == 0 {
+			v.Stars[i] = 0
+			m.House.Stars[i] = 0
 		}
 	}
-	if v.Ring != 0 && !v.List.Get(v.Ring).Doorbell {
-		m.syncEvent(time.Time{}, "Doorbell", "", "", "", banner)
-		v.Ring = 0
+	ring := v.List.Get(v.EventCamera)
+	if v.EventCamera != 0 && (!ring.Doorbell || !ring.Event) {
+		m.forgetCameraEvent()
 	}
-	if !awake || m.Page != "cameras" || m.alerting() || m.Line.busy() || m.Nav.Result != "" || m.Phase != "" || v.Portrait != m.Portrait {
+	if m.Page != "cameras" {
+		v.Portrait = m.Portrait
 		m.StopVideo()
+		v.Selected = 0
+		return
+	}
+	c := v.List.Get(v.Selected)
+	if v.Selected != 0 && c.ID == 0 {
+		m.StopVideo()
+		v.Selected = 0
+		v.State = "Access restricted"
+	}
+	if m.alerting() || m.Line.busy() || m.Nav.Result != "" || m.Phase != "" || v.Portrait != m.Portrait {
+		if v.Token != 0 || v.State == "Opening" {
+			m.StopVideo()
+			v.State = "Interrupted"
+		}
 		v.Portrait = m.Portrait
 		return
 	}
-	if !v.List.Get(v.Selected).Available {
-		m.StopVideo()
+	if !c.CanView() {
+		if v.Token != 0 || v.State == "Opening" {
+			m.StopVideo()
+			v.State = "Interrupted"
+		}
 		return
 	}
 	switch v.State {
 	case "Opening":
-		v.Token = src.Open(v.Selected)
+		v.Token = src.Open(c.ID)
 		v.State = "Loading"
 		if v.Token == 0 {
 			v.State = "Access denied"
 		}
 	case "Loading", "Viewing":
-		v.State = src.Poll(v.Token)
-		v.Frame++
-		if v.State != "Viewing" && v.State != "Loading" {
+		if !sampleFrame {
+			return
+		}
+		switch src.Poll(v.Token) {
+		case "Viewing":
+			v.State = "Viewing"
+			v.Frame++
+		case "Loading":
+			v.State = "Loading"
+		case "Interrupted":
+			m.StopVideo()
+			v.State = "Interrupted"
+		default:
+			m.StopVideo()
 			v.State = "Stream failed"
-			src.Close(v.Token)
-			v.Token = 0
-			v.Full = false
 		}
 	}
 }
-func (m Model) cameraCards() (string, []homeCard) {
-	v := m.Viewer
-	var list []homeCard
-	if m.Nav.route() == "" {
-		for _, fav := range []bool{true, false} {
-			for _, c := range v.List {
-				if !c.Allowed || slices.Contains(v.Stars[:], c.ID) != fav {
-					continue
-				}
-				label := choose(c.Available, "Available", "Unavailable")
-				if fav {
-					label = "Favorite  /  " + label
-				}
-				if v.Ring == c.ID {
-					label = "Doorbell ringing"
-				}
-				list = append(list, homeCard{c.Name, label, fmt.Sprintf("camera/%d", c.ID), "lens"})
-			}
-		}
-		if len(list) == 0 {
-			return "No authorized cameras", nil
-		}
-		return "Cameras", list
-	}
-	c := v.List.Get(v.Selected)
-	if !c.Allowed {
-		return "Access restricted", nil
-	}
-	if !c.Available {
-		return c.Name, []homeCard{{"Unavailable", "Camera offline", "", "cloud"}}
-	}
-	if v.Ring == c.ID {
-		list = append(list, homeCard{"Doorbell ringing", "Dismiss event", "quiet", "bell"})
-	}
-	label := fallback(v.State, "Ready")
-	return c.Name, append(list, homeCard{label, choose(v.Token != 0, "Cancel", "Start viewing"), "watch", "lens"}, homeCard{"Favorite", choose(slices.Contains(v.Stars[:], c.ID), "Remove", "Add"), "star", "bell"})
-}
+
 func (m *Model) cameraAction(a string) string {
 	v := &m.Viewer
+	c := v.List.Get(v.Selected)
 	switch a {
 	case "Back":
 		if v.Full {
@@ -126,37 +182,48 @@ func (m *Model) cameraAction(a string) string {
 			return ""
 		}
 		m.StopVideo()
+		v.Selected = 0
 		m.Nav.pop()
 	case "Full":
-		v.Full = !v.Full
+		if v.Token != 0 && v.State == "Viewing" && c.CanView() {
+			v.Full = !v.Full
+		}
 	case "Stop":
-		m.StopVideo()
-	case "watch":
-		if v.Token != 0 {
+		if v.Token != 0 || v.State == "Opening" {
 			m.StopVideo()
-		} else if v.List.Get(v.Selected).Available {
+			v.State = "Stopped"
+		}
+	case "watch":
+		if m.Nav.route() == cameraDetailRoute && v.Token == 0 && c.CanView() && m.Phase == "" && v.CatalogCurrent() {
 			v.State = "Opening"
 		}
 	case "quiet":
-		m.syncEvent(time.Time{}, "Doorbell", "", "", "", banner)
-		v.Ring = 0
+		if v.Ring != 0 {
+			m.syncEvent(time.Time{}, "Doorbell", "", "", "", banner)
+			v.Ring = 0
+		}
 	case "star":
-		if v.List.Get(v.Selected).Allowed {
-			toggle(v.Stars[:], v.Selected)
+		if c.ID != 0 {
+			toggle(v.Stars[:], c.ID)
 			return "house-save"
 		}
+	case "Previous":
+		m.Nav.Offset = max(0, m.Nav.Offset-camerasPerPage)
+	case "Next":
+		if m.Nav.Offset+camerasPerPage < len(v.List) && v.List[m.Nav.Offset+camerasPerPage].ID != 0 {
+			m.Nav.Offset += camerasPerPage
+		}
 	default:
-		_, cards := m.cameraCards()
-		for _, c := range cards {
-			if a != "" && a == c.action {
-				fmt.Sscanf(a, "camera/%d", &v.Selected)
-				m.Nav.push(a)
-				break
-			}
+		key, ok := strings.CutPrefix(a, "camera/")
+		id, err := strconv.ParseUint(key, 10, 16)
+		if ok && err == nil && m.Nav.Depth == 0 && v.List.Get(uint16(id)).ID != 0 && v.CatalogCurrent() {
+			v.Selected = uint16(id)
+			m.Nav.push(cameraDetailRoute)
 		}
 	}
 	return ""
 }
+
 func toggle[T comparable](slots []T, id T) {
 	var zero T
 	if i := slices.Index(slots, id); i >= 0 {
@@ -165,28 +232,9 @@ func toggle[T comparable](slots []T, id T) {
 		slots[i] = id
 	}
 }
-func (v *View) video(m Model) bool {
-	c := m.Viewer
-	if c.State != "Viewing" || c.Token == 0 {
-		return false
-	}
-	w, h := v.Rect.Dx(), v.Rect.Dy()
-	x := min(w-60, 896)
-	if c.Full {
-		x = w
-	}
-	rect := cameraview.Collage([]float64{16.0 / 9}, float64(w), float64(h), float64(x)*9/16, 0)[0][0]
-	if !c.Source.Present(c.Token, v.RGBA, image.Rect(rect.X, rect.Y, rect.X+rect.W, rect.Y+rect.H)) {
-		return false
-	}
-	v.panel(w/2-218, 22, 436, 65, 28)
-	v.text(w/2, 54, 22, ink, 412, true, c.List.Get(c.Selected).Name+"  /  Synthetic video")
-	v.button(w/2-200, h-92, 190, "Stop", "Stop")
-	v.button(w/2+10, h-92, 190, choose(c.Full, "Fit", "Full screen"), "Full")
-	return true
-}
 
-// Ring events have no URL or action payload and never start a view.
+// The reviewed event contract carries only an ordered occurrence. The local
+// inbox receives a generic synthetic summary without a camera ID or image.
 type DoorbellEvent struct {
 	Camera     uint16
 	Occurrence uint64
@@ -194,19 +242,20 @@ type DoorbellEvent struct {
 }
 
 func (m *Model) Doorbell(e DoorbellEvent, now time.Time) {
-	c := m.Viewer.List.Get(e.Camera)
-	if !c.Doorbell || !c.Allowed || e.Occurrence == 0 {
+	v := &m.Viewer
+	c := v.List.Get(e.Camera)
+	if !c.Doorbell || !c.Event || e.Occurrence == 0 || !v.CatalogCurrent() {
 		return
 	}
 	if e.Active {
-		if e.Occurrence <= m.Viewer.LastRing {
+		if e.Occurrence <= v.LastRing {
 			return
 		}
-		m.Viewer.LastRing = e.Occurrence
-		m.Viewer.Ring = e.Camera
-		m.syncEvent(now, "Doorbell", fmt.Sprint(e.Camera, "/", e.Occurrence), "Simulation / Doorbell", "Open Cameras to choose a view.", banner)
-	} else if m.Viewer.Ring == e.Camera && e.Occurrence == m.Viewer.LastRing {
-		m.Viewer.Ring = 0
+		m.forgetCameraEvent()
+		v.LastRing, v.Ring, v.EventCamera = e.Occurrence, e.Camera, e.Camera
+		m.syncEvent(now, "Doorbell", strconv.FormatUint(e.Occurrence, 10), "Synthetic doorbell", "A doorbell event was observed.", banner)
+	} else if v.Ring == e.Camera && e.Occurrence == v.LastRing {
+		v.Ring = 0
 		m.syncEvent(now, "Doorbell", "", "", "", banner)
 	}
 }

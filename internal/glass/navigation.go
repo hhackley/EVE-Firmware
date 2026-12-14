@@ -50,7 +50,7 @@ var applications = []application{
 	{"everyday", "Everyday apps", adminEnabled, (*View).household, (*Model).utilityAction},
 	{"diagnostics", "Diagnostics", adminEnabled, (*View).household, (*Model).adminAction},
 	{"admin", "Administration", adminEnabled, (*View).household, (*Model).adminAction},
-	{"cameras", "Cameras", func(m Model) bool { return m.Viewer.Source != nil }, (*View).household, (*Model).cameraAction},
+	{"cameras", "Cameras", func(m Model) bool { return m.Viewer.Enabled }, (*View).household, (*Model).cameraAction},
 	{"house", "Smart home", houseEnabled, (*View).household, (*Model).houseAction},
 	{"media", "Music", func(m Model) bool { return m.Media.Enabled }, (*View).media, (*Model).mediaAction},
 
