@@ -1,180 +1,177 @@
 package glass
 
 import (
-	"fmt"
-	"github.com/ygelfand/LANovo/internal/terminal"
+	"strconv"
 	"time"
+
+	"github.com/ygelfand/LANovo/internal/terminal"
 )
 
-type Health uint8
+type WiFiAssociation uint8
 
 const (
-	UnknownHealth Health = iota
-	Healthy
-	Degraded
-	Disconnected
-	Unconfigured
-	Unavailable
-	NeedsAccess
-	Unsupported
+	WiFiUnknown WiFiAssociation = iota
+	WiFiUnavailable
+	WiFiDisconnected
+	WiFiConnected
 )
 
-func (h Health) String() string {
-	names := [...]string{"Unknown", "Healthy", "Degraded", "Disconnected", "Unconfigured", "Unavailable", "Authorization required", "Incompatible"}
-	if int(h) >= len(names) {
-		return names[0]
-	}
-	return names[h]
-}
-
-type Metrics struct {
-	At                                                time.Time
-	CPU, Memory, Storage, Temperature, Signal, Uptime string
-	Busy, Total                                       float64
-	HA, Wifi, Wake, Audio                             Health
-}
-type EventCode uint8
+type CameraCover uint8
 
 const (
-	SyncOK EventCode = iota
-	LostCore
-	Expired
-	VoiceTimeout
-	VoiceCancelled
-	DeliveryFailed
-	LinkLost
+	CameraUnknown CameraCover = iota
+	CameraUnavailable
+	CameraUnsupported
+	CameraCovered
+	CameraUncovered
 )
 
-var eventLabels = [...]struct{ component, severity, category string }{
-	{"Core", "Info", "Synchronized"}, {"Core", "Error", "Disconnected"}, {"Core", "Error", "Authorization"}, {"Voice", "Error", "Timeout"}, {"Voice", "Info", "Cancelled"}, {"Voice", "Error", "Playback failed"}, {"Network", "Error", "Disconnected"},
+// DiagnosticHardware contains current, coarse observations from native owners.
+type DiagnosticHardware struct {
+	WiFi   WiFiAssociation
+	Camera CameraCover
 }
 
-type diagnosticEvent struct {
-	at   time.Time
-	code EventCode
-}
-type Diagnostics struct {
-	Metrics
-	Stale   bool
-	History [24]diagnosticEvent
-	Count   int
-	Filters [4]int
-	Timing  [6]int
-	Stages  [7]Health
-}
-
-func (d *Diagnostics) Record(now time.Time, c EventCode) {
-	if int(c) >= len(eventLabels) {
-		return
+func (h DiagnosticHardware) public() DiagnosticHardware {
+	if h.WiFi > WiFiConnected {
+		h.WiFi = WiFiUnknown
 	}
-	d.Count = min(24, d.Count+1)
-	copy(d.History[1:d.Count], d.History[:d.Count-1])
-	d.History[0] = diagnosticEvent{now, c}
+	if h.Camera > CameraUncovered {
+		h.Camera = CameraUnknown
+	}
+	return h
 }
 
-var filters = [4][]string{{"Any severity", "Error", "Info"}, {"All components", "Core", "Voice", "Network"}, {"All times", "Last 5 minutes", "Last hour"}, {"Any category", "Disconnected", "Authorization", "Timeout", "Cancelled", "Playback failed", "Synchronized"}}
+type detailBulletin struct {
+	health, active, id, title string
+	at                        time.Time
+}
 
-func (d Diagnostics) events(now time.Time) []homeCard {
-	var out []homeCard
-	for i, f := range d.Filters {
-		out = append(out, homeCard{[]string{"Severity", "Component", "Window", "Category"}[i], filters[i][f], fmt.Sprintf("filter%d", i), "lens"})
+type ordinaryDetails struct {
+	page                string
+	portrait, enabled   bool
+	muted, known, ready bool
+	hardware            DiagnosticHardware
+	core                terminal.State
+	fps                 int
+	bulletin            detailBulletin
+}
+
+func (m *Model) OrdinaryDetail() bool {
+	return (m.Page == "diagnostics" || m.Page == "Microphone") && !m.Line.busy() && m.Nav.Result == "" && !m.alerting()
+}
+
+func (m *Model) detailBulletin() detailBulletin {
+	// A separately authorized weather bulletin can overlay ordinary screens.
+	// Retain only the fields consulted by that existing overlay.
+	b := &m.Bulletins
+	if b.Health == "" {
+		return detailBulletin{}
 	}
-	for _, e := range d.History[:d.Count] {
-		l := eventLabels[e.code]
-		f := d.Filters
-		if f[0] != 0 && filters[0][f[0]] != l.severity || f[1] != 0 && filters[1][f[1]] != l.component || f[3] != 0 && filters[3][f[3]] != l.category {
-			continue
+	if b.Active != "" {
+		return detailBulletin{health: b.Health, active: b.Active}
+	}
+	if r := &b.History[0]; m.Day != nil && r.Priority >= 3 && r.ID != "" {
+		for _, n := range m.Tools.Inbox.items {
+			if n.nativeID == r.ID && n.source == "Announcements" && n.pending() && !n.acknowledged && !n.viewed {
+				return detailBulletin{health: b.Health, id: n.nativeID, title: n.title, at: n.at}
+			}
 		}
-		if f[2] > 0 && now.Sub(e.at) > []time.Duration{0, 5 * time.Minute, time.Hour}[f[2]] {
-			continue
-		}
-		out = append(out, item(l.component+" / "+l.severity, e.at.UTC().Format("15:04")+"  "+l.category))
 	}
-	if len(out) == 4 {
-		out = append(out, item("No events", "Adjust filters"))
+	return detailBulletin{}
+}
+
+func (m *Model) OrdinaryDetailBulletin() bool {
+	return m.detailBulletin().health != ""
+}
+
+func (m *Model) ordinaryDetails() ordinaryDetails {
+	out := ordinaryDetails{page: m.Page, portrait: m.Portrait, muted: m.Muted}
+	out.known = m.Known && !m.Muted
+	out.ready = m.Voice && out.known
+	if m.Page == "diagnostics" {
+		out.enabled = m.Admin.Enabled
+		out.hardware = m.Hardware.public()
+		out.core = publicCoreState(m.Management.State)
+		out.fps = requestedSettingsFPS(m.FPS)
+	}
+	out.bulletin = m.detailBulletin()
+	return out
+}
+
+func (m *Model) SameOrdinaryDetails(other *Model) bool {
+	return m.ordinaryDetails() == other.ordinaryDetails()
+}
+
+// DetailPresentation admits only the inputs consumed by the two ordinary
+// details surfaces. Native call and alert takeovers retain their own owners.
+func (m Model) DetailPresentation() Model {
+	if m.Page != "diagnostics" && m.Page != "Microphone" {
+		return m
+	}
+	if !m.OrdinaryDetail() {
+		m.Phase, m.Generation, m.success = "", 0, time.Time{}
+		return m
+	}
+	details := m.ordinaryDetails()
+	out := Model{Page: details.page, Portrait: details.portrait, Muted: details.muted, Known: details.known, Voice: details.ready,
+		FPS: details.fps, Hardware: details.hardware}
+	out.Admin.Enabled = details.enabled
+	out.Management.State = details.core
+	b := details.bulletin
+	out.Bulletins.Health, out.Bulletins.Active = b.health, b.active
+	if b.id != "" {
+		out.Bulletins.History[0].ID, out.Bulletins.History[0].Priority = b.id, 3
+		out.Day = &detailsBulletinDay
+		out.Tools.Inbox.items[0] = notice{nativeID: b.id, source: "Announcements", at: b.at, title: b.title}
 	}
 	return out
 }
-func (m *Model) HealthTick(now time.Time, previous terminal.State) {
-	d := &m.Admin.Diagnostics
-	if m.Page != "diagnostics" {
-		d.Metrics = Metrics{}
-		d.Stale = false
-		d.Filters = [4]int{}
-		return
+
+var detailsBulletinDay Daily
+
+func (m Model) microphoneLabels() (availability, readiness string) {
+	switch {
+	case m.Muted:
+		return "Blocked by privacy controls", "Unavailable"
+	case !m.Known:
+		return "Unknown hardware state", "Unknown"
+	case !m.Voice:
+		return "Available", "Unavailable"
+	default:
+		return "Available", "Ready"
 	}
-	d.Stale = d.At.IsZero() || now.Sub(d.At) > time.Minute || now.Before(d.At)
-	if previous != m.Management.State {
-		switch m.Management.State {
-		case terminal.Connected:
-			d.Record(now, SyncOK)
-		case terminal.Offline:
-			d.Record(now, LostCore)
-		case terminal.Revoked:
-			d.Record(now, Expired)
-		}
-	}
-	m.Admin.Now = now.UTC().Truncate(time.Minute)
 }
+
 func (m Model) diagnosticCards() (string, []homeCard) {
-	d := m.Admin.Diagnostics
-	r := m.Nav.route()
-	if d.Stale {
-		d.Wifi = UnknownHealth
-		d.HA = UnknownHealth
-		d.Wake = UnknownHealth
-		d.Audio = UnknownHealth
+	wifi := [...]string{"Unknown", "Unavailable", "Disconnected", "Connected"}
+	camera := [...]string{"Unknown", "Unavailable", "Unsupported", "Covered", "Uncovered"}
+	hardware := m.Hardware.public()
+	core := "Unavailable"
+	switch publicCoreState(m.Management.State) {
+	case terminal.Connected:
+		core = "Connected"
+	case terminal.Offline:
+		core = "Offline"
+	case terminal.Disabled:
+		core = "Locally disabled"
 	}
-	metric := func(title, value string) homeCard {
-		if d.Stale && value != "" {
-			value = "Stale / refresh"
+	mic, ready := m.microphoneLabels()
+	fps := requestedSettingsFPS(m.FPS)
+	quality := "Performance"
+	for _, profile := range settingsProfiles {
+		if profile.fps == fps {
+			quality = profile.title
+			break
 		}
-		return item(title, fallback(value, "Unavailable"))
 	}
-	mic := choose(!m.Known, "Unknown", choose(m.Muted, "Hardware muted", "Available"))
-	camera := choose(m.Line.Camera, "Available", "Covered or unavailable")
-	switch r {
-	case "System metrics":
-		return r, []homeCard{metric("CPU utilization", d.CPU), metric("Memory used", d.Memory), metric("Storage free", d.Storage), metric("Uptime", d.Uptime), metric("CPU temperature", d.Temperature), link("Refresh metrics", "Sample local counters")}
-	case "Network":
-		return r, []homeCard{item("Wi-Fi", d.Wifi.String()), metric("Signal", d.Signal), item("Ethernet", "Unavailable"), item("IP configuration", "Protected settings"), link("Refresh metrics", "Local status only")}
-	case "Audio and display":
-		return r, []homeCard{item("Microphone", mic), item("Audio output", d.Audio.String()), item("Camera", camera), item("Display", "Glass active"), item("Capture", choose(m.Phase == "Listening", "Listening", "Idle"))}
-	case "Services":
-		core := UnknownHealth
-		switch m.Management.State {
-		case terminal.Connected:
-			core = Healthy
-		case terminal.Offline:
-			core = Disconnected
-		case terminal.Revoked:
-			core = NeedsAccess
-		case terminal.Incompatible:
-			core = Unsupported
-		case terminal.Disabled, terminal.Unenrolled:
-			core = Unconfigured
-		case terminal.Reconnecting:
-			core = Degraded
-		}
-		return r, []homeCard{item("EVE Core", core.String()), item("Home Assistant", d.HA.String()), item("Assist", choose(m.Voice, "Ready", "Unavailable")), item("Wake engine", d.Wake.String()), item("Intercom", choose(m.Line.Enabled, "Configured", "Unavailable")), item("Media receivers", choose(m.Media.Enabled, "See Media", "Unavailable")), item("Camera viewer", choose(m.Viewer.Source != nil, "Synthetic only", "Unavailable")), item("Trusted announcements", "Unconfigured")}
-	case "Voice stages":
-		var list []homeCard
-		for i, n := range []string{"Wake detection", "Microphone", "Recognition", "Assistant request", "Response delivery", "Synthesis", "Playback"} {
-			list = append(list, item(n, d.Stages[i].String()))
-		}
-		return r, append(list, link("Voice timing", "Independent milestones"))
-	case "Voice timing":
-		var list []homeCard
-		for i, n := range []string{"Recognition", "Dispatch", "First text", "Synthesis ready", "First audible sound", "Total interaction"} {
-			value := "Unavailable"
-			if d.Timing[i] > 0 {
-				value = fmt.Sprintf("%d ms", d.Timing[i])
-			}
-			list = append(list, item(n, value))
-		}
-		return r, list
-	case "Event history":
-		return r, d.events(m.Admin.Now)
+	return "Diagnostics", []homeCard{
+		item("Wi-Fi", wifi[hardware.WiFi]),
+		item("EVE Core", core),
+		item("Voice readiness", ready),
+		item("Microphone", mic),
+		item("Camera cover", camera[hardware.Camera]),
+		item("Rendering quality", quality),
+		item("Requested cadence", strconv.Itoa(fps)+" Hz"),
 	}
-	return "Diagnostics", []homeCard{link("System metrics", choose(d.Stale, "Refresh required", "Local counters")), link("Network", d.Wifi.String()), link("Audio and display", mic), link("Services", "Connectivity and setup"), link("Voice stages", "No audio retained"), link("Event history", fmt.Sprintf("%d recent events", d.Count)), link("Refresh metrics", "Read local status")}
 }

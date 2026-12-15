@@ -2,36 +2,45 @@ package glass
 
 import (
 	"slices"
-	"time"
 
 	"github.com/ygelfand/LANovo/internal/terminal"
 )
 
 type Administration struct {
 	Everyday Everyday
-	Diagnostics
-	Now     time.Time
-	Enabled bool
+	Enabled  bool
 }
 
 // ManagementPresentation is the allowlist for shared-display terminal data.
 // Room and revision remain with the GUI owners that enforce household scope.
 func ManagementPresentation(snapshot terminal.Snapshot) terminal.Snapshot {
-	state := snapshot.State
-	switch state {
-	case "", terminal.Disabled, terminal.Connected:
-	default:
-		state = terminal.Offline
-	}
-	return terminal.Snapshot{State: state, Config: terminal.Config{
+	return terminal.Snapshot{State: publicCoreState(snapshot.State), Config: terminal.Config{
 		Locale: snapshot.Config.Locale, Zone: snapshot.Config.Zone, Indicator: snapshot.Config.Indicator,
 	}}
+}
+
+func publicCoreState(state terminal.State) terminal.State {
+	switch state {
+	case terminal.Disabled, terminal.Connected, terminal.Offline:
+		return state
+	case terminal.Unenrolled, terminal.Enrolling, terminal.Reconnecting, terminal.Revoked, terminal.Incompatible, terminal.Invalid:
+		return terminal.Offline
+	default:
+		return ""
+	}
 }
 
 // The native PIN gate authorizes one native action. Glass has no protected
 // Administration route. Normalize retained routes before action or drawing.
 func (m *Model) EnforceAdministrationBoundary() {
-	if m.Page == "admin" {
+	if m.Page == "diagnostics" && !m.Admin.Enabled || retiredDiagnosticsRoute(m.Page) {
+		m.Page = "Apps"
+		m.Nav = Navigation{Result: m.Nav.Result}
+		m.UI = SettingsUI{}
+	} else if m.Page == "diagnostics" || m.Page == "Microphone" {
+		m.Nav = Navigation{Result: m.Nav.Result}
+		m.UI = SettingsUI{}
+	} else if m.Page == "admin" {
 		m.Nav = Navigation{}
 		m.UI = SettingsUI{}
 	} else if protectedAdministrationRoute(m.Page) {
@@ -42,6 +51,14 @@ func (m *Model) EnforceAdministrationBoundary() {
 		m.Nav = Navigation{}
 		m.UI = SettingsUI{}
 	}
+}
+
+func retiredDiagnosticsRoute(route string) bool {
+	switch route {
+	case "System metrics", "Network", "Audio and display", "Services", "Voice stages", "Voice timing", "Event history", "Refresh metrics":
+		return true
+	}
+	return false
 }
 
 func protectedAdministrationRoute(route string) bool {
@@ -84,16 +101,7 @@ func (m *Model) adminAction(key string) string {
 		if key == "" || !slices.ContainsFunc(rows, func(row homeCard) bool { return row.action == key }) {
 			return ""
 		}
-		switch key {
-		case "Refresh metrics":
-			return "local-metrics"
-		case "filter0", "filter1", "filter2", "filter3":
-			i := int(key[6] - '0')
-			m.Admin.Filters[i] = (m.Admin.Filters[i] + 1) % len(filters[i])
-			m.Nav.Offset = 0
-		default:
-			m.Nav.push(key)
-		}
+		m.Nav.push(key)
 	}
 	return ""
 }

@@ -10,6 +10,7 @@ import (
 
 type Model struct {
 	Admin                        Administration
+	Hardware                     DiagnosticHardware
 	Viewer                       Viewer
 	House                        Household
 	Prefs                        Preferences
@@ -186,6 +187,9 @@ func (m *Model) Apply(a string) string {
 			return a
 		}
 	case "Cancel voice":
+		if m.Page == "Microphone" || m.Page == "diagnostics" {
+			return ""
+		}
 		if m.Phase != "" {
 			m.Cancel()
 			return "Stop"
@@ -276,6 +280,7 @@ func (v *View) Draw(m Model, now time.Time) *View {
 func (v *View) DrawLevel(m Model, now time.Time, level float64) *View {
 	m.EnforceAdministrationBoundary()
 	m.Management = ManagementPresentation(m.Management)
+	m = m.DetailPresentation()
 	v.sliderCount = 0
 	v.preferenceSlider = houseSlider{}
 	v.orbOnly = false
@@ -334,16 +339,26 @@ func (v *View) DrawLevel(m Model, now time.Time, level float64) *View {
 		}
 		return v
 	}
-	if m.Portrait && (m.Page == "System" || m.Page == "Enrollment") && !m.Line.busy() && m.Nav.Result == "" {
+	if m.Portrait && (m.Page == "Microphone" || m.Page == "System" || m.Page == "Enrollment") && !m.Line.busy() && m.Nav.Result == "" {
 		v.resize(H, W)
-		v.background(chrome, 0)
+		v.lastDraw = now
+		v.background(choose(m.Page == "Microphone", plain, chrome), 0)
 		v.targets = v.targets[:0]
 		v.detail(m)
 		v.button(36, 35, 132, "Home", "Home")
 		v.button(H-168, 35, 132, "Apps", "Apps")
+		if m.Page == "Microphone" {
+			v.button(186, 35, 132, "System", "System")
+			v.button(H-356, 35, 170, "Notifications", "Notifications")
+			v.button(H/2-176, W-164, 166, "Conversation", "Conversation")
+			v.button(H/2+10, W-164, 166, "Settings", "Settings")
+		}
 		return v
 	}
 	if m.Portrait && (m.smart() || m.Page == "media" || m.Page == "intercom" || m.Line.busy() || m.Nav.Result != "") {
+		if m.Page == "diagnostics" {
+			v.lastDraw = now
+		}
 		return v.upright(m)
 	}
 	v.resize(W, H)
@@ -432,7 +447,8 @@ func (v *View) detail(m Model) {
 		rows = []string{"Welcome to EVE", "Enrollment requires a local administrator.", "Household enrollment is unavailable.", "Credential recovery"}
 		actions = []string{"", "", "", "Recovery"}
 	case "Microphone":
-		rows = []string{m.Status(), "Use the physical microphone switch.", "On-screen mute is unavailable."}
+		mic, ready := m.microphoneLabels()
+		rows = []string{"Microphone  /  " + mic, "Voice readiness  /  " + ready, "Use the physical microphone switch."}
 	}
 	for i, s := range rows {
 		y := 246 + 81*i

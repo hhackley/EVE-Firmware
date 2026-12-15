@@ -2,7 +2,6 @@ package glass
 
 import (
 	"testing"
-	"time"
 
 	"github.com/ygelfand/LANovo/internal/terminal"
 )
@@ -20,41 +19,22 @@ func TestAdminDiagnostics(t *testing.T) {
 	m := adminModel()
 	m.Apply("Apps")
 	m.Apply("diagnostics")
-	now := time.Unix(10000, 0)
-	d := &m.Admin.Diagnostics
-	d.Metrics = Metrics{At: now, Memory: "45%"}
-	for range 29 {
-		d.Record(now.Add(-time.Hour), SyncOK)
+	for _, route := range []string{"System metrics", "Network", "Audio and display", "Services", "Voice stages", "Voice timing", "Event history", "Refresh metrics", "filter0", "Next"} {
+		if effect := m.Apply(route); effect != "" || m.Nav != (Navigation{}) {
+			t.Fatalf("retired action %q returned %q or changed navigation", route, effect)
+		}
 	}
-	d.Record(now, VoiceTimeout)
-	d.Record(now, 240)
-	if d.Count != 24 {
-		t.Fatal(d.Count)
-	}
-	d.Filters = [4]int{1, 2, 1, 3}
-	if len(d.events(now)) != 5 || d.events(now)[4].title != "Voice / Error" {
-		t.Fatal("filter")
-	}
-	m.HealthTick(now.Add(90*time.Second), terminal.Connected)
-	m.Apply("System metrics")
 	_, cards := m.cards()
-	if cards[0].value != "Unavailable" || cards[1].value != "Stale / refresh" {
+	if len(cards) != 7 {
 		t.Fatal(cards)
 	}
-	m.Apply("Back")
-	m.Apply("Voice stages")
-	m.Apply("Voice timing")
-	d.Timing[2] = 200
-	_, cards = m.cards()
-	if cards[4].value != "Unavailable" {
-		t.Fatal("audible")
-	}
-	m.Apply("Home")
-	m.HealthTick(now, terminal.Connected)
-	if !d.At.IsZero() {
-		t.Fatal("cleanup")
+	for _, row := range cards {
+		if row.action != "" {
+			t.Fatal(row)
+		}
 	}
 }
+
 func TestAdminEverydayRoutes(t *testing.T) {
 	m := adminModel()
 	m.Admin.Everyday = EverydayFixture()
@@ -78,16 +58,10 @@ func TestAdminDiagnosticsReturn(t *testing.T) {
 	m := adminModel()
 	m.Apply("Apps")
 	m.Apply("diagnostics")
-	m.Apply("Services")
-	m.Management.State = terminal.Offline
-	_, rows := m.cards()
-	if rows[0].value != "Disconnected" || rows[7].value != "Unconfigured" {
-		t.Fatal("service state")
-	}
 	m.Day = &Daily{}
 	m.Apply("Notifications")
 	m.Apply("Back")
-	if m.Page != "diagnostics" || m.Nav.route() != "Services" {
+	if m.Page != "diagnostics" || m.Nav.route() != "" {
 		t.Fatal(m.Page)
 	}
 }

@@ -302,4 +302,23 @@ own reviewed data contracts.
 Run `eve-preview p3e1-settings` in an empty directory with the pinned offline
 toolchain. See Core `docs/P3E1_REVIEW.md` for the rendered archive, native and
 host test results, baseline launcher debt, performance and outstanding physical
-checks. Host review is pending. TSV-01 remains the separate physical gate.
+checks. The architect accepted P3E.1 for continued host development. TSV-01
+remains the separate physical gate.
+
+## P3E.2 · Diagnostics security remediation checkpoint
+
+The existing tagged Diagnostics route exposes private capture phase, HA
+adoption state and timestamped Core connectivity history. Both orientations
+reproduced the disclosure with offline fixtures. Hold presentation changes
+until public admission, aggregation and lifecycle behavior pass the diagnostics
+security gate. The Core review `docs/P3E2_REVIEW.md` records the source and
+authority audit and P3E.1 preservation. Native PIN and recovery remain
+independently owned. No physical or production acceptance is established.
+
+P3E.2-R includes the reproduced live voice phase on ordinary Microphone
+details. The existing Diagnostics route shows coarse Wi-Fi and Core
+connectivity, privacy-gated voice readiness, microphone availability,
+camera-cover state, rendering quality and requested cadence. Microphone
+details shows switch availability, effective privacy and general readiness
+in both Glass orientations. The Living Orb keeps its existing lifecycle.
+Core `docs/P3E2R_REVIEW.md` records the baseline and host verification.

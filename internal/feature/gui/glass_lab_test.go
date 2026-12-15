@@ -142,8 +142,8 @@ func TestHiddenFrames(t *testing.T) {
 		t.Fatal("unrelated update")
 	}
 	b.House.Catalog = nil
-	if samePresentation(a, b) {
-		t.Fatal("lost availability")
+	if !samePresentation(a, b) {
+		t.Fatal("household withdrawal leaked into Diagnostics presentation")
 	}
 }
 

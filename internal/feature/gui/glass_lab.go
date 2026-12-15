@@ -302,10 +302,9 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 	}
 	a.Admin.Enabled = true
 	a.EnforceAdministrationBoundary()
-	if a.Page == "diagnostics" && a.Admin.At.IsZero() {
-		a.Admin.Metrics = sampleMetrics(glass.Metrics{})
+	if a.Page == "diagnostics" {
+		a.Hardware = diagnosticHardware()
 	}
-	a.HealthTick(time.Now(), p.model.Management.State)
 	a.Viewer = p.model.Viewer
 	p.houseMu.Lock()
 	if generation != p.generation.Load() || !assistant.GlassVisible.Load() {
@@ -399,7 +398,7 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 		cadence.Store(0)
 	}
 	requested := p.model.FPS
-	if a.Page == "Settings" {
+	if a.Page == "Settings" || a.Page == "diagnostics" {
 		a.FPS = requested
 	}
 	width, height := w.WindowSize()
@@ -441,14 +440,13 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 	if !clock.Get().Valid() {
 		now = time.Time{}
 	}
-	minute, frame := publicationTime(a, now), a.Frame(now)
 
 	native := int(width) == glass.W && int(height) == glass.H || int(width) == glass.H && int(height) == glass.W
-	if p.view == nil || !samePresentation(p.last, a) || minute != p.minute || frame != p.frame || !gg.HasImage(baseKey) || p.orb != "" && (!native || !gg.HasImage(orbKey)) {
+	if p.needsUpload(a, now, native) {
 		started := time.Now()
 		p.upload(a, now, native)
 		p.elapsed = time.Since(started)
-	} else {
+	} else if a.Page != "diagnostics" && a.Page != "Microphone" {
 		p.last.House.Catalog = a.House.Catalog
 	}
 	content := []gg.View{gg.Image(gg.ImageCfg{Src: p.src, Width: float32(width), Height: float32(height)})}
@@ -485,8 +483,8 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 			staleVideo := page == "cameras" && (cameraSerial != p.receiverSerial || !cameraTouchCurrent(presentedVideo, p.model.Viewer) ||
 				p.videoInvalidated.Load() || presentedVideo.Source != nil && (privacy.Get().CameraCovered() || !currentHouseScope(presentedScope)))
 			staleNotice := noticeFrame != p.noticeFrame || page == "Notifications" && p.model.Tools.Inbox != p.last.Tools.Inbox
-			if (page == "intercom" || presentedLine.State != "" || p.model.Line.State != "") && (presentedLine != p.model.Line || presentedScope != p.scope) || staleNotice || staleHouse || staleVideo || p.reset.Load() || p.view == nil || generation != p.generation.Load() ||
-				page == "Settings" && p.model.UI != shownSettings || p.model.Page != page || p.model.Nav != nav || p.model.Portrait != portrait || p.model.Day != day {
+			if (page == "intercom" || presentedLine.State != "" || p.model.Line.State != "") && (presentedLine != p.model.Line || presentedScope != p.scope) || staleNotice || staleHouse || staleVideo ||
+				!p.frameRouteCurrent(generation, page, nav, portrait) || page == "Settings" && p.model.UI != shownSettings || p.model.Day != day {
 				p.houseMu.Unlock()
 				return
 			}
@@ -518,8 +516,6 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 			}
 			p.receiverSerial++
 			switch effect := p.model.Apply(action); effect {
-			case "local-metrics":
-				p.model.Admin.Metrics = sampleMetrics(p.model.Admin.Metrics)
 			case "house-save":
 				p.model.SaveLayout(layoutSlot())
 			case "house-refresh":
@@ -554,6 +550,11 @@ func (p *glassPage) build(w *gg.Window) gg.View {
 		}})
 }
 
+func (p *glassPage) frameRouteCurrent(generation uint64, page string, nav glass.Navigation, portrait bool) bool {
+	return p.view != nil && !p.reset.Load() && generation == p.generation.Load() &&
+		p.model.Page == page && p.model.Nav == nav && p.model.Portrait == portrait
+}
+
 const (
 	baseKey = "eve/glass"
 	orbKey  = "eve/glass/voice"
@@ -561,9 +562,30 @@ const (
 	orbH    = 224
 )
 
+func (p *glassPage) needsUpload(a glass.Model, now time.Time, native bool) bool {
+	frame := 0
+	if a.Page != "diagnostics" && a.Page != "Microphone" {
+		frame = a.Frame(now)
+	}
+	return p.view == nil || !samePresentation(p.last, a) || publicationTime(a, now) != p.minute ||
+		frame != p.frame || !gg.HasImage(baseKey) || p.orb != "" && (!native || !gg.HasImage(orbKey))
+}
+
 // Outside home and household, only catalog availability affects navigation.
 // Always process the full authoritative model before comparing pixels.
 func samePresentation(a, b glass.Model) bool {
+	if a.OrdinaryDetail() {
+		return b.OrdinaryDetail() && a.SameOrdinaryDetails(&b)
+	}
+	if b.OrdinaryDetail() {
+		return false
+	}
+	if a.Page == "diagnostics" || a.Page == "Microphone" {
+		a = a.DetailPresentation()
+	}
+	if b.Page == "diagnostics" || b.Page == "Microphone" {
+		b = b.DetailPresentation()
+	}
 	if a.Page == b.Page && (a.Page == "admin" || a.Page == "Recovery") {
 		// The unavailable notice has no household or management inputs. The
 		// live model still applies withdrawal before comparing the frame.
@@ -589,17 +611,10 @@ func samePresentation(a, b glass.Model) bool {
 		b.Media = visibleMedia(b)
 	}
 	if a.Page != "cameras" && b.Page != "cameras" {
-		a.Viewer = glass.Viewer{Enabled: a.Viewer.Enabled, Source: visibleVideoSource(a)}
-		b.Viewer = glass.Viewer{Enabled: b.Viewer.Enabled, Source: visibleVideoSource(b)}
+		a.Viewer = glass.Viewer{Enabled: a.Viewer.Enabled}
+		b.Viewer = glass.Viewer{Enabled: b.Viewer.Enabled}
 	}
 	return a == b
-}
-
-func visibleVideoSource(m glass.Model) house.Video {
-	if m.Page == "diagnostics" && m.Viewer.Source != nil {
-		return labVideo
-	}
-	return nil
 }
 
 func cameraTouchCurrent(shown, current glass.Viewer) bool {
@@ -625,6 +640,9 @@ func visibleMedia(m glass.Model) glass.Playback {
 func releaseGlass() { gg.DropImage(orbKey); gg.DropImage(baseKey) }
 
 func publicationTime(m glass.Model, now time.Time) int64 {
+	if m.OrdinaryDetail() && !m.OrdinaryDetailBulletin() {
+		return 0
+	}
 	if m.Line.State != "" || m.Page == "intercom" && (m.Day == nil || !m.Day.AlarmRinging && !m.Day.TimerRinging) {
 		return 0
 	}
@@ -644,6 +662,7 @@ func publicationTime(m glass.Model, now time.Time) int64 {
 func (p *glassPage) upload(a glass.Model, now time.Time, native bool) {
 	a.EnforceAdministrationBoundary()
 	a.Management = glass.ManagementPresentation(a.Management)
+	a = a.DetailPresentation()
 	if a.Page == "Notifications" || p.last.Page == "Notifications" {
 		p.noticeFrame++
 	}
