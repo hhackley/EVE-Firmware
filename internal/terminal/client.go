@@ -351,15 +351,24 @@ func (c *Client) Run(ctx context.Context, muted func() (bool, bool)) error {
 
 // OpenLab requires an independently provisioned private directory.
 func OpenLab(dir, firmware string) (*Client, error) {
+	return openProvisioned(dir, firmware, "lab.json", true)
+}
+
+// OpenHousehold accepts only terminal_id and origin, with a separate pinned CA.
+func OpenHousehold(dir, firmware string) (*Client, error) {
+	return openProvisioned(dir, firmware, "terminal.json", false)
+}
+
+func openProvisioned(dir, firmware, filename string, lab bool) (*Client, error) {
 	if !private(dir, true) {
 		return nil, Invalid
 	}
-	b, e := read(filepath.Join(dir, "lab.json"))
+	b, e := read(filepath.Join(dir, filename))
 	if e != nil {
 		return nil, Invalid
 	}
 	m, e := decode(b)
-	if e != nil || len(m) != 3 || m["synthetic"] != true {
+	if e != nil || (lab && (len(m) != 3 || m["synthetic"] != true)) || (!lab && len(m) != 2) {
 		return nil, Invalid
 	}
 	ca, e := read(filepath.Join(dir, "ca.pem"))

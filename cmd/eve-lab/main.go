@@ -1,6 +1,6 @@
-//go:build eve_synthetic
+//go:build eve_synthetic || eve_household
 
-// Offline local operator utility. Keep separate from distribution payloads.
+// Local operator utility. Keep separate from distribution payloads.
 package main
 
 import (
@@ -22,14 +22,20 @@ func operate() bool {
 	if len(os.Args) != 2 {
 		return false
 	}
-	c, e := terminal.OpenLab("/data/misc/eve-lab", "0.0.0")
+	var c *terminal.Client
+	var e error
+	if os.Args[1] == "enroll-household" || os.Args[1] == "reset-household" {
+		c, e = terminal.OpenHousehold("/data/misc/eve", "0.0.0")
+	} else {
+		c, e = terminal.OpenLab("/data/misc/eve-lab", "0.0.0")
+	}
 	if e != nil {
 		return false
 	}
 	switch os.Args[1] {
-	case "reset-local":
+	case "reset-local", "reset-household":
 		return c.Reset() == nil
-	case "enroll":
+	case "enroll", "enroll-household":
 		f, e := os.Stdin.Stat()
 		if e != nil || f.Mode()&os.ModeNamedPipe == 0 {
 			return false

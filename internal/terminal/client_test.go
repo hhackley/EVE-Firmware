@@ -290,3 +290,30 @@ func TestStopConditions(t *testing.T) {
 		}
 	}
 }
+
+func TestHouseholdProvisioning(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewTLSServer(http.NotFoundHandler())
+	defer s.Close()
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw})
+	if err := os.WriteFile(filepath.Join(dir, "ca.pem"), ca, 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "terminal.json")
+	write := func(extra string) {
+		if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"terminal_id":%q,"origin":%q%s}`, uuid, origin, extra)), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("")
+	if _, err := OpenHousehold(dir, "0.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	write(`,"synthetic":true`)
+	if _, err := OpenHousehold(dir, "0.0.0"); err == nil {
+		t.Fatal("lab config accepted")
+	}
+}
