@@ -15,16 +15,9 @@ import (
 
 	"github.com/ygelfand/libcountertop/pkg/hook"
 	sharedcomponent "github.com/ygelfand/libcountertop/pkg/runtime/component"
-	"github.com/ygelfand/libcountertop/pkg/runtime/service"
 
 	"github.com/ygelfand/LANovo/internal/board"
-	"github.com/ygelfand/LANovo/internal/component"
 )
-
-func init() {
-	component.Register(sharedcomponent.Hardware, Get, sharedcomponent.Order(10),
-		sharedcomponent.Supervise(service.Restart(time.Second, 30*time.Second)))
-}
 
 type Controller struct {
 	Events hook.Hook[Event]

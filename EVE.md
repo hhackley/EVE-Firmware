@@ -1,10 +1,30 @@
+# Household Phase 2 · 2026-12-17
+
+The connectivity-only Penghu build runs in the existing lanovod init slot.
+LANovo supervises Wi-Fi, DHCP and clock, then EVE uses the household terminal
+client. The display helper and P3F interface are preserved but this build
+does not launch a UI. The administrator verified authenticated heartbeats
+without USB. Startup from power-off with this build remains unverified.
+
+Reproduce the verified binary with Go 1.27.0 from the repository root.
+
+```sh
+CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -buildvcs=false \
+  -ldflags '-X github.com/ygelfand/LANovo/internal/layout.BuildDate=2026-12-17T00:00:00Z' \
+  -tags eve_household,eve_connectivity -o /tmp/lanovod-phase2 ./cmd/eve-connect
+```
+
+SHA-256 `5490bb61a7ed290ee18ef553d17ec060dfb9f97455108e846c70a81c8a41d49b`.
+Keep the existing private profile and enrollment on the device. Do not
+rerun provisioning to test startup.
+
 # EVE 0.5 D–E implementation and review
 
 Based on ygelfand/LANovo b1e0ab8 on feature/v0.5.0-eve-terminals.
 Keep LICENSE, upstream attribution, notices, build scripts, native dependencies
 and matching source available. Before distribution or network use provide
 remote users a prominent corresponding-source offer for the modified version.
-No publication or deployment has occurred.
+The original lab notes below describe the synthetic build only.
 
 ## Lab boundary
 
@@ -13,7 +33,7 @@ The eve_synthetic build tag joins internal/terminal and internal/glass through
 internal/feature/gui. Use exclusively with synthetic registrations and isolated
 mock voice infrastructure. The marker below is an operator interlock, without
 attestation. There is no way to distinguish a household backend cryptographically.
-Household enrollment is blocked pending a separately approved storage solution.
+The lab build does not use household enrollment.
 LANovo runs as root (internal/parts/lanovod.rc). internal/layout documents
 unencrypted /data. Root, recovery, backups and flash access can expose or
 replace everything. Deletion cannot guarantee physical erasure.
