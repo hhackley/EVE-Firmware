@@ -244,7 +244,7 @@ func (v *View) daily(m Model) {
 	}
 	v.button(w-182, 38, 140, "Home", "Home")
 	if m.Page == "weather" && m.Nav.route() == "" {
-		v.weatherOverview(m.Day.Weather)
+		v.weatherOverview(m.Day)
 		return
 	}
 	if !m.centerOpen() && !timePage(m.Page) && (m.Page != "weather" || m.Nav.route() != "Daily forecast") {
@@ -293,23 +293,7 @@ func (l dayLayout) weather(m Model) {
 		l.label(425, 19, secondary, false, "Location and units follow Home Assistant")
 		l.button(l.c-155, l.y+480, 310, "Refresh entities", "Refresh weather")
 	case "Daily forecast":
-		if a.DayCount == 0 {
-			l.label(216, 28, secondary, true, "No daily forecast available")
-		}
-		for i, d := range a.Days[:a.DayCount] {
-			if i < m.Nav.Offset || i >= m.Nav.Offset+4 {
-				continue
-			}
-			y := l.y + 44 + (i-m.Nav.Offset)*105
-			l.box(l.x, y-44, l.w, 88, 29, white, .45, false)
-			l.text(l.x+85, y, 22, ink, 135, true, d.Date)
-			l.sky(l.x+199, y, 1, d.Condition)
-			l.text(l.c, y, 21, secondary, l.w-480, false, skyName(d.Condition))
-			l.text(l.x+l.w-122, y, 21, ink, 224, true, "High "+fallback(d.High, "--")+"   Low "+fallback(d.Low, "--"))
-		}
-		l.label(438, 19, ink, true, fallback(a.Forecast, "Daily forecast"))
-		l.label(472, 19, ink, false, choose(a.State == "Stale", "Stale conditions - forecast age unknown", "Forecast age unknown"))
-		l.pages(m, a.DayCount)
+		l.forecast(m)
 	case "Radar":
 		if a.Radar != nil {
 			draw.Draw(l.RGBA, image.Rect(l.c-320, l.y+8, l.c+320, l.y+368), a.Radar, a.Radar.Bounds().Min, draw.Over)
