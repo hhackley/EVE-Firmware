@@ -558,8 +558,8 @@ func (p *glassPage) frameRouteCurrent(generation uint64, page string, nav glass.
 const (
 	baseKey = "eve/glass"
 	orbKey  = "eve/glass/voice"
-	orbW    = 224
-	orbH    = 224
+	orbW    = glass.OrbWidth
+	orbH    = glass.OrbHeight
 )
 
 func (p *glassPage) needsUpload(a glass.Model, now time.Time, native bool) bool {

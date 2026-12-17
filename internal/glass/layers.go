@@ -75,6 +75,17 @@ func (c canvas) background(layout recipe, n int) {
 
 // load requires the lock through the last read, including orb sampling.
 func (l *layerCache) load(k layerKey) *image.RGBA {
+	if pilotBuild {
+		defer measureDraw("Background")()
+		// A cancelled shader may have filled only part of either surface.
+		defer func() {
+			if interrupted() {
+				l.base = nil
+				l.composed = nil
+				l.key = layerKey{}
+			}
+		}()
+	}
 	if l.base == nil || k.field != l.key.field || k.source != l.key.source || k.theme != l.key.theme || k.audience != l.key.audience {
 		if l.base == nil {
 			l.base = image.NewRGBA(image.Rect(0, 0, W, H))
@@ -182,6 +193,9 @@ func (c canvas) paintGrid(n int) {
 	}
 	w, h := float64(dx-16), float64(dy-16)
 	for j := dy + 15; j >= -32; j-- {
+		if pilotBuild && j&7 == 0 && interrupted() {
+			return
+		}
 		v := float64(j) + .5
 		for i := dx + 15; i >= -32; i-- {
 			u := float64(i) + .5

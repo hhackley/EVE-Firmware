@@ -99,7 +99,9 @@ type target struct {
 	action string
 }
 type View struct {
-	motion orbMotion
+	motion                  orbMotion
+	shellDrive, circulation orbMotion
+	clockBase               *image.RGBA
 	canvas
 	targets          []target
 	sliders          [2]houseSlider
@@ -278,6 +280,13 @@ func (v *View) Draw(m Model, now time.Time) *View {
 
 // DrawLevel samples a normalized, authorized scalar outside the screen cache key.
 func (v *View) DrawLevel(m Model, now time.Time, level float64) *View {
+	if pilotBuild {
+		defer lockPainter()()
+	}
+	return v.drawLevel(m, now, level)
+}
+
+func (v *View) drawLevel(m Model, now time.Time, level float64) *View {
 	m.EnforceAdministrationBoundary()
 	m.Management = ManagementPresentation(m.Management)
 	m = m.DetailPresentation()

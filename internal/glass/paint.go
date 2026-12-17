@@ -44,7 +44,13 @@ func sq(x float64) float64                        { return x * x }
 func glow(x, y float64) float64                   { return math.Exp(-x*x - y*y) }
 
 func paintWallpaper(c canvas) {
+	if pilotBuild {
+		defer measureDraw("Wallpaper")()
+	}
 	for y := range H {
+		if pilotBuild && y&7 == 0 && interrupted() {
+			return
+		}
 		for x := range W {
 			u, v := float64(x)/W, float64(y)/H
 			a := col(0xc4c9f5).mix(col(0xddeaff), glow((u-.73)*6, v*4)+glow((u-.36)*5, (v-.85)*4))
@@ -66,11 +72,17 @@ func paintChrome(c canvas) {
 	}
 }
 func (c canvas) box(x, y, w, h, r, fill int, alpha float64, glass bool) {
+	if pilotBuild {
+		defer measureDraw("Box")()
+	}
 	pad := 1
 	if glass {
 		pad = 32
 	}
 	for j := -pad; j < h+pad; j++ {
+		if pilotBuild && w >= 256 && j&31 == 0 && interrupted() {
+			return
+		}
 		for i := -pad; i < w+pad; i++ {
 			u, v := float64(i)+.5, float64(j)+.5
 			dx, dy := math.Abs(u-float64(w)/2)-float64(w)/2+float64(r), math.Abs(v-float64(h)/2)-float64(h)/2+float64(r)
@@ -129,6 +141,9 @@ func (c canvas) text(x, y, size, n, limit int, bold bool, s string) {
 	c.aligned(x, y, size, n, limit, bold, s, false)
 }
 func (c canvas) aligned(x, y, size, n, limit int, bold bool, s string, leading bool) {
+	if pilotBuild {
+		defer measureDraw("Text")()
+	}
 	if len(s) > 128 {
 		s = s[:125] + "..."
 	}

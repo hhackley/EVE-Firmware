@@ -133,7 +133,7 @@ func TestRoutes(t *testing.T) {
 		m := sample()
 		m.Demo = Fixtures(instant, 1)
 		m.Page = route
-		x, y := map[string]int{"": 130, "Notifications": 230, "Apps": 125}[route], map[string]int{"": 445, "Notifications": 240, "Apps": 260}[route]
+		x, y := map[string]int{"": 130, "Notifications": 230, "Apps": 364}[route], map[string]int{"": 445, "Notifications": 240, "Apps": 398}[route]
 		if m.Apply(Render(m, instant).Tap(x, y)) != "" || m.Page != "litter" {
 			t.Fatal(route)
 		}
@@ -273,7 +273,7 @@ func TestAppStop(t *testing.T) {
 		t.Fatal("app activated voice")
 	}
 	v := Render(m, instant)
-	if m.Apply(v.Tap(675, 55)) != "Stop" {
+	if m.Apply(v.Tap(800, 734)) != "Stop" {
 		t.Fatal("cancel")
 	}
 	m.Event(0, "Thinking")

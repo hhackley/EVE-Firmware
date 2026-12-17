@@ -13,19 +13,17 @@ import (
 )
 
 func TestPixels(t *testing.T) {
-	// P3E.1 changes the public Administration layout. Keep the historical Apps
-	// expectation visible until launcher reconciliation. The native-only label
-	// has its own independent assertion.
+	// Landscape then portrait for each route below.
 	want := []string{"68249e111a5ad37f26d7d57a25cab562620bf630806c9fd611f6f4c2b0fbf16f",
 		"032bf3df868bdc74b5bb5901f8a6175ce9862b902e339aaa9c3da9600e1434c7",
 		"f40e99041631c795c3e5c398163ad7a599e01bb8d95c72b667f2d3720bc0baab",
 		"bd8d44a43b2bb48833422bc23f0204e5436797615d89bdbb87c2e3427900913b",
 		"512e32b1736e3005a646a1558ef4b7b78a88a7b697b0aeabefc987cad3595b4b",
 		"e53d6ff0b1b32f2fef86e02a64c141610cfbfe0d06f76b43b317c18220564f1d",
-		"7756287fa7f809fc6c4e040ef7a672861a775b5d396570a6dd6ee6633ba85047",
-		"0059a40a5ff99503893cb485593e99a5f883a54ebe0b0a9a7606f9bab0b31e43",
-		"7480056b43c1eb0e09b02c6ba4ef900f4c09607526900f2d1ae1a80a2016ab21",
-		"207be234e4b044907356395ba3d67d714fea1a973723eee5afa349d60e713331",
+		"c00c5d75d7150b83e22dedf3ee7b77d3b294cc142b7a33ff85ee6814c20fd379",
+		"fcdd11ee621103debc56d1b3bba04da25c7594fd377ac15807c4f6da254b827a",
+		"df9d6d20f09edaa3d138190806c98dc309f15cb4a223bab8aef1eb537ae558e0",
+		"30a4d235e78dcc3db986b9ec65e0039c27d8130fc05961c6544fe16de39449bf",
 	}
 	m := adminModel()
 	var v View

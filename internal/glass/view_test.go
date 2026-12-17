@@ -73,7 +73,7 @@ func TestTouch(t *testing.T) {
 	for _, p := range []string{"", "Settings", "System", "Enrollment", "Microphone", "Conversation"} {
 		m.Page = p
 		v := Render(m, time.Time{})
-		if v.Bounds() != image.Rect(0, 0, W, H) || v.Tap(-1, 8) != "" || v.Tap(942, 700) != "Settings" {
+		if v.Bounds() != image.Rect(0, 0, W, H) || v.Tap(-1, 8) != "" || v.Tap(choose(p == "", 640, 942), 700) != "Settings" {
 			t.Fatal(p)
 		}
 		for i, r := range v.targets {

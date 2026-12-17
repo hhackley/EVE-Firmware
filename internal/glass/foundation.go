@@ -69,10 +69,17 @@ var fields = [...]struct {
 }
 
 func (c canvas) fieldFill(r image.Rectangle, id fieldID, radius int) {
+	if pilotBuild {
+		defer measureDraw("Gradient")()
+	}
 	if id == 0 || int(id) >= len(fields) {
 		id = neutralField
 	}
 	s := fields[id]
+	if pilotBuild && radius == 0 && r == image.Rect(0, 0, W, H) {
+		c.pilotField(id)
+		return
+	}
 	w, h := r.Dx(), r.Dy()
 	for j := range h {
 		v := float64(j) / float64(h)

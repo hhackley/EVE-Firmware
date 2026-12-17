@@ -2,22 +2,13 @@ package touch
 
 import (
 	"sync"
-	"time"
 
 	"github.com/ygelfand/libcountertop/pkg/display/geometry"
 	"github.com/ygelfand/libcountertop/pkg/input/touch"
-	sharedcomponent "github.com/ygelfand/libcountertop/pkg/runtime/component"
-	"github.com/ygelfand/libcountertop/pkg/runtime/service"
 
 	"github.com/ygelfand/LANovo/internal/board"
-	"github.com/ygelfand/LANovo/internal/component"
 	"github.com/ygelfand/LANovo/internal/hardware/display"
 )
-
-func init() {
-	component.Register(sharedcomponent.Hardware, Get, sharedcomponent.Order(30),
-		sharedcomponent.Supervise(service.Restart(time.Second, time.Minute)))
-}
 
 type panel struct{}
 

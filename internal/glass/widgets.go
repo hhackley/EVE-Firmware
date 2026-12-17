@@ -172,16 +172,20 @@ func (v *View) header(m Model, now time.Time) {
 	if m.Day != nil {
 		_, k = m.Tools.Inbox.pending("")
 	}
-	v.panel(858, 29, 68, 62, 23)
-	v.mark(890, 60, "bell", ink)
-	v.hit(858, 29, 68, 62, "Notifications")
+	x, y := W-218, 54
+	if m.Page != "" && m.Page != "Conversation" && m.Page != "Apps" {
+		v.panel(858, 29, 68, 62, 23)
+		x, y = 890, 60
+	}
+	v.mark(x, y, "bell", ink)
+	v.hit(x-32, y-31, 68, 62, "Notifications")
 	if k > 0 {
-		v.box(902, 21, 32, 30, 15, violet, 1, false)
-		v.text(918, 36, 17, white, 30, true, fmt.Sprint(k))
+		v.box(x+12, y-39, 32, 30, 15, violet, 1, false)
+		v.text(x+28, y-24, 17, white, 30, true, fmt.Sprint(k))
 	}
 	if m.Demo.Enabled && m.Day == nil {
 		v.text(320, 60, 16, secondary, 137, true, "SYNTHETIC")
-		if m.Phase != "" && m.Phase != "Error" && m.Page != "" && m.Page != "Conversation" && m.Voice && m.Known && !m.Muted {
+		if m.Phase != "" && m.Phase != "Error" && m.Page != "" && m.Page != "Conversation" && m.Page != "Apps" && m.Voice && m.Known && !m.Muted {
 			v.button(616, 29, 215, "Stop voice", "Cancel voice")
 		} else if n := m.bannerAt(now); n.key != 0 {
 			v.panel(404, 29, 428, 62, 24)
@@ -199,7 +203,7 @@ func (v *View) header(m Model, now time.Time) {
 func (v *View) ambient(m Model) {
 	n, k := m.Demo.pending("")
 	a, _ := lookup(n.source)
-	dy := choose(m.Portrait, 454, 0)
+	dy := choose(m.Portrait, 352, 0)
 	v.panel(choose(m.Portrait, 44, 61), 405+dy, choose(m.Portrait, 340, 374), 89, 31)
 	v.mark(99, 449+dy, a.icon, violet)
 	v.text(choose(m.Portrait, 220, 241), 433+dy, 19, ink, 224, true, n.title)

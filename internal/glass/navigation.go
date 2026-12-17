@@ -106,12 +106,11 @@ func (m *Model) applicationAction(a string) (string, bool) {
 		}
 		switch a {
 		case "More apps":
-			if (m.Launcher+1)*12 < len(m.tiles()) {
-				m.Launcher++
-			}
+			total := len(m.tiles())
+			m.Launcher = launcherPage(launcherPage(m.Launcher, total)+1, total)
 			return "", true
 		case "Earlier apps":
-			m.Launcher = max(0, m.Launcher-1)
+			m.Launcher = max(0, launcherPage(m.Launcher, len(m.tiles()))-1)
 			return "", true
 		}
 	}
@@ -122,7 +121,7 @@ func (m *Model) applicationAction(a string) (string, bool) {
 		return "", true
 	}
 	for _, app := range applications {
-		if (m.Page == "Apps" || m.Page == "" && (a == "media" || a == "house")) && a == app.id && app.available(*m) {
+		if (m.Page == "Apps" || m.Page == "" && slices.Contains(favoritesApps, a)) && a == app.id && app.available(*m) {
 			if dailyPage(a) {
 				m.showDay(a)
 			} else {
@@ -368,15 +367,15 @@ func (m Model) tiles() []tile {
 	}
 	// Stable groups keep configured favorites first and disabled entries last.
 	group := func(t tile) int {
-		if !t.enabled {
+		if t.quiet() {
 			return 4
 		}
 		switch t.id {
 		case "Settings", "admin", "diagnostics":
 			return 3
-		case "house", "cameras", "lights", "climate", "intercom", "litter", "laundry", "delivery":
+		case "house", "lights", "climate", "litter", "laundry", "delivery":
 			return 1
-		case "weather", "clock", "timers", "alarms", "everyday", "calendar", "recipes":
+		case "media", "weather", "intercom", "cameras":
 			return 0
 		}
 		return 2
@@ -387,7 +386,7 @@ func (m Model) tiles() []tile {
 			continue
 		}
 		for i, a := range items {
-			if a.id == id && a.enabled {
+			if a.id == id && !a.quiet() {
 				copy(items[1:i+1], items[:i])
 				items[0] = a
 				break

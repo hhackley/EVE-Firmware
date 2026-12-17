@@ -70,36 +70,35 @@ func (c canvas) sky(x, y, s int, name string) {
 		}
 	}
 }
-func (v *View) dailyHome(m Model) {
-	d := m.Day
-	c := d.Weather
-	x, y := choose(m.Portrait, 214, 244), choose(m.Portrait, 911, 449)
-	v.sky(x-125, y, 1, c.Title)
-	v.text(x+24, y-16, 24, ink, 218, true, fallback(c.Temperature, "Weather"))
-	v.text(x+24, y+19, 18, ink, 235, false, fallback(c.State, fallback(c.Title, "Unavailable")))
-	v.hit(x-170, y-42, 340, 84, "weather")
-	y = choose(m.Portrait, 820, 190)
-	if d.Count > 0 {
-		t := d.Times[0]
-		v.dial(x-125, y, accent, true)
-		v.text(x+25, y, 21, ink, 260, true, choose(t.Paused, "Paused  ", fallback(t.Name, "Timer")+"  ")+duration(t.Seconds))
-		v.hit(x-170, y-32, 340, 64, "timers")
-	} else if d.Upcoming != "" {
-		v.mark(x-125, y, "bell", accent)
-		v.text(x+25, y, 21, ink, 260, true, "Alarm   "+d.Upcoming)
-		v.hit(x-170, y-32, 340, 64, "alarms")
+
+// Give the larger Home weather glyph the same directional light as the icon wells.
+func (c canvas) homeSky(x, y, size int, title string) {
+	if title == "" || title == "unknown" || title == "unavailable" {
+		c.well(rect(x-35, y-35, 60, 60), 30, 0xdde4ff, 0xacbaec)
+		c.well(rect(x-57, y-11, 114, 45), 22, 0xeef1ff, 0xa2afe3)
+		return
 	}
-	if n, _ := m.Tools.Inbox.pending(""); n.key != 0 && !n.acknowledged && !n.viewed && m.Phase == "" && n.kind == urgent {
-		if m.Portrait {
-			v.box(222, 24, 320, 62, 24, frost, .98, false)
-			v.text(382, 55, 18, red, 298, true, n.title)
-			v.hit(222, 24, 320, 62, "Notifications")
-			return
-		}
-		v.panel(394, 29, 434, 62, 24)
-		v.text(611, 60, 19, red, 398, true, n.title)
-		v.hit(394, 29, 434, 62, "Notifications")
+	if size < 2 || !strings.Contains(title, "partly") {
+		c.sky(x, y, size, title)
+		return
 	}
+	sun := 13 * size
+	c.well(rect(x-3*size, y-18*size, sun*2, sun*2), sun, 0xffdf89, 0xff9d41)
+	cloud := 10 * size
+	c.well(rect(x-14*size, y-10*size, cloud*2, cloud*2), cloud, white, 0xbac8fc)
+	c.well(rect(x-23*size, y-2*size, 41*size, 16*size), 8*size, 0xf8fbff, 0x9daff2)
+}
+
+func (v *View) urgentHome(m Model, title string) {
+	if m.Portrait {
+		v.box(222, 24, 320, 62, 24, frost, .98, false)
+		v.text(382, 55, 18, red, 298, true, title)
+		v.hit(222, 24, 320, 62, "Notifications")
+		return
+	}
+	v.panel(394, 29, 434, 62, 24)
+	v.text(611, 60, 19, red, 398, true, title)
+	v.hit(394, 29, 434, 62, "Notifications")
 }
 func fallback(s, def string) string {
 	if s == "" {
@@ -136,7 +135,7 @@ func (v *View) dayView(m Model, now time.Time) *View {
 		base.Day = &d
 		base.Reduced = true
 		if !m.Portrait || dailyPage(base.Page) || base.Page == "Apps" || base.Page == "intercom" {
-			v.Draw(base, now)
+			v.drawLevel(base, now, 0) // Nested draw already owns the pilot painter.
 		}
 		v.previous = m
 		v.targets = v.targets[:0]
