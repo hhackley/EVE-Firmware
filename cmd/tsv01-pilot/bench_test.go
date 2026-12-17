@@ -30,3 +30,37 @@ func BenchmarkRouteDraw(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkPilotOrbCPU(b *testing.B) {
+	sh := shell.New()
+	openGlass(sh)
+	m := sh.Top().(*page).model
+	t := time.Now()
+	glass.Render(m, t)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		if m.PilotOrbFrame(t.Add(time.Duration(i)*time.Second/30)) == nil {
+			b.Fatal("missing orb")
+		}
+	}
+}
+
+func BenchmarkPilotOrbBatch(b *testing.B) {
+	sh := shell.New()
+	openGlass(sh)
+	p := sh.Top().(*page)
+	t := time.Now()
+	glass.Render(p.model, t)
+	p.orb = p.model.PilotOrbAtlas(t)
+	s := submission{Sink: &sink{}, sh: sh}
+	q, r := make([]float32, 36), make([]uint32, 40)
+	s.compose(p, t, q, r)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		if _, _, e := s.compose(p, t.Add(time.Duration(i)*time.Second/30), q, r); e != nil {
+			b.Fatal(e)
+		}
+	}
+}

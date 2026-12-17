@@ -83,7 +83,19 @@ func (c canvas) box(x, y, w, h, r, fill int, alpha float64, glass bool) {
 		if pilotBuild && w >= 256 && j&31 == 0 && interrupted() {
 			return
 		}
+		// On straight horizontal spans the distance, tint and shadow
+		// are constant. Leave the curved ends to the original shader.
+		inset := max(r, min(j, h-1-j))
+		if !glass {
+			inset = r
+		}
+		span := pilotBuild && fill != violet && w-2*inset >= 16 && x >= 0 && x+w <= c.Rect.Dx() && y+j >= 0 && y+j < c.Rect.Dy() && c.Rect.Min.X == 0 && c.Rect.Min.Y == 0
 		for i := -pad; i < w+pad; i++ {
+			if span && i == inset {
+				c.pilotSpan(x, y+j, w, h, j, inset, fill, alpha, glass)
+				i = w - inset - 1
+				continue
+			}
 			u, v := float64(i)+.5, float64(j)+.5
 			dx, dy := math.Abs(u-float64(w)/2)-float64(w)/2+float64(r), math.Abs(v-float64(h)/2)-float64(h)/2+float64(r)
 			d := math.Sqrt(sq(max(dx, 0))+sq(max(dy, 0))) + min(max(dx, dy), 0) - float64(r)

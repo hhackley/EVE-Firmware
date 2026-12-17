@@ -21,23 +21,29 @@ import (
 )
 
 type sink struct {
-	frames           chan bool
-	uploaded         bool
-	uploads          atomic.Int32
-	highlight, blend atomic.Bool
+	frames                    chan bool
+	uploaded                  bool
+	uploads, patches, atlases atomic.Int32
+	highlight, blend          atomic.Bool
 }
 
 func (*sink) Program(int, string, string) error { return nil }
-func (s *sink) Texture(_ uint32, w, h, _, _, _, _ int, _ []byte) error {
+func (s *sink) Texture(id uint32, w, h, _, _, _, _ int, _ []byte) error {
+	if id == orbTexture {
+		s.atlases.Add(1)
+	}
 	if w == 1280 && h == 800 {
 		s.uploaded = true
 		s.uploads.Add(1)
 	}
 	return nil
 }
-func (s *sink) Frame(_ int, _ [4]float32, q []float32, _ []uint32) (uint32, uint32, error) {
+func (s *sink) Frame(_ int, _ [4]float32, q []float32, runs []uint32) (uint32, uint32, error) {
+	if len(runs) >= 40 && runs[len(runs)-40] == orbSlot {
+		s.patches.Add(1)
+	}
 	for len(q) >= 36 {
-		if q[0] == 994 && q[1] == 610 && q[8] > 0 && q[8] < 0.2 {
+		if q[0] == 1102 && q[1] == 610 && q[8] > 0 && q[8] < 0.2 {
 			s.highlight.Store(true)
 		}
 		if q[0] == 0 && q[18] == 1280 && q[8] > 0 && q[8] < 1 {
@@ -60,7 +66,7 @@ func TestOfflineDrawer(t *testing.T) {
 	defer stop()
 	w := gg.SimpleWindow("EVE", 1280, 800, sh, func(w *gg.Window) { w.SetView(home(sh, stop)) })
 	s := &sink{frames: make(chan bool, 32)}
-	r, err := backend.New(&submission{Sink: s, sh: sh}, w)
+	r, err := newRenderer(&submission{Sink: s, sh: sh}, w)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,6 +91,13 @@ func TestOfflineDrawer(t *testing.T) {
 	r.Touch(backend.Began, 1, 590, 740)
 	r.Touch(backend.Ended, 1, 590, 740)
 	wait(true)
+	// Exercise the actual clock and surface runs without full-page uploads.
+	for s.patches.Load() < 3 {
+		wait(true)
+	}
+	if (!cpuOrb && s.atlases.Load() != 1) || (cpuOrb && s.atlases.Load() < 3) || s.uploads.Load() != 1 {
+		t.Fatal("unexpected texture uploads")
+	}
 	var width atomic.Int32
 	width.Store(1280)
 	send := contacts(sh, w, r, &width)
@@ -106,14 +119,14 @@ func TestOfflineDrawer(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("idle preparation blocked")
 	}
-	send(touch.Contact{ID: 1, Phase: touch.Down, X: 1075, Y: 682})
+	send(touch.Contact{ID: 1, Phase: touch.Down, X: 1172, Y: 682})
 	for !s.highlight.Load() {
 		wait(true)
 	}
 	if s.uploads.Load() != 1 {
 		t.Fatal("highlight re-uploaded Glass")
 	}
-	send(touch.Contact{ID: 1, Phase: touch.Up, X: 1075, Y: 682})
+	send(touch.Contact{ID: 1, Phase: touch.Up, X: 1172, Y: 682})
 	checked := make(chan bool, 1)
 	for {
 		select {

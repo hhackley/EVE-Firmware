@@ -84,7 +84,7 @@ func (v *View) primaryClock(m Model, now time.Time, x, y int) {
 	if m.Day != nil {
 		clock, date = m.localTime(now)
 	}
-	if pilotBuild && m.Day == nil && m.Bulletins.Health == "" {
+	if pilotBuild && (m.Day == nil || m.Demo.Enabled) && m.Bulletins.Health == "" {
 		v.captureClock(x, y)
 	}
 	if m.Page == "" {
@@ -196,15 +196,15 @@ func (v *View) homeWeather(m Model) {
 			c = d.Weather
 			v.hit(r.Min.X, r.Min.Y, r.Dx(), r.Dy(), "weather")
 		}
-		v.box(r.Min.X, r.Min.Y, r.Dx(), r.Dy(), 44, 0x909df5, .32, true)
+		v.box(r.Min.X, r.Min.Y, r.Dx(), r.Dy(), 44, weatherWash(weatherField(c.Title)), .26, true)
 		x, y := r.Min.X+32, r.Min.Y+60
 		v.homeSky(r.Max.X-82, y+18, 3, c.Title)
 		title := fallback(c.Title, "Unavailable")
 		if title[0] >= 'a' && title[0] <= 'z' {
 			title = strings.ToUpper(title[:1]) + title[1:]
 		}
-		v.aligned(x, y, 66, homeInk, 161, false, fallback(c.Temperature, "Weather"), true)
-		v.aligned(x, y+57, 24, homeInk, 159, false, fallback(c.State, title), true)
+		v.aligned(x, y, 66, ink, 161, false, fallback(c.Temperature, "Weather"), true)
+		v.aligned(x, y+57, 24, ink, 159, false, fallback(c.State, title), true)
 		detail := ""
 		if c.Feels != "" {
 			detail = "Feels like " + c.Feels

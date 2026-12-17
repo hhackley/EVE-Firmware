@@ -9,7 +9,6 @@ import (
 	"time"
 
 	gg "github.com/go-gui-org/go-gui/gui"
-	"github.com/ygelfand/LANovo/internal/glass"
 	"github.com/ygelfand/LANovo/internal/house"
 	backend "github.com/ygelfand/libcountertop/pkg/display/gogui"
 	"github.com/ygelfand/libcountertop/pkg/display/shell"
@@ -28,7 +27,7 @@ func (p *page) advance() {
 	p.pending.Store(m.House.Result == house.Pending || m.House.Result == house.Accepted)
 }
 
-const duration = 180 * time.Millisecond
+const duration = 96 * time.Millisecond
 
 func (p *page) cancelFade() {
 	if p.timer != nil {
@@ -44,7 +43,11 @@ func (p *page) build(w *gg.Window) gg.View {
 	p.model.Portrait = height > width
 	start := time.Now()
 	wall := p.wall()
+	prev := p.current
 	f, hit := p.resolve(w, width, height, wall)
+	if f != prev {
+		p.stopOrb()
+	}
 	if f == nil {
 		return gg.Column(gg.ContainerCfg{Sizing: gg.FillFill, Color: gg.CurrentTheme().Cfg.ColorPanel})
 	}
@@ -66,6 +69,7 @@ func (p *page) build(w *gg.Window) gg.View {
 			}
 		}
 		p.action = ""
+		p.pressed = image.Rectangle{}
 		if old != nil && old.width == width && old.height == height && old.model.Page != p.model.Page &&
 			hit && p.transitionStep() != 0 {
 			p.step = p.transitionStep()
@@ -108,7 +112,15 @@ func (p *page) build(w *gg.Window) gg.View {
 			}
 		}
 	}
-	if r := p.pressed; p.action != "" && !r.Empty() {
+	if p.lastInput.IsZero() {
+		p.lastInput = now
+	}
+	p.window = w
+	if p.navReady && !p.flash && !p.holding {
+		p.pressed = image.Rectangle{}
+	}
+	p.scheduleOrb(w, now)
+	if r := p.pressed; (p.action != "" || p.flash || !p.navReady) && !r.Empty() {
 		radius := float32(18)
 		if f.model.Page == "" || f.model.Page == "Apps" {
 			radius = min(36, float32(min(r.Dx(), r.Dy()))/2) * min(sx, sy)
@@ -129,12 +141,13 @@ func (p *page) build(w *gg.Window) gg.View {
 			}
 			pt := point(e)
 			p.action = v.Tap(pt.X, pt.Y)
+			p.pressed = v.ButtonBounds(pt)
+			p.flash = p.action != "" && !p.pressed.Empty()
 			if profile {
 				if down := p.down.Swap(nil); down != nil {
 					p.feedback = *down
 				}
 			}
-			p.pressed = v.ButtonBounds(pt)
 			e.Consume()
 			w.InvalidateLayout()
 		},
@@ -145,7 +158,9 @@ func (p *page) build(w *gg.Window) gg.View {
 			action := p.action
 			p.action = ""
 			if action != "" && !p.returning.Load() && f == p.current && v.Tap(pt.X, pt.Y) == action && p.accept(f, action) {
-				p.feedback = time.Time{}
+				if !p.flash {
+					p.feedback = time.Time{}
+				}
 				begin := time.Now()
 				if profile {
 					if !p.release.IsZero() {
@@ -156,9 +171,11 @@ func (p *page) build(w *gg.Window) gg.View {
 						p.release = *up
 					}
 				}
-				p.cancelWork("input")
 				p.apply(action)
 				p.advance()
+				if p.job != nil && p.job.frameKey != keyFor(p.model, width, height, p.wall()) {
+					p.cancelWork("input")
+				}
 				if profile {
 					log.Printf("input apply_us=%d", time.Since(begin).Microseconds())
 				}
@@ -171,13 +188,14 @@ func (p *page) build(w *gg.Window) gg.View {
 // Frame reports helper acknowledgement only. There is no scanout fence.
 type submission struct {
 	backend.Sink
-	sh *shell.Shell
+	sh    *shell.Shell
+	batch orbBatch
 }
 
 func (s *submission) Texture(id uint32, w, h, x, y, rw, rh int, pix []byte) error {
 	start := time.Now()
 	err := s.Sink.Texture(id, w, h, x, y, rw, rh, pix)
-	if profile && len(pix) >= glass.W*glass.H*4 {
+	if profile && len(pix) >= 128*1024 {
 		log.Printf("texture bytes=%d ipc_us=%d ok=%t", len(pix), time.Since(start).Microseconds(), err == nil)
 	}
 	return err
@@ -185,8 +203,26 @@ func (s *submission) Texture(id uint32, w, h, x, y, rw, rh int, pix []byte) erro
 
 func (s *submission) Frame(rot int, c [4]float32, q []float32, r []uint32) (uint32, uint32, error) {
 	start := time.Now()
+	p, _ := s.sh.Top().(*page)
+	animated := p != nil && p.orb != nil && p.orbActive(start)
+	if animated {
+		var err error
+		q, r, err = s.compose(p, start, q, r)
+		if err != nil {
+			return 0, 0, err
+		}
+	}
 	a, b, err := s.Sink.Frame(rot, c, q, r)
 	end := time.Now()
+	if p != nil && p.flash {
+		p.flash = false
+		if !p.holding {
+			// Down and up were coalesced. Submit the highlight before resolving.
+			p.window.QueueCommand(func(w *gg.Window) { w.InvalidateLayout() })
+		} else {
+			p.preparePressed()
+		}
+	}
 	if p, ok := s.sh.Top().(*page); ok {
 		if err == nil && end.Sub(start) < time.Second/60 {
 			p.fastFrames = min(3, p.fastFrames+1)
@@ -195,9 +231,17 @@ func (s *submission) Frame(rot int, c [4]float32, q []float32, r []uint32) (uint
 		}
 	}
 	if profile && err == nil {
-		log.Printf("submitted frame_ipc_us=%d helper_submit_us=%d helper_finish_us=%d", end.Sub(start).Microseconds(), a, b)
+		if animated {
+			s.batch.sample(end, p.interval())
+		} else {
+			s.batch.last = time.Time{}
+			s.batch.count, s.batch.late, s.batch.worst, s.batch.total = 0, 0, 0, 0
+		}
+		if !animated || s.batch.count == 0 {
+			log.Printf("submitted frame_ipc_us=%d helper_submit_us=%d helper_finish_us=%d", end.Sub(start).Microseconds(), a, b)
+		}
 		if p, ok := s.sh.Top().(*page); ok {
-			if !p.feedback.IsZero() && p.action != "" && !p.pressed.Empty() {
+			if !p.feedback.IsZero() && !p.pressed.Empty() {
 				log.Printf("down_to_highlight_submit_us=%d route=%q key=%d preparing=%t", end.Sub(p.feedback).Microseconds(), p.current.route(), p.current.id, p.job != nil)
 				p.feedback = time.Time{}
 			}
@@ -214,7 +258,7 @@ func (p *page) transitionStep() time.Duration {
 	if p.model.Reduced || (p.model.FPS != 15 && p.model.FPS != 30) {
 		return 0
 	}
-	if p.fastFrames >= 3 {
+	if p.fastFrames >= 3 && p.model.FPS == 30 {
 		return time.Second / 30
 	}
 	return time.Second / 15

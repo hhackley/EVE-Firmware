@@ -64,9 +64,13 @@ func weatherField(title string) fieldID {
 
 // Only a built-in palette and empty glass plates enter the public cache.
 func (v *View) weatherBackground(a Conditions, forecast bool) {
+	key := layerKey{layout: choose(forecast, forecastShell, weatherShell), portrait: v.Rect.Dx() == H, field: weatherField(a.Title)}
+	if pilotBuild && v.pilotLayer(key) {
+		return
+	}
 	layers.Lock()
 	defer layers.Unlock()
-	src := layers.load(layerKey{layout: choose(forecast, forecastShell, weatherShell), portrait: v.Rect.Dx() == H, field: weatherField(a.Title)})
+	src := layers.load(key)
 	copy(v.Pix, src.Pix)
 }
 
@@ -79,17 +83,38 @@ func weatherRects(p bool) weatherLayout {
 	return weatherLayout{rect(36, 124, 610, 304), rect(666, 124, 578, 304), rect(36, 448, 1208, 316)}
 }
 
+// Keep the upper wash and the Home weather plate in the same palette.
+// The lower glass stays light enough for dark forecast labels.
+func weatherWash(field fieldID) int {
+	switch field {
+	case sky:
+		return 0x5175e8
+	case clouds:
+		return 0x738bbd
+	case rain:
+		return 0x506ea6
+	case snow:
+		return 0x90bcde
+	case storm:
+		return 0x655f9c
+	case night:
+		return 0x494e94
+	}
+	return 0x8592bc
+}
+
 func (c canvas) weatherBase(field fieldID, forecast bool) {
 	p := c.Rect.Dx() == H
 	// Cool the daypart wash and keep the lightest glass near the bottom.
+	top := col(weatherWash(field))
 	for y := range c.Rect.Dy() {
 		if pilotBuild && y%32 == 0 && interrupted() {
 			return
 		}
 		t := float64(y) / float64(c.Rect.Dy())
-		shade := col(0x577eee).mix(col(0xb7adff), t)
+		shade := top.mix(col(0xb7adff), t*t)
 		for x := range c.Rect.Dx() {
-			c.blend(x, y, shade, .61-.17*t)
+			c.blend(x, y, shade, .67-.29*t)
 		}
 	}
 	if forecast {

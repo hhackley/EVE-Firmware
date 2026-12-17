@@ -9,8 +9,6 @@ import (
 func timePage(page string) bool { return page == "clock" || page == "alarms" || page == "timers" }
 
 func (v *View) timeBackground(m Model) {
-	layers.Lock()
-	defer layers.Unlock()
 	layout := timeShell
 	if m.Page == "clock" && m.Nav.route() == "" {
 		layout = clockShell
@@ -19,7 +17,13 @@ func (v *View) timeBackground(m Model) {
 	if m.Page == "timers" && m.Nav.route() == "" {
 		rows = min(4, max(0, m.Day.Count-m.Nav.Offset))
 	}
-	src := layers.load(layerKey{layout: layout, portrait: m.Portrait, field: dusk, cards: rows})
+	key := layerKey{layout: layout, portrait: m.Portrait, field: dusk, cards: rows}
+	if pilotBuild && v.pilotLayer(key) {
+		return
+	}
+	layers.Lock()
+	defer layers.Unlock()
+	src := layers.load(key)
 	copy(v.Pix, src.Pix)
 }
 

@@ -13,19 +13,20 @@ import (
 )
 
 func TestPilotPixels(t *testing.T) {
-	// P3F fixture digests, landscape followed by portrait.
-	want := []string{"24b9569c98133e8a31e23b66edf0d3c2add0264d309d074e19435f0c655d3171",
-		"75f371ef86da88e239e19cc244ffd62f8dc784b86d392c5246807d0cde28c9ae",
+	// P3F visual review fixture digests, landscape followed by portrait.
+	want := []string{"7037cdfa60dbc76632a47330cc9ee2806b5287f29c380587d204f5b8ededddc5",
+		"944ec43d58fc934bc098e1d184dbc14537e552b9ded3f6cd70078fbf30d40e0e",
 		"5f8a7da7739c96d7c3518cb8b7b3c3b6ec74206c710c693f5b46bf55dbdb6450",
 		"812cb290581b583555f39fd352c558bbf4caceaf4174d659834b75f116a53fb7",
-		"9adfce1614d617815511006e3a0b22a591989b91dfc99d4447e0364d17044a20",
-		"de61705163d5ec512764d3c32e669de04c2c74d8a9e4adc6b4a52f264b9c7692",
+		"5859167f77169c2339e618ab65f943eba83e46ccb25cc989c650b1ffb99e5a9b",
+		"e753c9be4cf128ba4390aa5bbc578e1c9da887a609e54f528faf2e3f9e34bb04",
 		"ff681754f7586e37f1659910d4a5967d133873f2a835f9aaadea0240fd08c868",
 		"5439f8b1865681a59de5e302e7b13faf13fefec7131a3638873a7490baccd2e8",
 	}
 	sh := shell.New()
 	openGlass(sh)
 	m := sh.Top().(*page).model
+	m.Day = nil // Keep the original no-daily-data fixture for this regression.
 	now := time.Date(2026, 12, 15, 13, 24, 0, 0, time.UTC)
 	m.Demo = glass.Fixtures(now, 0)
 	for _, m.Portrait = range []bool{false, true} {

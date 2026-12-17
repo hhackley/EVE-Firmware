@@ -191,27 +191,29 @@ func (v *View) primary(m Model, now time.Time, level float64) *View {
 		}
 		v.field = key.field
 	}
-	layers.Lock()
-	src := layers.load(key)
-	if !tick {
-		copy(v.Pix, src.Pix)
-	}
-	if m.FrameActive() {
-		r := AnimationBounds(p)
-		if status == "Success" {
-			x, y := orbCenter(p)
-			r = rect(x-112, y-112, 224, 224)
-		} else {
-			src = layers.base
+	if !pilotBuild || key.layout != launcherShell || m.FrameActive() || !v.pilotLayer(key) {
+		layers.Lock()
+		src := layers.load(key)
+		if !tick {
+			copy(v.Pix, src.Pix)
 		}
-		for y := r.Min.Y; y < r.Max.Y; y++ {
-			pad := max(0, 124-y)
-			at := v.PixOffset(r.Min.X+pad, y)
-			end := at + 4*(r.Dx()-2*pad)
-			copy(v.Pix[at:end], src.Pix[at:end])
+		if m.FrameActive() {
+			r := AnimationBounds(p)
+			if status == "Success" {
+				x, y := orbCenter(p)
+				r = rect(x-112, y-112, 224, 224)
+			} else {
+				src = layers.base
+			}
+			for y := r.Min.Y; y < r.Max.Y; y++ {
+				pad := max(0, 124-y)
+				at := v.PixOffset(r.Min.X+pad, y)
+				end := at + 4*(r.Dx()-2*pad)
+				copy(v.Pix[at:end], src.Pix[at:end])
+			}
 		}
+		layers.Unlock()
 	}
-	layers.Unlock()
 	if tick {
 		v.activity(status, m, now, level)
 		return v

@@ -3,6 +3,7 @@
 package glass
 
 import (
+	_ "embed"
 	"image"
 	"image/draw"
 	"runtime"
@@ -67,6 +68,9 @@ func PilotDraw(m Model, now time.Time, previous *View, cancel *atomic.Bool, time
 		r := v.clockBase.Rect
 		draw.Draw(v.RGBA, r, v.clockBase, r.Min, draw.Src)
 		clock, date := clockText(m.Management.Config, now)
+		if m.Day != nil {
+			clock, date = m.localTime(now)
+		}
 		if m.Page == "" {
 			v.homeClock(r.Min.X+208, r.Min.Y+48, clock, date)
 		} else {
@@ -92,8 +96,17 @@ func (m Model) PilotTime(now time.Time) (field uint8, minute int64) {
 	if m.Page == "Settings" && m.Prefs.Enabled {
 		return 0, 0
 	}
-	if m.Day == nil && m.Management.Config.Zone == "" && m.Demo.count == 0 && !m.FrameActive() && m.Bulletins.Health == "" {
+	if (m.Day == nil || m.Demo.Enabled) && m.Management.Config.Zone == "" && m.Demo.count == 0 && !m.FrameActive() && m.Bulletins.Health == "" {
 		switch m.Page {
+		case "weather":
+			// Only the local date affects today’s high/low on the synthetic overview.
+			if m.Day != nil && !m.Day.Connected && m.Nav.Depth == 0 && !m.alerting() {
+				return 0, int64(now.Year()*1000 + now.YearDay())
+			}
+		case "alarms", "timers", "house":
+			if m.Nav.Depth == 0 && m.Day != nil && !m.Day.Connected && !m.alerting() {
+				return 0, 0
+			}
 		case "Apps":
 			return uint8(homeField(m, now)), 0
 		case "", "Conversation":
@@ -105,22 +118,35 @@ func (m Model) PilotTime(now time.Time) (field uint8, minute int64) {
 
 // Only the public field and fixed primary geometry are under this orb.
 // Called under layers.Lock, never retains a model or page contents.
+type orbTexture struct {
+	key   layerKey
+	atlas *image.RGBA
+}
+
+// Publish a complete immutable texture independently of the page painter.
+var publishedOrb atomic.Pointer[orbTexture]
 var orbPatch struct {
-	key    layerKey
-	pixels *image.RGBA
+	key         layerKey
+	pixels, sky *image.RGBA
 }
 
 func (c canvas) pilotOrb(k layerKey, x, y int) {
+	// Shortcuts and the Conversation rail are outside this patch.
+	k.cards = 0
 	r := rect(x-194, y-194, 389, 389)
 	if orbPatch.pixels != nil && orbPatch.key == k {
 		draw.Draw(c.RGBA, r, orbPatch.pixels, r.Min, draw.Src)
 		return
 	}
+	bounds := AnimationBounds(k.portrait)
+	sky := image.NewRGBA(bounds)
+	draw.Draw(sky, bounds, c.RGBA, bounds.Min, draw.Src)
 	c.orb(x, y, 194)
 	if interrupted() {
 		return
 	}
-	orbPatch.key = k
+	orbPatch.key, orbPatch.sky = k, sky
+	publishedOrb.Store(&orbTexture{k, pilotAtlas(sky, k.portrait)})
 	orbPatch.pixels = image.NewRGBA(r)
 	draw.Draw(orbPatch.pixels, r, c.RGBA, r.Min, draw.Src)
 }
@@ -152,4 +178,106 @@ func (c canvas) pilotField(id fieldID) {
 			row = row[4:]
 		}
 	}
+}
+
+// PilotOrbFrame paints just the offline ornament. Only the geometry gets
+// the idle pulse. The actual mute symbol, model and hit map stay unchanged.
+func (m Model) PilotOrbFrame(now time.Time) *image.RGBA {
+	if !m.Muted || m.Voice || m.Reduced || m.alerting() || m.Line.busy() || m.Nav.Result != "" ||
+		(m.Page != "" && m.Page != "Conversation") || m.bannerAt(now).key != 0 || m.bulletinTitle(now) != "" {
+		return nil
+	}
+	// Skip a tick rather than waiting for a page being prepared.
+	if !painter.TryLock() {
+		return nil
+	}
+	defer painter.Unlock()
+	if orbPatch.sky == nil || orbPatch.key.portrait != m.Portrait || orbPatch.key.field != homeField(m, now) {
+		return nil
+	}
+	r := orbPatch.sky.Rect
+	v := View{canvas: canvas{image.NewRGBA(r)}}
+	copy(v.Pix, orbPatch.sky.Pix)
+	motion := Model{Portrait: m.Portrait, Known: true, Voice: true}
+	motion.Management.Config.Indicator = "pulse"
+	v.activity(m.Status(), motion, now, 0)
+	return v.RGBA
+}
+
+// One immutable texture for the existing ES3 surface. Four 389px cells
+// contain the three premultiplied shells and the clean background.
+// The last strip holds the exact muted icon over transparent black.
+func pilotAtlas(sky *image.RGBA, portrait bool) *image.RGBA {
+	const n = shellSide
+	a := image.NewRGBA(image.Rect(0, 0, 2*n, 2*n+128))
+	for k := range shells {
+		for y := range n {
+			at := a.PixOffset(k%2*n, k/2*n+y)
+			for _, v := range shells[k][y*n : (y+1)*n] {
+				p := a.Pix[at : at+4]
+				p[0], p[1], p[2], p[3] = byte(v), byte(v>>16), byte(v>>32), byte(v>>48)
+				at += 4
+			}
+		}
+	}
+	draw.Draw(a, sky.Rect.Sub(sky.Rect.Min).Add(image.Pt(n, n)), sky, sky.Rect.Min, draw.Src)
+	// Recover antialiased coverage by rendering the original icon twice.
+	x, y := orbCenter(portrait)
+	mask := func(bg image.Image) *image.RGBA {
+		r := rect(x-64, y-64, 128, 128)
+		v := View{canvas: canvas{image.NewRGBA(r)}}
+		draw.Draw(v.RGBA, r, bg, image.Point{}, draw.Src)
+		v.activity("Microphone muted", Model{Portrait: portrait, Muted: true}, time.Time{}, 0)
+		return v.RGBA
+	}
+	dark, light := mask(image.Black), mask(image.White)
+	for i := 0; i < len(dark.Pix); i += 4 {
+		dark.Pix[i+3] = 255 - (light.Pix[i] - dark.Pix[i])
+	}
+	draw.Draw(a, rect(0, 2*n, 128, 128), dark, dark.Rect.Min, draw.Src)
+	return a
+}
+
+// PilotOrbAtlas never waits for a foreground or speculative draw.
+func (m Model) PilotOrbAtlas(now time.Time) *image.RGBA {
+	if !m.Muted || m.Voice || m.Reduced || m.alerting() || m.Line.busy() || m.Nav.Result != "" ||
+		(m.Page != "" && m.Page != "Conversation") || m.bannerAt(now).key != 0 || m.bulletinTitle(now) != "" {
+		return nil
+	}
+	a := publishedOrb.Load()
+	if a == nil || a.key.portrait != m.Portrait || a.key.field != homeField(m, now) {
+		return nil
+	}
+	return a.atlas
+}
+
+func PilotOrbPhase(now time.Time) (float32, float32) {
+	phase := orbPhase(now)
+	return float32(phase), float32(orbLift(phase))
+}
+
+// Read-only, tightly packed RGBA crops for the static Launcher crest.
+// TestPilotCrest compares all eight crops with the renderer.
+//
+//go:embed pilot_crest.rgba
+var pilotCrests []byte
+
+func (c canvas) pilotCrest(k layerKey, x, y, r int) bool {
+	offset := 0
+	if k.portrait {
+		offset = 4 * 309 * 309 * 4
+	}
+	row := (2*r + 1) * 4
+	for _, field := range [...]fieldID{dawn, daylight, dusk, night} {
+		if field == k.field {
+			for j := y - r; j <= y+r; j++ {
+				at := c.PixOffset(x-r, j)
+				copy(c.Pix[at:at+row], pilotCrests[offset:offset+row])
+				offset += row
+			}
+			return true
+		}
+		offset += row * (2*r + 1)
+	}
+	return false
 }

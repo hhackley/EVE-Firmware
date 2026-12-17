@@ -47,6 +47,11 @@ type page struct {
 	job           *request
 	serial, fresh uint64
 	holding, low  bool
+	orb           *image.RGBA
+	orbTimer      *time.Timer
+	deadline      time.Time
+	flash         bool
+	window        *gg.Window
 	lastInput     time.Time
 	fastFrames    int
 	step          time.Duration
@@ -75,9 +80,12 @@ func openGlass(sh *shell.Shell) {
 	m := &p.model
 	m.Management.State = terminal.Disabled
 	m.FPS = 15 // Balanced for the offline pilot.
+	m.Reduced = os.Getenv("EVE_PILOT_REDUCED") == "1"
 	m.Muted = true
 	m.Viewer.Blocked = true
-	m.Demo = glass.Fixtures(time.Now(), 0)
+	now := time.Now()
+	m.Demo = glass.Fixtures(now, 0)
+	m.ObserveDay(pilotDay(now), now)
 	m.Admin.Enabled = true
 	m.Admin.Everyday = glass.EverydayFixture()
 	m.Prefs.Enabled = true
@@ -203,7 +211,7 @@ func run(parent context.Context) error {
 	gg.SetTheme(appearance.Look(settings.Style, settings.Theme, b.UISize, settings.Font, settings.Custom))
 	vw, vh := d.Size()
 	w := gg.SimpleWindow("EVE", vw, vh, sh, func(w *gg.Window) { w.SetView(home(sh, stop)) })
-	r, err := backend.New(&submission{Sink: surface.UILayer{C: c, ID: layer}, sh: sh}, w)
+	r, err := newRenderer(&submission{Sink: surface.UILayer{C: c, ID: layer}, sh: sh}, w)
 	if err != nil {
 		return err
 	}
@@ -265,7 +273,9 @@ func run(parent context.Context) error {
 								p.advance()
 								w.InvalidateLayout()
 							} else {
-								p.warm(w, now)
+								if !p.warmed.Load() {
+									p.warm(w, now)
+								}
 							}
 						}
 					})
@@ -323,4 +333,16 @@ func main() {
 	if err := start(ctx); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// Same sample readings as eve-preview, dated relative to this session.
+func pilotDay(now time.Time) *glass.Daily {
+	d := &glass.Daily{ClockValid: true}
+	a := &d.Weather
+	*a = glass.Conditions{Title: "partly cloudy", Temperature: "68 F", Humidity: "54%", Feels: "67 F", Wind: "9 mph", Entity: "Synthetic weather", State: "Synthetic", Forecast: "Synthetic forecast"}
+	for i, row := range [][3]string{{"partly cloudy", "69", "51"}, {"sunny", "71", "55"}, {"rainy", "65", "46"}, {"cloudy", "61", "43"}, {"sunny", "61", "40"}} {
+		a.Days[i] = glass.ForecastDay{Date: now.AddDate(0, 0, i).Format("Mon 2"), Condition: row[0], High: row[1], Low: row[2]}
+		a.DayCount++
+	}
+	return d
 }

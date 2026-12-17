@@ -38,9 +38,12 @@ func (v *View) smartHome(m Model) {
 	w, h := v.Rect.Dx(), v.Rect.Dy()
 	c := m.House.Catalog
 	r := m.Nav.route()
-	layers.Lock()
-	copy(v.Pix, layers.load(layerKey{layout: smartShell, field: smartField, portrait: m.Portrait}).Pix)
-	layers.Unlock()
+	key := layerKey{layout: smartShell, field: smartField, portrait: m.Portrait}
+	if !pilotBuild || !v.pilotLayer(key) {
+		layers.Lock()
+		copy(v.Pix, layers.load(key).Pix)
+		layers.Unlock()
+	}
 	v.button(36, 32, 112, "Back", "Back")
 	v.button(w-148, 32, 112, "Home", "Home")
 	v.aligned(174, 61, 34, ink, w-340, true, "Smart Home", true)

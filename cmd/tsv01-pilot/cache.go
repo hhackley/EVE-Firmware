@@ -20,7 +20,7 @@ const (
 )
 
 var keys = [slots]string{"pilot-a", "pilot-b", "pilot-c", "pilot-d", "pilot-e", "pilot-f"}
-var destinations = []string{"Home", "Conversation", "Apps", "Settings"}
+var destinations = []string{"Home", "Apps", "Conversation", "Settings"}
 
 type frameKey struct {
 	model         glass.Model
@@ -34,6 +34,8 @@ func keyFor(m glass.Model, w, h int, t time.Time) frameKey {
 	// Generation fences events but is never painted. Launcher offset
 	// matters only on Apps. Keep the actual model untouched for actions.
 	m.Generation = 0
+	// Back routing is read from the live model, never from the pixels.
+	m.Tools.FromHome = false
 	if m.Page != "Apps" {
 		m.Launcher = 0
 	}
@@ -98,6 +100,7 @@ func (p *page) close() {
 	p.returning.Store(true)
 	p.cancelFade()
 	p.cancelWork("drawer")
+	p.stopOrb()
 	for i := range p.frames {
 		p.drop(i, "drawer")
 	}
@@ -223,6 +226,7 @@ func (p *page) prepare(w *gg.Window, k frameKey, now time.Time, idle bool) {
 	}
 	reason, base := p.reason(&k)
 	p.serial++
+	origin := keyFor(p.model, k.width, k.height, now)
 	j := &request{frameKey: k, id: p.serial, idle: idle}
 	p.job = j
 	if profile {
@@ -246,7 +250,7 @@ func (p *page) prepare(w *gg.Window, k frameKey, now time.Time, idle bool) {
 			width, height := w.WindowSize()
 			t := p.wall()
 			want := keyFor(p.model, width, height, t)
-			if v != nil && !j.cancel.Load() && (want == k || idle && !p.low && keyFor(k.model, width, height, t) == k) {
+			if v != nil && !j.cancel.Load() && (want == k || idle && !p.low && want == origin && keyFor(k.model, width, height, t) == k) {
 				f := p.store(j, v)
 				if want == k {
 					p.fresh = f.id
@@ -267,14 +271,20 @@ func (p *page) warm(w *gg.Window, t time.Time) {
 		p.warmed.Store(true)
 		return
 	}
-	if p.job != nil || p.current == nil || p.outgoing != nil || p.holding || p.pending.Load() || t.Sub(p.lastInput) < 500*time.Millisecond {
+	if (cpuOrb && p.orbTimer != nil) || p.job != nil || p.current == nil || p.outgoing != nil || p.holding || p.pending.Load() || t.Sub(p.lastInput) < 500*time.Millisecond {
 		return
 	}
 	width, height := w.WindowSize()
 	if keyFor(p.model, width, height, t) != p.current.frameKey {
 		return
 	}
-	for _, route := range destinations {
+	// Use the two spare slots only when free. Never cycle speculative
+	// entries through the LRU or evict a page the user has visited.
+	routes := destinations[:len(destinations):len(destinations)]
+	if p.count() < slots && (p.model.Page == "" || p.model.Page == "Apps") {
+		routes = append(routes, "weather", "timers")
+	}
+	for _, route := range routes {
 		m := p.model
 		if m.Page == "Settings" {
 			m.Apply("Home")
@@ -283,7 +293,7 @@ func (p *page) warm(w *gg.Window, t time.Time) {
 			continue
 		}
 		k := keyFor(m, width, height, t)
-		if k.route() == route && k.priority() && p.find(&k) == nil {
+		if k.route() == route && p.find(&k) == nil {
 			p.prepare(w, k, t, true)
 			return
 		}
@@ -296,6 +306,7 @@ func (p *page) resolve(w *gg.Window, width, height int, now time.Time) (*screen,
 	if p.current != nil && (p.current.width != width || p.current.height != height) {
 		p.cancelFade()
 		p.holding = false
+		p.flash = false
 		p.action = ""
 		p.current = nil
 		for i := range p.frames {
@@ -306,7 +317,7 @@ func (p *page) resolve(w *gg.Window, width, height int, now time.Time) (*screen,
 	if j := p.job; j != nil && j.frameKey != k && (!j.idle || f == nil || p.holding) {
 		p.cancelWork("superseded")
 	}
-	if p.holding && p.current != nil {
+	if (p.holding || p.flash) && p.current != nil {
 		return p.current, true
 	}
 	if f == nil {
@@ -318,4 +329,26 @@ func (p *page) resolve(w *gg.Window, width, height int, now time.Time) (*screen,
 	hit := f.id != p.fresh
 	p.fresh = 0
 	return f, hit
+}
+
+// Start a cold primary destination only after the pressed quad was
+// acknowledged. Never dispatch an action from the preview model.
+func (p *page) preparePressed() {
+	if p.low || p.job != nil || !p.navReady || p.current == nil {
+		return
+	}
+	switch p.action {
+	case "Home", "Apps", "Conversation", "Settings", "weather", "house", "timers", "alarms", "show/timers", "show/alarms":
+	default:
+		return
+	}
+	m := p.model
+	if m.Apply(p.action) != "" {
+		return
+	}
+	now := p.wall()
+	k := keyFor(m, p.current.width, p.current.height, now)
+	if p.find(&k) == nil {
+		p.prepare(p.window, k, now, true)
+	}
 }

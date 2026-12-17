@@ -44,7 +44,9 @@ func (c canvas) launcherBase(k layerKey) {
 	cx, cy := choose(p, 557, 640), choose(p, 220, 156)
 	// A static crest in the cached layer. No audio sampling or animation loop.
 	radius := choose(p, 142, 154)
-	c.orb(cx, cy, radius)
+	if !pilotBuild || !c.pilotCrest(k, cx, cy, radius) {
+		c.orb(cx, cy, radius)
+	}
 	span := radius * 2 / 3
 	for i := -span; i <= span; i++ {
 		u := float64(i) / float64(span)
@@ -64,7 +66,10 @@ func (c canvas) launcherBase(k layerKey) {
 	}
 	c.cardGlass(launcherStatus(p), 36)
 	for i := range k.cards + 1 {
-		c.cardGlass(launcherRect(i, k.cards+1, p), 34)
+		r := launcherRect(i, k.cards+1, p)
+		// A narrow cool shadow just below the glass lip.
+		c.box(r.Min.X+2, r.Min.Y+5, r.Dx()-4, r.Dy()-2, 33, 0x52418d, .075, false)
+		c.cardGlass(r, 34)
 	}
 	c.cardGlass(rect(w/2-choose(p, 202, 241), h-104, choose(p, 404, 482), 76), 38)
 }
@@ -97,7 +102,7 @@ func (v *View) launcherSummary(m Model) {
 			if i > 0 {
 				v.box(x-r.Dx()/6, r.Min.Y+20, 2, 62, 1, white, .62, false)
 			}
-			v.text(x, r.Min.Y+30, 18, mutedInk, 210, false, s[0])
+			v.text(x, r.Min.Y+30, 18, secondary, 210, false, s[0])
 			v.text(x, r.Min.Y+67, 23, homeInk, 210, true, s[1])
 		} else {
 			y := r.Min.Y + 38 + i*54
@@ -108,7 +113,7 @@ func (v *View) launcherSummary(m Model) {
 			if i == 2 && m.Muted {
 				v.line(r.Min.X+20, y-16, r.Min.X+52, y+16, 3, red)
 			}
-			v.aligned(r.Min.X+65, y, 18, mutedInk, 109, false, s[0], true)
+			v.aligned(r.Min.X+65, y, 18, secondary, 109, false, s[0], true)
 			v.text(r.Max.X-86, y, 19, homeInk, 145, true, s[1])
 		}
 	}
@@ -190,7 +195,7 @@ func (v *View) launcherTile(a tile, r image.Rectangle, m Model) {
 	}
 	v.text(x, r.Max.Y-choose(detail, 47, 27), choose(quiet, 20, 22), choose(quiet, mutedInk, ink), r.Dx()-12, false, a.name)
 	if detail {
-		v.text(x, r.Max.Y-20, 17, mutedInk, r.Dx()-14, false, fallback(a.status, "Unavailable"))
+		v.text(x, r.Max.Y-20, 17, secondary, r.Dx()-14, false, fallback(a.status, "Unavailable"))
 	}
 	if _, n := m.Demo.pending(a.id); n > 0 {
 		v.box(r.Max.X-43, y+12, 32, 32, 16, accent, 1, false)
