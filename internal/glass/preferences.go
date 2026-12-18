@@ -10,6 +10,7 @@ import (
 // Preferences is a comparable projection. Never put a PIN, network name,
 // credentials, raw HA response or configuration object into a frame.
 type Preferences struct {
+	VoiceTiming                                          string
 	SwitchKnown, SwitchMuted                             bool
 	Native, Speaker, AllowMic                            bool
 	Volume                                               int
@@ -106,14 +107,14 @@ func (m Model) options() []Option {
 			if !p.Speaker {
 				return []Option{row("", "Speaker", "Unavailable")}
 			}
-			return []Option{rangeRow("volume", "Master volume", p.Volume, 0, 100, 1, "%"), row("tone", "Test speaker", "Play a short tone")}
+			return []Option{rangeRow("volume", "Master volume", p.Volume, 0, 100, 1, "%"), row("tone", "Test speaker", "Play a short tone"), row("", "Voice queue / finish", fallback(p.VoiceTiming, "No turn yet"))}
 		case "Privacy":
 			return []Option{
 				row("", "Physical switch", choose(p.SwitchKnown, choose(p.SwitchMuted, "Muted", "Open"), "Unknown")),
 				row("", "Microphone input", choose(m.Known, "Detected", "Unconfirmed")),
 				row("", "Effective privacy", choose(m.Muted, "Muted", "Unmuted")),
 				flagRow("allow", "Allow when switch permits", p.AllowMic),
-				row("", "Voice processing", "Unavailable"),
+				row("wakeTrain", "Hey EVE · local", p.Wake),
 			}
 		case "Connectivity":
 			return []Option{row("", "Wi-Fi", choose(p.Wireless, "Connected", "Disconnected")), row("", "Core management", string(m.Management.State))}

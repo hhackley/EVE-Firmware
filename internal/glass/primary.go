@@ -290,6 +290,9 @@ func (v *View) drawAssistant(m Model, status string, now time.Time, level float6
 	if status == "Microphone muted" || status == "Offline" || status == "Voice unavailable" {
 		v.box(x-182, y-174, 364, 348, 174, 0xbec6dc, .76, false)
 	}
+	if m.Prefs.Native && m.Voice && !m.Muted {
+		v.hit(x-155, y-155, 310, 310, "Talk")
+	}
 	v.activity(status, m, now, level)
 }
 

@@ -1,0 +1,260 @@
+//go:build linux && tsv01_pilot && payload && eve_native && !eve_glass_primary
+
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"encoding/hex"
+	"fmt"
+	"math"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/ygelfand/LANovo/internal/hardware/buttons"
+	"github.com/ygelfand/LANovo/internal/hardware/mic"
+	"github.com/ygelfand/LANovo/internal/hardware/speaker"
+	"github.com/ygelfand/LANovo/internal/kitchen"
+	"github.com/ygelfand/LANovo/internal/terminal"
+)
+
+type conversation struct {
+	input      sync.Mutex
+	phase      atomic.Pointer[string]
+	timing     atomic.Pointer[string]
+	lastAudio  atomic.Int64
+	level      atomic.Int32
+	permission atomic.Bool
+	running    atomic.Bool
+	cancel     context.CancelFunc // UI thread only
+}
+
+func (v *conversation) set(phase string) { v.phase.Store(&phase) }
+func (v *conversation) status() string {
+	if p := v.phase.Load(); p != nil {
+		if *p == "Speaking" && time.Now().UnixMilli()-v.lastAudio.Load() > 250 {
+			return "Thinking"
+		}
+		return *p
+	}
+	return ""
+}
+func (v *conversation) stop() {
+	if v.cancel != nil {
+		v.cancel()
+	}
+}
+func (n *nativePanel) permitted() bool {
+	s, b := n.state.Load(), n.slider.Load()
+	if !n.chat.permission.Load() || !n.sound.Load() || s == nil || s.Core != terminal.Connected || !s.Known || s.Blocked || b == nil || b.muted || !b.known {
+		return false
+	}
+	muted, known := buttons.ReadMicMute()
+	return known && !muted
+}
+
+func rms(frame []int16) float64 {
+	var sum float64
+	for _, x := range frame {
+		sum += float64(x) * float64(x)
+	}
+	return math.Sqrt(sum / float64(max(1, len(frame))))
+}
+
+type utterance struct {
+	pcm         []byte
+	noise       float64
+	loud, quiet int
+	heard       bool
+}
+
+func (u *utterance) add(frame []int16, power float64) bool {
+	// 20 ms periods, 300 ms pre-roll and 720 ms trailing silence.
+	if !u.heard && len(u.pcm) >= 9600 {
+		copy(u.pcm, u.pcm[640:])
+		u.pcm = u.pcm[:len(u.pcm)-640]
+	}
+	for _, x := range frame {
+		u.pcm = binary.LittleEndian.AppendUint16(u.pcm, uint16(x))
+	}
+	if power > max(145, u.noise*3) {
+		u.loud++
+		u.quiet = 0
+		if u.loud >= 5 {
+			u.heard = true
+		}
+	} else {
+		if !u.heard {
+			u.noise = .92*u.noise + .08*power
+		}
+		u.loud = 0
+		u.quiet++
+	}
+	return (u.heard && u.quiet >= 36) || len(u.pcm) >= 640000
+}
+
+func (n *nativePanel) talk() { n.beginVoice("") }
+func (n *nativePanel) beginVoice(notice string) {
+	n.hotword.stop()
+	v := &n.chat
+	if !v.running.CompareAndSwap(false, true) {
+		v.stop()
+		return
+	}
+	ctx, cancel := context.WithTimeout(n.home.ctx, 3*time.Minute)
+	v.cancel = cancel
+	go func() {
+		defer v.running.Store(false)
+		defer cancel()
+		defer v.set("")
+		defer v.level.Store(0)
+		go func() {
+			tick := time.NewTicker(40 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-tick.C:
+					if !n.permitted() {
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+		if err := n.dialog(ctx, notice); err != nil && ctx.Err() == nil {
+			v.set("Error")
+			select {
+			case <-ctx.Done():
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}()
+}
+
+func (n *nativePanel) dialog(ctx context.Context, notice string) error {
+	v := &n.chat
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return err
+	}
+	session := hex.EncodeToString(id[:])
+	c, err := terminal.OpenHousehold(kitchen.Root, "0.0.13")
+	if err != nil {
+		return err
+	}
+	sp := speaker.Get()
+	defer sp.Drain()
+	for turn, window := 0, 8; window > 0 && turn < 6; turn++ {
+		var u utterance
+		start := time.Now()
+		if notice == "" {
+			deadline := start.Add(time.Duration(window) * time.Second)
+			v.input.Lock()
+			err := mic.Kitchen(ctx, n.permitted, func(frame []int16) bool {
+				power := rms(frame)
+				v.level.Store(int32(min(100., power/20)))
+				done := u.add(frame, power)
+				if turn > 0 && !u.heard {
+					v.set("Follow-up listening")
+				} else {
+					v.set("Listening")
+				}
+				return !done && (u.heard || time.Now().Before(deadline))
+			})
+			v.input.Unlock()
+			v.level.Store(0)
+			if err != nil || !u.heard {
+				return err
+			}
+			if len(u.pcm) >= 640000 {
+				return terminal.Invalid
+			}
+		} else {
+			v.input.Lock()
+			v.input.Unlock()
+		}
+		if ctx.Err() != nil || !n.permitted() {
+			return context.Canceled
+		}
+		v.set("Thinking")
+		sent := time.Now()
+		first := true
+		var queued time.Duration
+		window, err = c.Voice(ctx, session, notice, u.pcm, func(raw []byte) error {
+			for len(raw) > 0 {
+				for sp.Queued() > speaker.Rate/12 {
+					if ctx.Err() != nil {
+						return ctx.Err()
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+				if ctx.Err() != nil || !n.permitted() {
+					return context.Canceled
+				}
+				frame := make([]int16, min(len(raw)/2, 320))
+				for i := range frame {
+					frame[i] = int16(binary.LittleEndian.Uint16(raw))
+					raw = raw[2:]
+				}
+				sp.PlayVoice(frame)
+				power := rms(frame)
+				v.level.Store(int32(min(100., power/24)))
+				if power > 30 && first {
+					first = false
+					queued = time.Since(sent)
+				}
+				if !first {
+					v.lastAudio.Store(time.Now().UnixMilli())
+					v.set("Speaking")
+				}
+			}
+			return nil
+		}, func(cmd terminal.VoiceAction) error {
+			q := localCommand{ctx, cmd, make(chan bool, 1)}
+			select {
+			case n.commands <- q:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			select {
+			case ok := <-q.ack:
+				if !ok {
+					return terminal.Invalid
+				}
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+		if err != nil {
+			return err
+		}
+		for sp.Queued() > 0 && ctx.Err() == nil {
+			time.Sleep(10 * time.Millisecond)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(max(0, sp.Delay()) + 350*time.Millisecond):
+		}
+		if !first && notice == "" {
+			timing := fmt.Sprintf("%.2fs / %.2fs", queued.Seconds(), time.Since(sent).Seconds())
+			v.timing.Store(&timing)
+		}
+		if first || notice != "" {
+			return nil
+		}
+		v.level.Store(0)
+	}
+	return nil
+}
+func (n *nativePanel) audioLevel() float32 {
+	if n.chat.status() == "Thinking" {
+		return 0
+	}
+	return float32(n.chat.level.Load()) / 100
+}

@@ -127,6 +127,7 @@ type orbBatch struct {
 	last         time.Time
 	count, late  int
 	worst, total time.Duration
+	energy       float32
 }
 
 // Keep the normal muted page underneath. If the helper cannot link the
@@ -147,6 +148,18 @@ func (s *submission) compose(p *page, now time.Time, q []float32, r []uint32) ([
 	if !p.model.Muted {
 		run[10] = math.Float32bits(1)
 	}
+	var energy float32
+	if p.model.Voice && !p.model.Muted {
+		run[10] = math.Float32bits(2)
+		if meter, ok := panel.(interface{ audioLevel() float32 }); ok {
+			energy = meter.audioLevel()
+		}
+		if p.model.Phase == "Thinking" {
+			energy = .25 + .15*float32(math.Sin(float64(phase)*36))
+		}
+	}
+	b.energy += .45 * (energy - b.energy)
+	run[11] = math.Float32bits(b.energy)
 	b.runs = append(append(b.runs[:0], r...), run[:]...)
 	b.quads = append(b.quads[:0], q...)
 	rect := glass.AnimationBounds(p.model.Portrait)

@@ -183,7 +183,7 @@ func (c canvas) pilotField(id fieldID) {
 // PilotOrbFrame paints just the offline ornament. Only the geometry gets
 // the idle pulse. The actual mute symbol, model and hit map stay unchanged.
 func (m Model) PilotOrbFrame(now time.Time) *image.RGBA {
-	if (!m.Muted && !m.Prefs.Native) || m.Voice || m.Reduced || m.alerting() || m.Line.busy() || m.Nav.Result != "" ||
+	if (!m.Prefs.Native && (!m.Muted || m.Voice)) || m.Reduced || m.alerting() || m.Line.busy() || m.Nav.Result != "" ||
 		(m.Page != "" && m.Page != "Conversation") || m.bannerAt(now).key != 0 || m.bulletinTitle(now) != "" {
 		return nil
 	}
@@ -242,7 +242,7 @@ func pilotAtlas(sky *image.RGBA, portrait bool) *image.RGBA {
 
 // PilotOrbAtlas never waits for a foreground or speculative draw.
 func (m Model) PilotOrbAtlas(now time.Time) *image.RGBA {
-	if (!m.Muted && !m.Prefs.Native) || m.Voice || m.Reduced || m.alerting() || m.Line.busy() || m.Nav.Result != "" ||
+	if (!m.Prefs.Native && (!m.Muted || m.Voice)) || m.Reduced || m.alerting() || m.Line.busy() || m.Nav.Result != "" ||
 		(m.Page != "" && m.Page != "Conversation") || m.bannerAt(now).key != 0 || m.bulletinTitle(now) != "" {
 		return nil
 	}

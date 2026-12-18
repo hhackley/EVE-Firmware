@@ -29,12 +29,17 @@ var version = "development"
 func init() { panel = &nativePanel{} }
 
 type nativePanel struct {
-	home   household
-	radar  radarPlayer
-	path   string
-	locked bool
-	camera atomic.Uint32
-	slider atomic.Pointer[micSwitch]
+	announced map[string]time.Time
+	commands  chan localCommand
+	clocks    []countdown
+	hotword   wakeState
+	chat      conversation
+	home      household
+	radar     radarPlayer
+	path      string
+	locked    bool
+	camera    atomic.Uint32
+	slider    atomic.Pointer[micSwitch]
 
 	state                        atomic.Pointer[kitchen.State]
 	settings                     kitchen.Settings
@@ -77,9 +82,14 @@ func (n *nativePanel) watchMic(ctx context.Context, keys *buttons.Controller, re
 
 func (n *nativePanel) submitted() { n.ready.Store(true) }
 func (n *nativePanel) start(ctx context.Context, w *gg.Window) {
+	n.commands = make(chan localCommand, 1)
 	n.home.start(ctx, n)
 	n.path = kitchen.SettingsPath
 	n.settings = kitchen.Load()
+	if !kitchen.Read(wakePath, &n.hotword.templates) || len(n.hotword.templates) != 3 {
+		n.hotword.templates = nil
+	}
+	n.chat.permission.Store(n.settings.AllowMic)
 	n.locked = config.LoadError() != nil || config.Get().Lock.PIN != ""
 	n.skip = make(map[int]bool)
 	go func() {
@@ -112,6 +122,7 @@ func (n *nativePanel) start(ctx context.Context, w *gg.Window) {
 		}
 		sp.SetLevel(schema.StreamMain, volume)
 		sp.SetLevel(schema.StreamMedia, 100)
+		sp.SetLevel(schema.StreamVoice, 100)
 		n.sound.Store(true)
 		defer n.sound.Store(false)
 		_ = sp.Run(ctx)
@@ -183,16 +194,35 @@ func (n *nativePanel) save(next kitchen.Settings) bool {
 		speaker.Get().SetLevel(schema.StreamMain, next.Volume)
 	}
 	n.settings = next
+	n.chat.permission.Store(next.AllowMic)
+	if !next.AllowMic {
+		n.chat.stop()
+	}
 	return true
 }
 
 func (n *nativePanel) apply(p *page, action string) {
 	m := &p.model
+	if n.hotword.training {
+		n.hotword.stop()
+	}
 	effect := m.Apply(action)
 	if m.House.Result == house.Pending && n.home.result == nil {
 		m.Advance(&n.home)
 	}
+	if m.Page != "" && m.Page != "Conversation" {
+		n.chat.stop()
+	}
 	switch effect {
+	case "Start timer", "Pause", "Resume", "Cancel timer", "Stop timers":
+		n.timerAction(m, effect)
+		return
+	case "Talk":
+		n.talk()
+		return
+	case "Stop":
+		n.chat.stop()
+		return
 	case "house-refresh", "Refresh weather":
 		select {
 		case n.home.refresh <- struct{}{}:
@@ -222,6 +252,24 @@ func (n *nativePanel) apply(p *page, action string) {
 		}
 		value := m.UI.Draft
 		switch o.Key {
+		case "wakeTrain":
+			if len(n.hotword.templates) == 3 {
+				n.hotword.stop()
+				if kitchen.Save(wakePath, []phrase{}) != nil {
+					m.FinishSetting("Could not erase")
+					return
+				}
+				n.hotword.templates = nil
+				m.FinishSetting("Wake off")
+			} else if m.Muted || !m.Voice {
+				m.FinishSetting("Open microphone and connect first")
+			} else if !n.hotword.training {
+				n.listenWake(true)
+				m.FinishSetting("Say Hey EVE once")
+			} else {
+				m.FinishSetting("Listening")
+			}
+			return
 		case "brightness":
 			next.Brightness = value
 		case "volume":
@@ -324,7 +372,22 @@ func (n *nativePanel) refresh(p *page, now time.Time) bool {
 	// The installed supervisor also checks the PCM input and slider. A
 	// release never overrides its block or the saved software restriction.
 	known := s.Known && switchKnown
-	m.Connect(false, !known || switchMuted || s.Blocked || !pref.AllowMic, known)
+	m.Connect(n.sound.Load() && s.Core == terminal.Connected && n.home.view.Status == "Connected", !known || switchMuted || s.Blocked || !pref.AllowMic, known)
+	if m.Voice && !m.Muted {
+		m.Phase = n.chat.status()
+		if n.chat.running.Load() {
+			p.lastInput = now
+		}
+	} else {
+		n.chat.stop()
+	}
+	if n.home.ctx != nil {
+		wasTraining := n.hotword.training
+		n.wakeTick(now, (m.Page == "" || m.Page == "Conversation") && (m.Day == nil || !m.Day.TimerRinging), m.Voice && !m.Muted)
+		if wasTraining && !n.hotword.training {
+			m.UI.Hint = n.hotword.label()
+		}
+	}
 	m.Admin.Enabled = true
 
 	m.FPS, m.Reduced = pref.FPS, pref.Reduced
@@ -361,11 +424,14 @@ func (n *nativePanel) refresh(p *page, now time.Time) bool {
 		timeout = "Core"
 	}
 	m.Prefs = glass.Preferences{
-		Native: true, Locked: n.locked, Enabled: true, Model: "Penghu",
+		Wake: n.hotword.label(), Native: true, Locked: n.locked, Enabled: true, Model: "Penghu",
 		Board: !n.failed, Motion: n.motion.Load(), Brightness: light, Timeout: timeout,
 		Hours24: pref.Hours24, Wireless: s.Associated, Speaker: n.sound.Load(),
 		Volume: pref.Volume, AllowMic: pref.AllowMic,
 		SwitchKnown: switchKnown, SwitchMuted: switchMuted,
+	}
+	if t := n.chat.timing.Load(); t != nil {
+		m.Prefs.VoiceTiming = *t
 	}
 	n.home.update(m, now, s.Core == terminal.Connected, !n.asleep.Load())
 	day := glass.Daily{ClockValid: s.Clock && s.Zone != "", Zone: s.Zone, Hours24: pref.Hours24, Weather: glass.Conditions{State: "Disconnected"}}
@@ -376,6 +442,20 @@ func (n *nativePanel) refresh(p *page, now time.Time) bool {
 		n.radar.update(n.home.ctx, now.In(n.location), &day.Weather, m.Nav.Selected == "paused")
 	} else {
 		n.radar = radarPlayer{}
+	}
+	n.tickClocks(now, &day, m)
+	if id := n.home.view.Notice; id != "" && n.home.ctx != nil && m.Voice && !m.Muted && !day.TimerRinging && (m.Page == "" || m.Page == "Conversation") && !n.chat.running.Load() && now.After(n.announced[id]) {
+		if n.announced == nil {
+			n.announced = make(map[string]time.Time)
+		}
+		for k, until := range n.announced {
+			if now.After(until) {
+				delete(n.announced, k)
+			}
+		}
+		n.announced[id] = now.Add(24 * time.Hour)
+		n.asleep.Store(false)
+		n.beginVoice(id)
 	}
 	if m.Day == nil || *m.Day != day {
 		m.ObserveDay(&day, now)

@@ -18,12 +18,12 @@ type cameraRow struct {
 	Offline        bool
 }
 type observation struct {
-	Version, Status string
-	Weather         glass.Conditions
-	Devices         []house.Device
-	Robots          []house.LitterObservation
-	Pets            []house.Pet
-	Cameras         []cameraRow
+	Version, Status, Notice string
+	Weather                 glass.Conditions
+	Devices                 []house.Device
+	Robots                  []house.LitterObservation
+	Pets                    []house.Pet
+	Cameras                 []cameraRow
 }
 
 type household struct {
