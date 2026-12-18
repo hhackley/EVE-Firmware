@@ -22,11 +22,13 @@ import (
 	"github.com/ygelfand/libcountertop/pkg/settings/schema"
 )
 
+type voiceTiming struct{ turn, startup, buffer string }
+
 type conversation struct {
 	input   sync.Mutex
 	phase   atomic.Pointer[string]
 	changed func()
-	timing  atomic.Pointer[string]
+	timing  atomic.Pointer[voiceTiming]
 
 	level      atomic.Int32
 	permission atomic.Bool
@@ -195,9 +197,14 @@ func (n *nativePanel) dialog(ctx context.Context, notice string) error {
 		up.Headroom(.9)
 		xruns := sp.PlaybackUnderruns()
 		var jitter speechStart
+		lane := sp.Lane(schema.StreamVoice)
+		var started, lastPacket time.Time
+		var gap time.Duration
+		var initial, free int
+		var gaps, splits, startXRuns, mixerBase, splitBase, hwBase uint64
 		play := func(raw []byte, rate int) error {
 			for len(raw) > 0 {
-				for sp.Queued() > speaker.Rate*startupMS/1000 {
+				for lane.Queued() > speaker.Rate*startupMS/1000 {
 					if ctx.Err() != nil {
 						return ctx.Err()
 					}
@@ -206,10 +213,18 @@ func (n *nativePanel) dialog(ctx context.Context, notice string) error {
 				if ctx.Err() != nil || !n.permitted() {
 					return context.Canceled
 				}
-				frame := make([]int16, min(len(raw)/2, rate/50))
+				// Prime the continuously running mixer in one push. A GPIO read
+				// or scheduling delay between periods must not expose a partial start.
+				frame := make([]int16, speechFrames(len(raw)/2, rate, started.IsZero()))
 				for i := range frame {
 					frame[i] = int16(binary.LittleEndian.Uint16(raw))
 					raw = raw[2:]
+				}
+				if started.IsZero() {
+					started = time.Now()
+					free = sp.PlaybackFreeEstimate()
+					hwBase = sp.PlaybackUnderruns()
+					_, splitBase, mixerBase, _ = sp.Stats()
 				}
 				if rate == 24000 {
 					stereo := make([]int16, 0, len(frame)*4)
@@ -219,6 +234,9 @@ func (n *nativePanel) dialog(ctx context.Context, notice string) error {
 					sp.PlayStream(schema.StreamVoice, stereo)
 				} else {
 					sp.PlayVoice(frame)
+				}
+				if initial == 0 {
+					initial = lane.Queued()
 				}
 				power := rms(frame)
 				v.level.Store(int32(min(100., power/24)))
@@ -233,6 +251,19 @@ func (n *nativePanel) dialog(ctx context.Context, notice string) error {
 			return nil
 		}
 		window, err = c.Voice(ctx, session, notice, n.clockHeader(), u.pcm, func(raw []byte, rate int) error {
+			now := time.Now()
+			if started.IsZero() || lastPacket.Sub(started) < time.Second {
+				if !lastPacket.IsZero() {
+					gap = max(gap, now.Sub(lastPacket))
+				}
+				// Sample before refills only. The final drain is a normal empty period.
+				if !started.IsZero() {
+					_, splice, empty, _ := sp.Stats()
+					gaps, splits = empty-mixerBase, splice-splitBase
+					startXRuns = sp.PlaybackUnderruns() - hwBase
+				}
+				lastPacket = now
+			}
 			return jitter.push(raw, rate, play)
 		}, func(cmd terminal.VoiceAction) error {
 			q := localCommand{ctx, cmd, make(chan error, 1)}
@@ -268,7 +299,11 @@ func (n *nativePanel) dialog(ctx context.Context, notice string) error {
 		}
 		if !first && notice == "" {
 			timing := fmt.Sprintf("%.2fs / %.2fs · %d xruns", queued.Seconds(), time.Since(sent).Seconds(), sp.PlaybackUnderruns()-xruns)
-			v.timing.Store(&timing)
+			v.timing.Store(&voiceTiming{
+				turn:    timing,
+				startup: fmt.Sprintf("%d empty · %d partial · %d xruns", gaps, splits, startXRuns),
+				buffer:  fmt.Sprintf("%d / ~%d frames · %d ms", initial, free, gap.Milliseconds()),
+			})
 		}
 		if first || notice != "" {
 			return nil
@@ -284,9 +319,16 @@ func (n *nativePanel) audioLevel() float32 {
 	return float32(n.chat.level.Load()) / 100
 }
 
-// Two typical 80 ms OpenAI packets before the first ALSA write. Subsequent
+// Two typical 80 ms OpenAI packets before the first voice queue push. Subsequent
 // packets pass through immediately, sharing the same turn's resampler.
 const startupMS = 160
+
+func speechFrames(available, rate int, first bool) int {
+	if first {
+		return min(available, rate*startupMS/1000)
+	}
+	return min(available, rate/50)
+}
 
 type speechStart struct {
 	pcm     []byte

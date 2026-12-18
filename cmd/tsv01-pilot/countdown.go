@@ -117,7 +117,6 @@ func (n *nativePanel) tickClocks(now time.Time, d *glass.Daily, m *glass.Model) 
 				} else if n.home.video != nil && (m.Page == "" || m.Page == "Conversation" || m.Page == "cameras") {
 					for i, c := range n.home.video.rows {
 						if c.ID == q.cmd.Camera && !c.Offline {
-							m.Cancel()
 							m.Apply("Apps")
 							m.Apply("cameras")
 							m.Apply(fmt.Sprintf("camera/%d", i+1))

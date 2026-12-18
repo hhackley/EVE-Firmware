@@ -18,7 +18,7 @@ type cameraRow struct {
 	Directions     [4]string
 	Presets        [8]string
 	Motion, Person string
-	Capture        bool
+	Capture, Event bool
 	Revision       uint64
 	Offline        bool
 }
@@ -175,7 +175,7 @@ func (h *household) update(m *glass.Model, now time.Time, connected, awake bool)
 				m.Viewer.Feedback = "No confirmation"
 				if result == house.Accepted {
 					m.Viewer.Feedback = "HA accepted request"
-					h.video.request(h.cameraToken)
+					h.video.request(h.cameraToken, false)
 				}
 			}
 			h.cameraSource = nil

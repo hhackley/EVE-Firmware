@@ -65,11 +65,17 @@ func (v *View) cameraView(m Model) {
 		if v.cameraFrame(c, area) {
 			v.cameraHeader(w, c.List.Get(c.Selected).Name, choose(m.Prefs.Native, c.Freshness, "Synthetic video"))
 			v.cameraKey(36, v.Rect.Dy()-93, 152, "Stop viewing", "Stop", true)
+			if m.Prefs.Native && m.Phase != "" {
+				v.cameraKey(w/2-71, v.Rect.Dy()-93, 142, "Stop voice", "stop-voice", false)
+			}
 			v.cameraKey(w-188, v.Rect.Dy()-93, 152, "Exit full screen", "Full", false)
 			return
 		}
 	}
 	v.cameraHeader(w, choose(m.Prefs.Native, "Cameras", "Cameras & Doorbells"), choose(m.Prefs.Native, subtitle, "Synthetic sources"))
+	if m.Prefs.Native && m.Phase != "" {
+		v.cameraKey(w-326, 30, 142, "Stop voice", "stop-voice", false)
+	}
 	if detail {
 		v.cameraDetail(l, m)
 	} else {
@@ -175,8 +181,13 @@ func (v *View) cameraDetail(l cameraLayout, m Model) {
 	}
 	kind, icon := cameraKind(device)
 	status, tone := cameraStatus(device)
-	v.aligned(r.Min.X+24, r.Min.Y+36, 27, ink, r.Dx()-220, true, device.Name, true)
-	v.aligned(r.Min.X+25, r.Min.Y+67, 17, secondary, r.Dx()-220, false, kind+choose(device.Location != "", "  /  "+device.Location, ""), true)
+	titleWidth := r.Dx() - 220
+	if m.Prefs.Native && device.Event && c.State == "Viewing" {
+		titleWidth -= 160
+		v.cameraKey(r.Max.X-313, r.Min.Y+16, 150, "Last event", "last-event", false)
+	}
+	v.aligned(r.Min.X+24, r.Min.Y+36, 27, ink, titleWidth, true, device.Name, true)
+	v.aligned(r.Min.X+25, r.Min.Y+67, 17, secondary, titleWidth, false, kind+choose(device.Location != "", "  /  "+device.Location, ""), true)
 	if m.Prefs.Native && c.State == "Viewing" {
 		v.cameraKey(r.Max.X-153, r.Min.Y+16, 129, "Refresh", "refresh-camera", false)
 	} else if !m.Prefs.Native {
@@ -189,7 +200,7 @@ func (v *View) cameraDetail(l cameraLayout, m Model) {
 	if viewing {
 		status, tone, button, action = choose(m.Prefs.Native, c.Freshness, "Synthetic viewing"), 0x28604c, "Stop viewing", "Stop"
 		v.cameraKey(r.Max.X-326, r.Max.Y-73, 144, "Full screen", "Full", false)
-	} else if device.CanView() && (m.Phase == "" || m.Prefs.Native && c.State == "Loading") {
+	} else if device.CanView() && (m.Phase == "" || m.Prefs.Native) {
 		button, action = "Start viewing", "watch"
 		switch c.State {
 		case "Opening", "Loading":
@@ -212,7 +223,7 @@ func (v *View) cameraDetail(l cameraLayout, m Model) {
 		}
 	} else {
 		switch {
-		case m.Phase != "":
+		case !m.Prefs.Native && m.Phase != "":
 			status, body = "Viewing interrupted", "The assistant has priority."
 			if c.State == "Opening" {
 				status, body = "Opening camera", "Waiting for speech to finish."

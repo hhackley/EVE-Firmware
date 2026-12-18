@@ -20,6 +20,8 @@ import (
 
 type snapshots struct {
 	ctx           context.Context
+	fetch         func(context.Context, cameraRow, string) (snapshot, error)
+	eventMissing  bool
 	rows          []cameraRow
 	list          house.Cameras
 	mu            sync.Mutex
@@ -28,16 +30,16 @@ type snapshots struct {
 	frame         image.Image
 	until         time.Time
 	dirty, failed bool
-	refresh       chan struct{}
+	refresh       chan bool
 	source        string
 	captured      int64
 }
 
 func newSnapshots(ctx context.Context, rows []cameraRow) *snapshots {
-	s := &snapshots{ctx: ctx, rows: rows}
+	s := &snapshots{ctx: ctx, rows: rows, fetch: fetchFrame}
 	for i, c := range rows[:min(len(rows), len(s.list))] {
 		s.list[i] = house.Camera{
-			ID: uint16(i + 1), Name: c.Name, Location: c.Area, Available: !c.Offline,
+			ID: uint16(i + 1), Name: c.Name, Location: c.Area, Available: !c.Offline, Event: c.Event,
 			Directions: c.Directions, Presets: c.Presets, Motion: c.Motion, Person: c.Person,
 			Allowed: true, Metadata: true, View: true, Receive: true, Display: true,
 		}
@@ -80,25 +82,25 @@ func (s *snapshots) Open(id uint16) uint64 {
 	s.token++
 	token := s.token
 	ctx, cancel := context.WithCancel(s.ctx)
-	refresh := make(chan struct{}, 1)
+	refresh := make(chan bool, 1)
 	s.refresh, s.cancel = refresh, cancel
 	s.frame, s.failed, s.dirty = nil, false, false
 	go s.run(ctx, token, s.rows[id-1], refresh)
 	return token
 }
 
-func (s *snapshots) request(token uint64) {
+func (s *snapshots) request(token uint64, event bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if token == s.token {
 		select {
-		case s.refresh <- struct{}{}:
+		case s.refresh <- event:
 		default:
 		}
 	}
 }
 
-func (s *snapshots) run(ctx context.Context, token uint64, row cameraRow, refresh <-chan struct{}) {
+func (s *snapshots) run(ctx context.Context, token uint64, row cameraRow, refresh <-chan bool) {
 	// Opening and explicit refresh may request a screenshot. The periodic
 	// poll only reads HA and never presses a capture button.
 	action := "frame"
@@ -106,7 +108,12 @@ func (s *snapshots) run(ctx context.Context, token uint64, row cameraRow, refres
 		action = "capture"
 	}
 	for ctx.Err() == nil {
-		data, err := fetchFrame(ctx, row, action)
+		data, err := s.fetch(ctx, row, action)
+		missing := action == "last-event" && err != nil
+		if missing && ctx.Err() == nil {
+			// Reauthorize a normal frame. Never label a fallback as the requested event.
+			data, err = s.fetch(ctx, row, "frame")
+		}
 		s.mu.Lock()
 		if s.token != token || ctx.Err() != nil {
 			s.mu.Unlock()
@@ -119,6 +126,7 @@ func (s *snapshots) run(ctx context.Context, token uint64, row cameraRow, refres
 			s.mu.Unlock()
 			return
 		}
+		s.eventMissing = missing
 		s.frame, s.captured, s.source = data.img, data.At, data.Source
 		s.until = time.Now().Add(15 * time.Second)
 		s.mu.Unlock()
@@ -127,9 +135,11 @@ func (s *snapshots) run(ctx context.Context, token uint64, row cameraRow, refres
 			return
 		case <-time.After(5 * time.Second):
 			action = "frame"
-		case <-refresh:
+		case event := <-refresh:
 			action = "frame"
-			if row.Capture {
+			if event && row.Event {
+				action = "last-event"
+			} else if row.Capture {
 				action = "capture"
 			}
 		}
@@ -171,11 +181,17 @@ func decodeSnapshot(b []byte) (snapshot, error) {
 func (s *snapshots) status(now time.Time) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	label := map[string]string{"screen": "Screenshot", "event": "Event image"}[s.source]
+	if label == "" {
+		label = "Snapshot"
+	}
+	if s.eventMissing {
+		label = "Event unavailable · " + label
+	}
 	if s.captured <= 0 {
-		return "Snapshot · age unknown"
+		return label + " · age unknown"
 	}
 	age := now.Unix() - s.captured
-	label := map[string]string{"screen": "Screenshot", "event": "Event image"}[s.source]
 	if age < -2 {
 		return label + " · check clock"
 	}

@@ -136,11 +136,6 @@ func (m *Model) UpdateVideo(src house.Video, awake, sampleFrame bool) {
 	busy := m.alerting() || m.Line.busy() || m.Nav.Result != ""
 	rotated := v.Portrait != m.Portrait
 	v.Portrait = m.Portrait
-	// A voice-open receipt confirms navigation. Defer the first fetch until
-	// the assistant has finished speaking on the requesting terminal.
-	if m.Prefs.Native && v.State == "Opening" && (m.Phase == "Thinking" || m.Phase == "Speaking") && !busy && c.CanView() {
-		return
-	}
 	if busy || !m.Prefs.Native && (m.Phase != "" || rotated) {
 		if v.Token != 0 || v.State == "Opening" {
 			m.StopVideo()
@@ -187,11 +182,15 @@ func (m *Model) cameraAction(a string) string {
 	v := &m.Viewer
 	c := v.List.Get(v.Selected)
 	switch a {
-	case "refresh-camera", "left", "right", "up", "down", "preset", "next-preset":
+	case "stop-voice":
+		if m.Prefs.Native && m.Phase != "" {
+			return "Stop"
+		}
+	case "last-event", "refresh-camera", "left", "right", "up", "down", "preset", "next-preset":
 		if !m.Prefs.Native || v.Token == 0 || v.Full || v.State != "Viewing" || !c.CanView() || !v.CatalogCurrent() || m.alerting() {
 			return ""
 		}
-		if a == "refresh-camera" || slices.Contains(c.Directions[:], a) {
+		if a == "last-event" && c.Event || a == "refresh-camera" || slices.Contains(c.Directions[:], a) {
 			return a
 		}
 		if c.Presets[v.Preset] != "" {
@@ -222,7 +221,7 @@ func (m *Model) cameraAction(a string) string {
 			v.State = "Stopped"
 		}
 	case "watch":
-		if m.Nav.route() == cameraDetailRoute && v.Token == 0 && c.CanView() && m.Phase == "" && v.CatalogCurrent() {
+		if m.Nav.route() == cameraDetailRoute && v.Token == 0 && c.CanView() && (m.Prefs.Native || m.Phase == "") && v.CatalogCurrent() {
 			v.State = "Opening"
 		}
 	case "quiet":

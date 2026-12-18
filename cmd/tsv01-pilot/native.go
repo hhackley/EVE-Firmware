@@ -247,17 +247,17 @@ func (n *nativePanel) apply(p *page, action string) {
 	if m.House.Result == house.Pending && n.home.result == nil {
 		m.Advance(&n.home)
 	}
-	if m.Page != "" && m.Page != "Conversation" {
+	if m.Page != "" && m.Page != "Conversation" && m.Page != "cameras" {
 		n.chat.stop()
 	}
 	switch effect {
-	case "left", "right", "up", "down", "preset", "refresh-camera":
+	case "left", "right", "up", "down", "preset", "refresh-camera", "last-event":
 		h, v := &n.home, &m.Viewer
 		if h.video == nil || v.Source != h.video || !v.CatalogCurrent() || v.Token == 0 || !v.List.Get(v.Selected).CanView() {
 			return
 		}
-		if effect == "refresh-camera" {
-			h.video.request(v.Token)
+		if effect == "refresh-camera" || effect == "last-event" {
+			h.video.request(v.Token, effect == "last-event")
 			v.Feedback = "Refreshing…"
 			return
 		}
@@ -501,7 +501,7 @@ func (n *nativePanel) refresh(p *page, now time.Time) bool {
 		SwitchKnown: switchKnown, SwitchMuted: switchMuted,
 	}
 	if t := n.chat.timing.Load(); t != nil {
-		m.Prefs.VoiceTiming = *t
+		m.Prefs.VoiceTiming, m.Prefs.VoiceStart, m.Prefs.VoiceBuffer = t.turn, t.startup, t.buffer
 	}
 	n.home.update(m, now.In(n.location), s.Core == terminal.Connected, !n.asleep.Load())
 	day := glass.Daily{ClockValid: s.Clock && s.Zone != "", Zone: s.Zone, Hours24: pref.Hours24, Weather: glass.Conditions{State: "Disconnected"}}

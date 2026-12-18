@@ -202,3 +202,9 @@ func (s *Speaker) Stats() (queued int, splices, underruns, dropped uint64) {
 }
 
 func (s *Speaker) PlaybackUnderruns() uint64 { return uint64(s.xruns.Load()) }
+
+// PlaybackFreeEstimate uses the last successful ALSA delay sample, without
+// issuing a competing ioctl from the speech producer.
+func (s *Speaker) PlaybackFreeEstimate() int {
+	return max(0, period*periods-int(s.buffered.Load()))
+}

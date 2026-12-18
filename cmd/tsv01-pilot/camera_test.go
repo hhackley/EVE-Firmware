@@ -14,6 +14,9 @@ import (
 	"time"
 
 	"github.com/ygelfand/LANovo/internal/glass"
+	"github.com/ygelfand/libcountertop/pkg/audio/mix"
+	"github.com/ygelfand/libcountertop/pkg/audio/resample"
+	"github.com/ygelfand/libcountertop/pkg/settings/schema"
 )
 
 func TestSpeechStart(t *testing.T) {
@@ -22,6 +25,9 @@ func TestSpeechStart(t *testing.T) {
 		play := func(raw []byte, r int) error {
 			if rate != r {
 				t.Fatal("rate")
+			}
+			if len(got) == 0 && speechFrames(len(raw)/2, r, true) != len(raw)/2 {
+				t.Fatal("split startup")
 			}
 			got = append(got, raw...)
 			return nil
@@ -63,24 +69,23 @@ func TestCameraControls(t *testing.T) {
 	}
 	n := projection()
 	p := new(page)
-	row := cameraRow{ID: "fixture", Name: "Camera", Area: "Den", Directions: [4]string{"left", "right", "up", "down"}, Presets: [8]string{"Door", "Sofa"}}
+	row := cameraRow{ID: "fixture", Name: "Camera", Area: "Den", Event: true, Directions: [4]string{"left", "right", "up", "down"}, Presets: [8]string{"Door", "Sofa"}}
 	n.home.view = observation{Status: "Connected", Cameras: []cameraRow{row}}
 	m := &p.model
 	n.refresh(p, now)
 	m.Apply("Apps")
 	m.Apply("cameras")
 	m.Apply("camera/1")
+	m.Phase = "Speaking"
 	m.Apply("watch")
 	src := n.home.video
-	m.Phase = "Speaking"
-	m.UpdateVideo(src, true, true)
 	if m.Viewer.State != "Opening" {
 		t.Fatal(m.Viewer.State)
 	}
-	m.Phase = ""
+	m.Phase = "Follow-up listening"
 	_, src.cancel = context.WithCancel(context.Background())
 	src.token, src.frame, src.until, src.captured, src.source = 1, snap.img, now.Add(time.Minute), snap.At, snap.Source
-	src.refresh = make(chan struct{}, 1)
+	src.refresh = make(chan bool, 1)
 	m.Viewer.Token, m.Viewer.State = 1, "Loading"
 	n.refresh(p, now)
 	if !strings.Contains(m.Viewer.Freshness, "stale") {
@@ -92,17 +97,33 @@ func TestCameraControls(t *testing.T) {
 		if !src.matches([]cameraRow{row}) {
 			t.Fatal("sensor change invalidated viewer")
 		}
+		m.Phase = "Follow-up listening"
 		m.UpdateVideo(src, true, true)
 		if m.Viewer.State != "Viewing" || m.Viewer.List[0].Motion != "on" {
 			t.Fatal(m.Viewer.State)
 		}
 		v := glass.PilotDraw(*m, now, nil, new(atomic.Bool), nil)
+		if v.Tap(v.Rect.Dx()-240, 55) != "stop-voice" || m.Apply("stop-voice") != "Stop" {
+			t.Fatal("voice interruption")
+		}
 		x, y, r := 910, 195, 863
 		if portrait {
 			x, y, r = 64, 1020, 764
 		}
 		if v.Tap(x, y) != "left" || m.Apply("left") != "left" || v.Tap(r-85, 175) != "refresh-camera" {
 			t.Fatal(portrait, v.Tap(x, y), v.Tap(r-85, 175))
+		}
+		if v.Tap(r-240, 175) != "last-event" {
+			t.Fatal("missing event")
+		}
+		n.apply(p, "last-event")
+		select {
+		case event := <-src.refresh:
+			if !event {
+				t.Fatal("wrong event action")
+			}
+		default:
+			t.Fatal("no event request")
 		}
 		y += 144
 		if portrait {
@@ -130,5 +151,26 @@ func TestCameraControls(t *testing.T) {
 	m.UpdateVideo(newSnapshots(nil, nil), true, true)
 	if src.frame != nil || m.Viewer.Token != 0 || m.Apply("left") != "" {
 		t.Fatal("revocation")
+	}
+}
+
+func TestSpeechStartMixer(t *testing.T) {
+	var bus mix.Bus
+	up := resample.NewRational(24000, 48000, 1)
+	up.Headroom(.9)
+	mono := make([]int16, speechFrames(3840, 24000, true))
+	var stereo []int16
+	for _, sample := range up.Run(mono) {
+		stereo = append(stereo, sample, sample)
+	}
+	bus.Push(schema.StreamVoice, stereo)
+	if bus.StreamLen(schema.StreamVoice)/2 != 7680 {
+		t.Fatal("startup frames")
+	}
+	for i := range 8 {
+		_, n, _ := bus.Parts(uint64(i*960), 1920)
+		if n != 1920 {
+			t.Fatal("partial period", i, n)
+		}
 	}
 }

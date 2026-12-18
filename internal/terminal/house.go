@@ -32,7 +32,7 @@ func (c *Client) House(ctx context.Context, action, id, since string, revision u
 		return nil, Invalid
 	}
 	limit := int64(256 << 10)
-	if action == "snapshot" || action == "frame" || action == "capture" || action == "radar" {
+	if action == "snapshot" || action == "frame" || action == "last-event" || action == "capture" || action == "radar" {
 		limit = 2500000
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, limit+1))

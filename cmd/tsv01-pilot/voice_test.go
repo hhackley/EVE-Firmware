@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"image"
 	"math"
 	"sync/atomic"
 	"testing"
@@ -170,5 +171,59 @@ func TestDurableClock(t *testing.T) {
 	other.Op = "cancel"
 	if n.change(other, now) || len(n.clocks) != 1 {
 		t.Fatal("uncommitted change")
+	}
+}
+
+func TestVoiceCameraDuringSpeech(t *testing.T) {
+	n := projection()
+	n.settings.AllowMic = true
+	n.sound.Store(true)
+	n.commands = make(chan localCommand, 1)
+	n.home.view = observation{Status: "Connected", Cameras: []cameraRow{{ID: "cam", Name: "Den", Event: true}}}
+	p := new(page)
+	now := time.Now()
+	n.refresh(p, now)
+	src := n.home.video
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	src.ctx = ctx
+	src.fetch = func(_ context.Context, _ cameraRow, action string) (snapshot, error) {
+		if action == "last-event" {
+			return snapshot{}, terminal.Invalid
+		}
+		return snapshot{Source: "camera", img: image.NewRGBA(image.Rect(0, 0, 16, 9))}, nil
+	}
+	n.chat.set("Thinking")
+	q := localCommand{ctx, terminal.VoiceAction{Camera: "cam"}, make(chan error, 1)}
+	n.commands <- q
+	n.refresh(p, now)
+	if <-q.ack != nil {
+		t.Fatal("receipt")
+	}
+	n.refresh(p, now)
+	token := p.model.Viewer.Token
+	if token == 0 {
+		t.Fatal("no acquisition while thinking")
+	}
+	for _, phase := range []string{"Speaking", "Follow-up listening"} {
+		n.chat.set(phase)
+		deadline := time.Now().Add(time.Second)
+		for !src.expired() && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		n.refresh(p, now)
+		v := p.model.Viewer
+		if v.Token != token || v.State != "Viewing" || p.model.Phase != phase {
+			t.Fatal(phase, v.State)
+		}
+		if phase == "Speaking" {
+			n.apply(p, "last-event")
+		} else if v.Freshness != "Event unavailable · Snapshot · age unknown" {
+			t.Fatal(v.Freshness)
+		}
+	}
+	p.model.UpdateVideo(src, false, true)
+	if p.model.Viewer.Token != 0 || src.frame != nil {
+		t.Fatal("sleep retained frame")
 	}
 }
