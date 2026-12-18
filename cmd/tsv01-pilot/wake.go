@@ -110,7 +110,7 @@ func (w *wakeState) label() string {
 	if w.hint != "" {
 		return w.hint
 	}
-	return fmt.Sprintf("Train %d of 3", len(w.templates)+1)
+	return fmt.Sprintf("Personal · %d of 3", len(w.templates)+1)
 }
 func (w *wakeState) matches(p phrase) bool {
 	hits := 0

@@ -184,7 +184,7 @@ func (n *nativePanel) dialog(ctx context.Context, notice string) error {
 		sent := time.Now()
 		first := true
 		var queued time.Duration
-		window, err = c.Voice(ctx, session, notice, u.pcm, func(raw []byte) error {
+		window, err = c.Voice(ctx, session, notice, n.clockHeader(), u.pcm, func(raw []byte) error {
 			for len(raw) > 0 {
 				for sp.Queued() > speaker.Rate/12 {
 					if ctx.Err() != nil {

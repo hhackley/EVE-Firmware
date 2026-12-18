@@ -10,13 +10,23 @@ import (
 	"time"
 )
 
+type ClockAction struct {
+	Op     string `json:"op,omitempty"`
+	ID     string `json:"id"`
+	Kind   string `json:"kind"`
+	Name   string `json:"name"`
+	End    int64  `json:"end"`
+	Paused int    `json:"paused"`
+}
+
 type VoiceAction struct {
+	Clock  *ClockAction
 	Timer  int
 	Camera string
 }
 
 // Voice exchanges one bounded PCM utterance over the enrolled pinned transport.
-func (c *Client) Voice(ctx context.Context, session, notice string, audio []byte, play func([]byte) error, action func(VoiceAction) error) (int, error) {
+func (c *Client) Voice(ctx context.Context, session, notice, clocks string, audio []byte, play func([]byte) error, action func(VoiceAction) error) (int, error) {
 	a, err := c.load("authority")
 	token := a.str("credential")
 	if err != nil || !tokenPattern.MatchString(token) || token[:3] != "et_" {
@@ -30,6 +40,7 @@ func (c *Client) Voice(ctx context.Context, session, notice string, audio []byte
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("X-Terminal", c.id)
 	req.Header.Set("X-Session", session)
+	req.Header.Set("X-Clock", clocks)
 	if notice != "" {
 		req.Header.Set("X-Notice", notice)
 	}
@@ -49,6 +60,8 @@ func (c *Client) Voice(ctx context.Context, session, notice string, audio []byte
 func consumeSpeech(r io.Reader, play func([]byte) error, action func(VoiceAction) error) (int, error) {
 	scan := bufio.NewScanner(io.LimitReader(r, 8<<20))
 	acted := false
+	changes := 0
+	audio := false
 	for scan.Scan() {
 		var packet struct {
 			Audio       []byte
@@ -59,8 +72,18 @@ func consumeSpeech(r io.Reader, play func([]byte) error, action func(VoiceAction
 		if json.Unmarshal(scan.Bytes(), &packet) != nil || packet.Error {
 			return 0, Invalid
 		}
+		if packet.Clock != nil {
+			changes++
+			if changes > 6 || audio || acted || packet.Done || packet.Camera != "" || packet.Timer != 0 || len(packet.Audio) > 0 {
+				return 0, Invalid
+			}
+			if err := action(packet.VoiceAction); err != nil {
+				return 0, err
+			}
+			continue
+		}
 		if packet.Timer != 0 || packet.Camera != "" {
-			if acted || packet.Done || len(packet.Audio) > 0 || packet.Timer < 0 || packet.Timer > 86400 || packet.Timer > 0 && packet.Camera != "" {
+			if audio || acted || packet.Done || len(packet.Audio) > 0 || packet.Timer < 0 || packet.Timer > 86400 || packet.Timer > 0 && packet.Camera != "" {
 				return 0, Invalid
 			}
 			if err := action(packet.VoiceAction); err != nil {
@@ -75,6 +98,7 @@ func consumeSpeech(r io.Reader, play func([]byte) error, action func(VoiceAction
 		if packet.Done || len(packet.Audio) == 0 || len(packet.Audio)%2 != 0 {
 			return 0, Invalid
 		}
+		audio = true
 		if err := play(packet.Audio); err != nil {
 			return 0, err
 		}

@@ -114,7 +114,7 @@ func (m Model) options() []Option {
 				row("", "Microphone input", choose(m.Known, "Detected", "Unconfirmed")),
 				row("", "Effective privacy", choose(m.Muted, "Muted", "Unmuted")),
 				flagRow("allow", "Allow when switch permits", p.AllowMic),
-				row("wakeTrain", "Hey EVE · local", p.Wake),
+				row("wakeTrain", "Hey EVE · personal", p.Wake),
 			}
 		case "Connectivity":
 			return []Option{row("", "Wi-Fi", choose(p.Wireless, "Connected", "Disconnected")), row("", "Core management", string(m.Management.State))}

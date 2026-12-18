@@ -112,3 +112,63 @@ func TestVoiceLocalTools(t *testing.T) {
 		t.Fatal("no notice")
 	}
 }
+
+func TestDurableClock(t *testing.T) {
+	path := t.TempDir() + "/clock.json"
+	restart := func() *nativePanel { n := &nativePanel{clockFile: path, location: time.UTC}; n.restore(); return n }
+	now := time.Unix(1800000000, 0)
+	n := restart()
+	timer := terminal.ClockAction{Op: "create", Kind: "timer", Name: "Pasta", ID: "one", End: now.Unix() + 30}
+	alarm := terminal.ClockAction{Op: "create", Kind: "alarm", Name: "Wake", ID: "two", End: now.Unix() + 60}
+	if !n.change(timer, now) || n.change(timer, now) || !n.change(alarm, now) {
+		t.Fatal("acceptance or replay")
+	}
+	other := timer
+	other.ID = "three"
+	other.Name = "Tea"
+	other.End += 600
+	if !n.change(other, now) {
+		t.Fatal("second timer")
+	}
+	n = restart()
+	var d glass.Daily
+	m := new(glass.Model)
+	n.tickClocks(now.Add(5*time.Second), &d, m)
+	if d.Count != 2 || d.Times[0].Seconds != 25 || d.AlarmCount != 1 || n.clockHeader() == "W10=" {
+		t.Fatal("missing schedule")
+	}
+	d = glass.Daily{}
+	n.tickClocks(now.Add(31*time.Second), &d, m)
+	if !d.TimerRinging {
+		t.Fatal("timer did not ring")
+	}
+	timer.Op = "cancel"
+	if !n.change(timer, now) {
+		t.Fatal("cancel")
+	}
+	timer.Op = "create"
+	if restart().change(timer, now) {
+		t.Fatal("replayed after cancellation")
+	}
+	d = glass.Daily{}
+	now = now.Add(61 * time.Second)
+	n.tickClocks(now, &d, m)
+	if !d.AlarmRinging {
+		t.Fatal("alarm did not ring")
+	}
+	alarm.Op = "snooze"
+	alarm.End = now.Unix() + 300
+	if !n.change(alarm, now) {
+		t.Fatal("snooze")
+	}
+	n = restart()
+	alarm.Op = "dismiss"
+	if n.change(alarm, now) || !n.change(alarm, now.Add(301*time.Second)) || len(restart().clocks) != 1 {
+		t.Fatal("dismiss")
+	}
+	n.clockFile = path + "/bad"
+	other.Op = "cancel"
+	if n.change(other, now) || len(n.clocks) != 1 {
+		t.Fatal("uncommitted change")
+	}
+}

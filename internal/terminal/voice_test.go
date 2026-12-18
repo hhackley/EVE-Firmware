@@ -23,3 +23,17 @@ func TestVoiceWire(t *testing.T) {
 		}
 	}
 }
+
+func TestClockBeforeSpeech(t *testing.T) {
+	const stream = "{\"clock\":{\"op\":\"create\",\"kind\":\"timer\",\"name\":\"Tea\",\"id\":\"one\",\"end\":1800000000}}\n{\"audio\":\"AQA=\"}\n{\"done\":true}\n"
+	played := false
+	_, err := consumeSpeech(strings.NewReader(stream), func([]byte) error { played = true; return nil }, func(a VoiceAction) error {
+		if a.Clock == nil || a.Clock.Name != "Tea" {
+			t.Fatal("missing action")
+		}
+		return Invalid
+	})
+	if err == nil || played {
+		t.Fatal("spoke before durable acceptance")
+	}
+}

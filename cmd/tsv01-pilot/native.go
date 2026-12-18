@@ -32,6 +32,9 @@ type nativePanel struct {
 	announced map[string]time.Time
 	commands  chan localCommand
 	clocks    []countdown
+	clockFile string
+	saved     atomic.Pointer[string]
+	seen      []string
 	hotword   wakeState
 	chat      conversation
 	home      household
@@ -83,6 +86,8 @@ func (n *nativePanel) watchMic(ctx context.Context, keys *buttons.Controller, re
 func (n *nativePanel) submitted() { n.ready.Store(true) }
 func (n *nativePanel) start(ctx context.Context, w *gg.Window) {
 	n.commands = make(chan localCommand, 1)
+	n.clockFile = kitchen.Root + "/clock.json"
+	n.restore()
 	n.home.start(ctx, n)
 	n.path = kitchen.SettingsPath
 	n.settings = kitchen.Load()
@@ -206,6 +211,10 @@ func (n *nativePanel) apply(p *page, action string) {
 	if n.hotword.training {
 		n.hotword.stop()
 	}
+	if action == "Ring voice" && m.Day != nil && (m.Day.TimerRinging || m.Day.AlarmRinging) && m.Voice && !m.Muted {
+		n.talk()
+		return
+	}
 	effect := m.Apply(action)
 	if m.House.Result == house.Pending && n.home.result == nil {
 		m.Advance(&n.home)
@@ -214,7 +223,7 @@ func (n *nativePanel) apply(p *page, action string) {
 		n.chat.stop()
 	}
 	switch effect {
-	case "Start timer", "Pause", "Resume", "Cancel timer", "Stop timers":
+	case "Save alarm", "Delete alarm", "Toggle alarm", "Snooze", "Dismiss alarm", "Start timer", "Pause", "Resume", "Cancel timer", "Stop timers":
 		n.timerAction(m, effect)
 		return
 	case "Talk":
@@ -383,7 +392,7 @@ func (n *nativePanel) refresh(p *page, now time.Time) bool {
 	}
 	if n.home.ctx != nil {
 		wasTraining := n.hotword.training
-		n.wakeTick(now, (m.Page == "" || m.Page == "Conversation") && (m.Day == nil || !m.Day.TimerRinging), m.Voice && !m.Muted)
+		n.wakeTick(now, (m.Page == "" || m.Page == "Conversation") && (m.Day == nil || !m.Day.TimerRinging && !m.Day.AlarmRinging), m.Voice && !m.Muted)
 		if wasTraining && !n.hotword.training {
 			m.UI.Hint = n.hotword.label()
 		}
@@ -444,7 +453,7 @@ func (n *nativePanel) refresh(p *page, now time.Time) bool {
 		n.radar = radarPlayer{}
 	}
 	n.tickClocks(now, &day, m)
-	if id := n.home.view.Notice; id != "" && n.home.ctx != nil && m.Voice && !m.Muted && !day.TimerRinging && (m.Page == "" || m.Page == "Conversation") && !n.chat.running.Load() && now.After(n.announced[id]) {
+	if id := n.home.view.Notice; id != "" && n.home.ctx != nil && m.Voice && !m.Muted && !day.TimerRinging && !day.AlarmRinging && (m.Page == "" || m.Page == "Conversation") && !n.chat.running.Load() && now.After(n.announced[id]) {
 		if n.announced == nil {
 			n.announced = make(map[string]time.Time)
 		}

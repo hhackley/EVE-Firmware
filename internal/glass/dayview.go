@@ -155,6 +155,9 @@ func (v *View) ringOverlay(m Model) {
 	if m.Tools.Hint == "Alarm changed or could not be saved" || m.Tools.Hint == "Timer changed or unavailable" {
 		v.text(c, y+77, 17, red, 610, true, m.Tools.Hint)
 	}
+	if m.Prefs.Native && m.Voice && !m.Muted {
+		v.key(c+119, y-178, 186, choose(m.Phase == "", "Speak", "Stop voice"), "Ring voice", violet)
+	}
 	if d.AlarmRinging {
 		v.mark(c, y-127, "bell", violet)
 		v.text(c, y-18, 60, ink, 610, true, d.Ring.Clock(d.Hours24))
