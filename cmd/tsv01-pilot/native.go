@@ -17,6 +17,7 @@ import (
 	"github.com/ygelfand/LANovo/internal/hardware/buttons"
 	"github.com/ygelfand/LANovo/internal/hardware/display"
 	"github.com/ygelfand/LANovo/internal/hardware/speaker"
+	"github.com/ygelfand/LANovo/internal/house"
 	"github.com/ygelfand/LANovo/internal/kitchen"
 	"github.com/ygelfand/LANovo/internal/terminal"
 	"github.com/ygelfand/libcountertop/pkg/input/touch"
@@ -28,6 +29,7 @@ var version = "development"
 func init() { panel = &nativePanel{} }
 
 type nativePanel struct {
+	home   household
 	path   string
 	locked bool
 	camera atomic.Uint32
@@ -74,6 +76,7 @@ func (n *nativePanel) watchMic(ctx context.Context, keys *buttons.Controller, re
 
 func (n *nativePanel) submitted() { n.ready.Store(true) }
 func (n *nativePanel) start(ctx context.Context, w *gg.Window) {
+	n.home.start(ctx, n)
 	n.path = kitchen.SettingsPath
 	n.settings = kitchen.Load()
 	n.locked = config.LoadError() != nil || config.Get().Lock.PIN != ""
@@ -185,6 +188,26 @@ func (n *nativePanel) save(next kitchen.Settings) bool {
 func (n *nativePanel) apply(p *page, action string) {
 	m := &p.model
 	effect := m.Apply(action)
+	if m.House.Result == house.Pending && n.home.result == nil {
+		m.Advance(&n.home)
+	}
+	switch effect {
+	case "house-refresh", "Refresh weather":
+		select {
+		case n.home.refresh <- struct{}{}:
+		default:
+		}
+		return
+	case "start", "stop":
+		if n.home.result == nil && n.home.ctx != nil {
+			n.home.send(house.Request{ID: m.House.CycleID, Revision: m.House.CycleRevision}, effect)
+		} else {
+			m.House.Message = "Unavailable"
+		}
+		return
+	case "house-save":
+		return
+	}
 	next := n.settings
 	switch effect {
 	case "protected-setting":
@@ -302,7 +325,7 @@ func (n *nativePanel) refresh(p *page, now time.Time) bool {
 	known := s.Known && switchKnown
 	m.Connect(false, !known || switchMuted || s.Blocked || !pref.AllowMic, known)
 	m.Admin.Enabled = true
-	m.Viewer.Blocked = true
+
 	m.FPS, m.Reduced = pref.FPS, pref.Reduced
 	m.Firmware = "0.0.13 / " + version
 	light := pref.Brightness
@@ -343,7 +366,11 @@ func (n *nativePanel) refresh(p *page, now time.Time) bool {
 		Volume: pref.Volume, AllowMic: pref.AllowMic,
 		SwitchKnown: switchKnown, SwitchMuted: switchMuted,
 	}
-	day := glass.Daily{ClockValid: s.Clock && s.Zone != "", Zone: s.Zone, Hours24: pref.Hours24, Weather: glass.Conditions{State: "Unavailable"}}
+	n.home.update(m, now, s.Core == terminal.Connected, !n.asleep.Load())
+	day := glass.Daily{ClockValid: s.Clock && s.Zone != "", Zone: s.Zone, Hours24: pref.Hours24, Weather: glass.Conditions{State: "Disconnected"}}
+	if n.home.view.Status == "Connected" {
+		day.Weather = n.home.view.Weather
+	}
 	if m.Day == nil || *m.Day != day {
 		m.ObserveDay(&day, now)
 	}

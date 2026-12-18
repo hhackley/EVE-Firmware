@@ -28,6 +28,9 @@ func (c Capability) Label(v int) string {
 	if c.Options[0] != "" && v >= 0 && v < len(c.Options) {
 		return c.Options[v]
 	}
+	if c.Unit == " C" || c.Unit == " F" {
+		return strconv.FormatFloat(float64(v)/10, 'f', -1, 64) + c.Unit
+	}
 	return strconv.Itoa(v) + c.Unit
 }
 func (o Operation) String() string {

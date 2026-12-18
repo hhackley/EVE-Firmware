@@ -112,7 +112,10 @@ func (m *Model) ObserveDay(d *Daily, now time.Time) {
 	} else {
 		m.dropSource("System", nil)
 	}
-	m.syncEvent(now, "Weather", d.Weather.WarningID, d.Weather.Warning, d.Weather.Headline, urgent)
+	// A transport interruption does not resolve a household warning.
+	if !m.Prefs.Native || d.Weather.State != "Disconnected" {
+		m.syncEvent(now, "Weather", d.Weather.WarningID, d.Weather.Warning, d.Weather.Headline, urgent)
+	}
 	m.syncEvent(now, "Timers", choose(d.TimerRinging, "timer/"+d.TimerKey, ""), "Timer complete", "The countdown ended on this display.", urgent)
 	m.syncEvent(now, "Alarms", choose(d.AlarmRinging, "alarm/"+d.Ring.ID, ""), "Alarm", "An alarm rang on this display.", urgent)
 	if m.alerting() {

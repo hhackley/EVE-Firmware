@@ -117,6 +117,8 @@ func (n notice) artwork() symbol {
 		return symbol{"timers", "", iris}
 	case "Alarms":
 		return symbol{"alarms", "", iris}
+	case "Litter-Robot":
+		return symbol{"litter", "", iris}
 	case "Smart home":
 		return symbol{"house", "", aqua}
 	case "Doorbell":

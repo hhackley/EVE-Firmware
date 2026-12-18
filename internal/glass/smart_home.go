@@ -47,12 +47,12 @@ func (v *View) smartHome(m Model) {
 	v.button(36, 32, 112, "Back", "Back")
 	v.button(w-148, 32, 112, "Home", "Home")
 	v.aligned(174, 61, 34, ink, w-340, true, "Smart Home", true)
-	if m.Prefs.Native {
+	if m.Prefs.Native && c == nil {
 		v.houseEmpty(l, "Home Assistant unavailable", "No household controls are connected.")
 		return
 	}
 	connected := c != nil && c.Status == "Connected" && !m.House.Restricted
-	v.aligned(175, 97, 17, houseInk, w-205, true, choose(connected, "Synthetic preview  /  Fixture connected", "Synthetic preview"), true)
+	v.aligned(175, 97, 17, houseInk, w-205, true, choose(m.Prefs.Native, choose(connected, "Home Assistant  /  Connected", "Home Assistant"), choose(connected, "Synthetic preview  /  Fixture connected", "Synthetic preview")), true)
 	for i, tab := range houseNav {
 		x, y, width := 49, l.y+23+i*66, 164
 		if l.portrait {
@@ -147,7 +147,7 @@ func (v *View) houseOverview(l houseLayout, m Model) {
 	h := m.House
 	x, y, width := l.x+30, l.y+22, l.w-60
 	v.aligned(x, y+25, 36, ink, width-42, true, "Home overview", true)
-	v.aligned(x, y+65, 19, houseInk, width-48, true, "Shared devices from the fixture", true)
+	v.aligned(x, y+65, 19, houseInk, width-48, true, choose(m.Prefs.Native, "Home Assistant  /  Nearby devices first", "Shared devices from the fixture"), true)
 
 	var favorites [3]house.Device
 	n := 0

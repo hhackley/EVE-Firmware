@@ -22,6 +22,8 @@ type Device struct {
 }
 type Panel struct{ Name, ID string }
 type Catalog struct {
+	Robots        [8]LitterObservation
+	RobotCount    int
 	Panels        [8]Panel
 	Status, Title string
 	Epoch         uint64

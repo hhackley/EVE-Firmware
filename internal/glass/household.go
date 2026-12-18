@@ -9,6 +9,8 @@ import (
 )
 
 type Household struct {
+	CycleID, CycleAction string
+	CycleRevision        uint64
 	Command
 	Catalog *house.Catalog
 	Layout

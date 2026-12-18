@@ -143,6 +143,9 @@ func (m *Model) Apply(a string) string {
 	}
 	if m.Page == "litter" {
 		defer func() {
+			if m.Page != "litter" && m.House.Message == "Confirm" {
+				m.House.Message = ""
+			}
 			if m.Page != "litter" && m.House.Catalog != nil && m.House.Catalog.Status == "Connected" {
 				m.House.Restricted = false
 			}
@@ -454,7 +457,7 @@ func (v *View) detail(m Model) {
 		if firmware == "" {
 			firmware = "Unavailable"
 		}
-		rows = []string{"Core  /  " + state, "Home Assistant  /  " + map[bool]string{true: "Connected", false: "Offline"}[m.Voice], "LANovo  " + firmware + "    /    Protocol 1"}
+		rows = []string{"Core  /  " + state, "Home Assistant  /  " + map[bool]string{true: "Connected", false: "Offline"}[houseEnabled(m) && m.House.Catalog.Status == "Connected"], "LANovo  " + firmware + "    /    Protocol 1"}
 	case "Enrollment":
 		rows = []string{"Welcome to EVE", "Enrollment requires a local administrator.", "Household enrollment is unavailable.", "Credential recovery"}
 		actions = []string{"", "", "", "Recovery"}

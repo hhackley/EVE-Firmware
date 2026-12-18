@@ -1,20 +1,22 @@
-# Household Phase 3 · Kitchen · deployed 3.0.0
+# Household Phase 4 · Kitchen · 3.0.2 prepared
 
-The 3.0.0 pair from `4dfccb2` is installed. Preserve its rollback directory.
-The administrator confirmed display, navigation, rotation, cold-start UI
-and Core communication. Wireless delivery is enabled. Application 3.0.1
-is prepared for administrator publication and physical slider verification.
-The UI now samples the existing GPIO reader on both native microphone
-events and once per second for recovery. A validated open switch, supervisor
-clearance, detected input and existing local permission are all required
-to report unmuted. No microphone capture starts.
+3.0.1 is accepted and retained for wireless rollback. Build only the app with
+`scripts/kitchen/build 3.0.2`. The supervised child reads the installed
+terminal identity through the pinned client for household requests. The
+supervisor still owns enrollment, configuration, heartbeat and updates.
+No HA secrets enter the app. Glass uses confirmed observations, local
+notification acknowledgements and on-demand camera stills. The voice
+unavailable atlas cell is transparent. Hardware and software mute retain
+their own captions. Voice processing remains off. See Core
+`docs/KITCHEN.md` for deployment and acceptance.
+
+## Phase 3 · installed pair
 
 The original pair used `scripts/kitchen/build 3.0.0 initial`. Use a new version without `initial` for application-only releases.
 The native build reuses the pilot compositor with `eve_native` and no
 `eve_synthetic` tag. The existing lanovod service runs the network group,
 holds the management lock and supervises one application. The child owns
-touch, display, motion, speaker and buttons. It neither launches the component
-registry nor opens the enrollment client. Local preferences are separate
+touch, display, motion, speaker and buttons. It does not launch the component registry. Local preferences are separate
 from network state. The app defaults to muted. The switch can only restrict permission
 and voice processing remains off.
 

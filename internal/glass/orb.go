@@ -360,7 +360,10 @@ func (v *View) activity(state string, m Model, now time.Time, level float64) {
 		line(0, 33, 0, 53, 7, secondary)
 		line(-50, -53, 50, 53, 16, white)
 		line(-50, -53, 50, 53, 9, red)
-	case "Offline", "Voice unavailable":
+	case "Voice unavailable":
+		// Leave the glass clear. The caption reports readiness.
+		return
+	case "Offline":
 		path(-41, 0, 40, 27, -.6, secondary, .35)
 		path(41, 0, 40, 27, -.6, secondary, .35)
 		line(-24, 51, 24, -51, 16, white)

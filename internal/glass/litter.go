@@ -3,6 +3,7 @@ package glass
 import (
 	"image"
 	"strconv"
+	"time"
 
 	"github.com/ygelfand/LANovo/internal/house"
 )
@@ -53,6 +54,25 @@ func (c canvas) litterBase(portrait, detail bool) {
 // The selection offset refers only to the positively projected appliance list.
 func (m *Model) litterAction(action string) string {
 	count, _ := m.House.Catalog.LitterCount()
+	h := &m.House
+	if m.Prefs.Native && !h.Restricted {
+		for i := range count {
+			d := h.Catalog.LitterAt(i)
+			if !(count == 1 && m.Nav.Depth == 0 || m.Nav.route() == "appliance/"+d.ID) {
+				continue
+			}
+			if action == "cycle" && (d.Start || d.Stop) && h.Message != "Pending" {
+				h.CycleID, h.CycleRevision, h.CycleAction = d.ID, d.Revision, choose(d.Start, "start", "stop")
+				h.Message = "Confirm"
+				return ""
+			}
+			if action == "confirm-cycle" && h.Message == "Confirm" && h.CycleID == d.ID && h.CycleRevision == d.Revision && (h.CycleAction == "start" && d.Start || h.CycleAction == "stop" && d.Stop) {
+				h.Message = "Pending"
+				return h.CycleAction
+			}
+		}
+		h.Message = ""
+	}
 	if m.House.Restricted || count < 2 {
 		return ""
 	}
@@ -147,6 +167,21 @@ func (v *View) litterApp(m Model) {
 	r := l.controls
 	v.aligned(r.Min.X+26, r.Min.Y+38, 24, ink, r.Dx()-52, true, "Appliance controls", true)
 	v.box(r.Min.X+26, r.Min.Y+72, r.Dx()-52, 73, 16, 0xf3f4fc, .86, false)
+	if m.Prefs.Native && (d.Start || d.Stop) {
+		label := choose(d.Start, "Start cycle", "Power off")
+		msg := m.House.Message
+		if m.House.CycleID != d.ID || m.House.CycleRevision != d.Revision {
+			msg = ""
+		}
+		if msg == "Confirm" {
+			v.cameraKey(r.Min.X+30, r.Min.Y+78, 220, "Confirm "+label, "confirm-cycle", true)
+			v.cameraKey(r.Min.X+270, r.Min.Y+78, 144, "Cancel", "cancel-cycle", false)
+		} else {
+			v.cameraKey(r.Min.X+30, r.Min.Y+78, 200, label, choose(msg == "Pending", "", "cycle"), true)
+			v.aligned(r.Min.X+250, r.Min.Y+108, 18, secondary, r.Dx()-280, false, msg, true)
+		}
+		return
+	}
 	v.cameraGlyph(r.Min.X+61, r.Min.Y+108, "lock")
 	v.aligned(r.Min.X+109, r.Min.Y+108, 20, secondary, r.Dx()-135, false, "Remote controls unavailable", true)
 }
@@ -210,7 +245,7 @@ func (v *View) litterHero(r image.Rectangle, d house.LitterObservation) {
 	v.aligned(x+21, y+171, 37, tone, width-42, true, state, true)
 	freshness := "No current observation"
 	if d.State != "" && !d.Offline {
-		freshness = "Connected  /  Fixture observation"
+		freshness = choose(d.Cycle != "", "Cycle  /  "+d.Cycle, "Connected  /  Fixture observation")
 	}
 	v.aligned(x, y+282, 19, secondary, width, false, freshness, true)
 }
@@ -235,7 +270,8 @@ func (v *View) litterMaintenance(r image.Rectangle, d house.LitterObservation) {
 	v.aligned(x, y, 24, ink, width, true, "Status & maintenance", true)
 	line := 1
 	for _, message := range [...]string{
-		choose(d.State == "Fault", "Appliance reports a fault", ""),
+		d.Warning,
+		choose(d.State == "Fault" && d.Warning == "", "Appliance reports a fault", ""),
 		choose(d.Drawer.Status == "Near capacity" || d.Drawer.Status == "Full", "Waste drawer needs attention", ""),
 		choose(d.Level.Status == "Low", "Litter level is low", ""),
 	} {
@@ -252,4 +288,23 @@ func (v *View) litterMaintenance(r image.Rectangle, d house.LitterObservation) {
 		}
 		v.aligned(x, y+55, 19, secondary, width, false, label, true)
 	}
+}
+
+func (m *Model) ObserveMaintenance(now time.Time) {
+	c := m.House.Catalog
+	if c == nil || c.Status != "Connected" {
+		return
+	}
+	n, ok := c.LitterCount()
+	id, body := "", ""
+	if ok {
+		for i := range n {
+			d := c.LitterAt(i)
+			if d.Warning != "" {
+				id += d.ID + d.Warning
+				body += d.Name + " - " + d.Warning + "  "
+			}
+		}
+	}
+	m.syncEvent(now, "Litter-Robot", id, "Litter-Robot maintenance", body, banner)
 }

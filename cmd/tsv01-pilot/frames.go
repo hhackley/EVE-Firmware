@@ -65,7 +65,9 @@ func (p *page) build(w *gg.Window) gg.View {
 		p.cancelFade()
 		p.current = f
 		p.warmed.Store(false)
-		if old != nil && old.route() == f.route() && old.priority() && f.priority() {
+		// A snapshot cannot be a cached navigation destination or fade layer.
+		discard := old != nil && old.model.Viewer.Token != 0
+		if discard || old != nil && old.route() == f.route() && old.priority() && f.priority() {
 			for i, s := range p.frames {
 				if s == old {
 					p.drop(i, "refresh")
@@ -74,7 +76,7 @@ func (p *page) build(w *gg.Window) gg.View {
 		}
 		p.action = ""
 		p.pressed = image.Rectangle{}
-		if old != nil && old.width == width && old.height == height && old.model.Page != p.model.Page &&
+		if !discard && old != nil && old.width == width && old.height == height && old.model.Page != p.model.Page &&
 			hit && p.transitionStep() != 0 {
 			p.step = p.transitionStep()
 			p.outgoing, p.fadeStart, p.lastFrame = old, now, now

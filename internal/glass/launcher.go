@@ -190,7 +190,7 @@ func (v *View) launcherTile(a tile, r image.Rectangle, m Model) {
 		}
 		break
 	}
-	if a.enabled || a.id == "litter" {
+	if a.enabled {
 		v.hit(r.Min.X, y, r.Dx(), r.Dy(), a.id)
 	}
 	v.text(x, r.Max.Y-choose(detail, 47, 27), choose(quiet, 20, 22), choose(quiet, mutedInk, ink), r.Dx()-12, false, a.name)

@@ -231,10 +231,10 @@ func (v *View) homeStatus(m Model) {
 	p, d := m.Portrait, m.Day
 	title, value, action := "EVE", fallback(string(m.Management.State), "Disabled"), "System"
 	if houseEnabled(m) {
-		title, value, action = "Home / Lab", m.House.Catalog.Status+" / "+strconv.Itoa(m.House.Catalog.Count)+" shared", "house"
+		title, value, action = choose(m.Prefs.Native, "Smart home", "Home / Lab"), m.House.Catalog.Status+" / "+strconv.Itoa(m.House.Catalog.Count)+" shared", "house"
 		if key := m.House.Widgets[0]; key != "" {
 			if card := m.widget(key); card.title != "" {
-				title, value = card.title+" / Lab", card.value
+				title, value = card.title+choose(m.Prefs.Native, "", " / Lab"), card.value
 			}
 		}
 	}

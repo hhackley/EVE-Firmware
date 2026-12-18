@@ -36,6 +36,9 @@ type LitterMetric struct {
 }
 
 type LitterObservation struct {
+	Cycle, Warning string
+	Start, Stop    bool
+	Revision       uint64
 	ID, Name, Area string
 	State          string
 	Offline        bool
@@ -43,8 +46,11 @@ type LitterObservation struct {
 }
 
 func (c *Catalog) LitterCount() (int, bool) {
-	if c == nil || c.Status != "Connected" || !c.litterSource {
+	if c == nil || c.Status != "Connected" || (!c.litterSource && c.RobotCount == 0) {
 		return 0, false
+	}
+	if c.RobotCount > 0 {
+		return c.RobotCount, true
 	}
 	return int(c.litterCount), true
 }
@@ -52,6 +58,9 @@ func (c *Catalog) LitterCount() (int, bool) {
 func (c *Catalog) LitterAt(i int) LitterObservation {
 	if n, _ := c.LitterCount(); i < 0 || i >= n {
 		return LitterObservation{}
+	}
+	if c.RobotCount > 0 {
+		return c.Robots[i]
 	}
 	b := c.litter[i]
 	d := &c.Devices[b.device-1]

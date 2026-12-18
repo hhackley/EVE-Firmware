@@ -114,6 +114,11 @@ func (m *Model) applicationAction(a string) (string, bool) {
 			return "", true
 		}
 	}
+	if a == "litter" && m.Page == "Apps" && !m.Prefs.Native && !m.Demo.Enabled {
+		if _, ok := m.House.Catalog.LitterCount(); !ok {
+			return "", true
+		}
+	}
 	if a == "litter" && (m.Page == "Apps" || m.Demo.Enabled && (m.Page == "" || m.Page == "Notifications")) {
 		m.Demo.back = m.Page
 		m.Page = a
@@ -141,7 +146,7 @@ func (m *Model) applicationAction(a string) (string, bool) {
 				}
 				return "", true
 			}
-			if m.Prefs.Native && m.Page == "house" {
+			if m.Prefs.Native && m.Page == "house" && !houseEnabled(*m) {
 				return "", true
 			}
 			if app.available(*m) {
@@ -313,7 +318,7 @@ func (m Model) tiles() []tile {
 	for _, a := range applications {
 		if a.id != "litter" && a.available(m) {
 			status := "Available"
-			if m.Prefs.Native && (a.id == "house" || a.id == "everyday" || a.id == "alarms" || a.id == "timers") {
+			if m.Prefs.Native && (a.id == "house" && !houseEnabled(m) || a.id == "everyday" || a.id == "alarms" || a.id == "timers") {
 				items = append(items, tile{a.id, a.title, "Unavailable", false})
 				continue
 			}
@@ -321,7 +326,7 @@ func (m Model) tiles() []tile {
 				status = "LANovo only"
 			}
 			if a.id == "house" || a.id == "cameras" || a.id == "everyday" {
-				status = "Simulation"
+				status = choose(m.Prefs.Native, "Home Assistant", "Simulation")
 			}
 			if everydayPage(a.id) && m.everyday == nil {
 				status = "Unavailable"
@@ -354,16 +359,16 @@ func (m Model) tiles() []tile {
 			_, available := m.House.Catalog.LitterCount()
 			status := "Unavailable"
 			if available {
-				status = "Simulation"
+				status = choose(m.Prefs.Native, "Home Assistant", "Simulation")
 			} else if m.Demo.Enabled {
 				status = choose(m.Demo.Stale, "Stale", "Demo")
 			}
-			items = append(items, tile{a.id, a.name, status, available || m.Demo.Enabled})
+			items = append(items, tile{a.id, a.name, status, available || m.Demo.Enabled || m.Prefs.Native})
 			continue
 		}
 		enabled := a.demo && m.Demo.Enabled
 		if houseEnabled(m) && (a.id == "lights" || a.id == "climate") {
-			items = append(items, tile{a.id, a.name, "Simulation", true})
+			items = append(items, tile{a.id, a.name, choose(m.Prefs.Native, "Home Assistant", "Simulation"), true})
 			continue
 		}
 		status := "Unavailable"

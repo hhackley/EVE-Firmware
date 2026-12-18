@@ -58,13 +58,13 @@ func (v *View) cameraView(m Model) {
 	if c.Full && c.State == "Viewing" && c.Token != 0 && m.Phase == "" {
 		area := rect(35, 138, w-70, v.Rect.Dy()-244)
 		if v.cameraFrame(c, area) {
-			v.cameraHeader(w, c.List.Get(c.Selected).Name, "Synthetic video")
+			v.cameraHeader(w, c.List.Get(c.Selected).Name, choose(m.Prefs.Native, "Snapshot", "Synthetic video"))
 			v.cameraKey(36, v.Rect.Dy()-93, 152, "Stop viewing", "Stop", true)
 			v.cameraKey(w-188, v.Rect.Dy()-93, 152, "Exit full screen", "Full", false)
 			return
 		}
 	}
-	v.cameraHeader(w, "Cameras & Doorbells", "Synthetic sources")
+	v.cameraHeader(w, "Cameras & Doorbells", choose(m.Prefs.Native, "Home Assistant  /  Snapshots", "Synthetic sources"))
 	if detail {
 		v.cameraDetail(l, m)
 	} else {
@@ -104,7 +104,7 @@ func (v *View) cameraOverview(l cameraLayout, c Viewer) {
 	case c.Source == nil:
 		title, body, icon = "Camera service unavailable", "A camera catalog is currently unavailable.", "cloud"
 	case c.List[0].ID == 0:
-		title, body, icon = "No shared cameras", "The authorized camera catalog is empty.", "lock"
+		title, body, icon = "No shared cameras", "Share a camera in Home Assistant to see it here.", "lock"
 	}
 	r := l.primary.Inset(18)
 	v.cameraPlaceholder(r, icon, title, body)
@@ -171,13 +171,13 @@ func (v *View) cameraDetail(l cameraLayout, m Model) {
 	viewing := m.Phase == "" && c.State == "Viewing" && device.CanView() && v.cameraFrame(c, media)
 	action, button, body := "", "", ""
 	if viewing {
-		status, tone, button, action = "Synthetic viewing", 0x28604c, "Stop viewing", "Stop"
+		status, tone, button, action = choose(m.Prefs.Native, "Snapshot", "Synthetic viewing"), 0x28604c, "Stop viewing", "Stop"
 		v.cameraKey(r.Max.X-326, r.Max.Y-73, 144, "Full screen", "Full", false)
 	} else if device.CanView() && m.Phase == "" {
 		button, action = "Start viewing", "watch"
 		switch c.State {
 		case "Opening", "Loading":
-			status, body, button, action = "Connecting", "Waiting for the first synthetic frame.", "Cancel", "Stop"
+			status, body, button, action = "Connecting", choose(m.Prefs.Native, "Requesting a snapshot.", "Waiting for the first synthetic frame."), "Cancel", "Stop"
 			tone = cameraAccent
 		case "Viewing", "Interrupted":
 			status, body = "Viewing interrupted", "The most recent frame is unavailable."
@@ -189,10 +189,10 @@ func (v *View) cameraDetail(l cameraLayout, m Model) {
 			status, body = "Viewing stopped", "Start viewing to open a new session."
 			tone = secondary
 		case "Stream failed", "Access denied":
-			status, body = "Stream unavailable", "The request did not establish viewing."
+			status, body = choose(m.Prefs.Native, "Snapshot unavailable", "Stream unavailable"), "The request did not establish viewing."
 			tone = 0x77511e
 		default:
-			status, body = "Ready to view", "Start viewing to open a synthetic stream."
+			status, body = "Ready to view", choose(m.Prefs.Native, "Start viewing to request one snapshot.", "Start viewing to open a synthetic stream.")
 		}
 	} else {
 		switch {
