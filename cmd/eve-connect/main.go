@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -60,12 +61,18 @@ func lockRuntime(path string) (*os.File, error) {
 	return f, nil
 }
 
+var platformAvailable atomic.Bool
+var startPanel func(context.Context)
+
 func run(ctx context.Context) error {
 	f, err := lockRuntime(dir + "/connect.lock")
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	if startPanel != nil {
+		go startPanel(ctx)
+	}
 	// Penghu init owns module loading and the supplicant. Let its boot actions
 	// finish before LANovo starts so the driver load fallback isn't needed.
 	record("waiting for Penghu networking")
@@ -84,6 +91,7 @@ func run(ctx context.Context) error {
 	config.Started(config.Device{Name: "eve-terminal", Model: board.Current().Model})
 	registry := component.Default()
 	registry.Restore(config.Get())
+	platformAvailable.Store(true)
 	group := registry.Group()
 	go observe(ctx, group)
 	return group.Run(ctx)

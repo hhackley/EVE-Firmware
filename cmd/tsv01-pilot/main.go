@@ -1,6 +1,6 @@
-//go:build linux && tsv01_pilot && payload && eve_synthetic && !eve_glass_primary
+//go:build linux && tsv01_pilot && payload && (eve_synthetic || eve_native) && !eve_glass_primary
 
-// TSV-01 has no normal daemon entry, component startup or persistent state.
+// The Penghu renderer runs as a standalone pilot or a supervised native UI.
 package main
 
 import (
@@ -39,6 +39,17 @@ type files struct{}
 
 func (files) ReadFile(path string) ([]byte, error) { return os.ReadFile(path) }
 
+// The native entry installs one hardware owner. Offline pilot builds leave
+// it nil and retain their original drawer and fixtures.
+var panel interface {
+	start(context.Context, *gg.Window)
+	refresh(*page, time.Time) bool
+	apply(*page, string)
+	wake(touch.Contact) bool
+	submitted()
+	sensor(bool)
+}
+
 type page struct {
 	wall          func() time.Time
 	model         glass.Model
@@ -76,6 +87,12 @@ func openGlass(sh *shell.Shell) {
 	if sh.Open() {
 		return
 	}
+	if panel != nil {
+		p := &page{wall: time.Now}
+		panel.refresh(p, time.Now())
+		sh.Push(p)
+		return
+	}
 	p := &page{lab: house.Fixture(), wall: time.Now}
 	m := &p.model
 	m.Management.State = terminal.Disabled
@@ -94,6 +111,10 @@ func openGlass(sh *shell.Shell) {
 }
 
 func (p *page) apply(action string) {
+	if panel != nil {
+		panel.apply(p, action)
+		return
+	}
 	// Effects are never dispatched to native services.
 	if p.model.Apply(action) == "house-refresh" {
 		p.lab.Refresh()
@@ -131,6 +152,9 @@ func home(sh *shell.Shell, exit func()) func(*gg.Window) gg.View {
 func contacts(sh *shell.Shell, w *gg.Window, r *backend.Renderer, width *atomic.Int32) func(touch.Contact) {
 	starts := map[int][2]int{}
 	return func(t touch.Contact) {
+		if panel != nil && panel.wake(t) {
+			return
+		}
 		var start time.Time
 		if profile && (t.Phase == touch.Down || t.Phase == touch.Up) {
 			start = time.Now()
@@ -164,6 +188,9 @@ func contacts(sh *shell.Shell, w *gg.Window, r *backend.Renderer, width *atomic.
 						p.close()
 					}
 					sh.Pop()
+					if panel != nil {
+						openGlass(sh)
+					}
 					w.InvalidateLayout()
 				})
 				return
@@ -215,6 +242,10 @@ func run(parent context.Context) error {
 	if err != nil {
 		return err
 	}
+	if panel != nil {
+		panel.start(ctx, w)
+		openGlass(sh)
+	}
 	r.SetRotation(int(d.Orientation()) / 90)
 	var width atomic.Int32
 	width.Store(int32(vw))
@@ -227,6 +258,9 @@ func run(parent context.Context) error {
 	group.Go(func() error {
 		tracker := motion.NewTracker()
 		sensor, bus, err := motion.Open()
+		if panel != nil {
+			panel.sensor(err == nil)
+		}
 		if err == nil {
 			defer bus.Close()
 		} else {
@@ -263,18 +297,21 @@ func run(parent context.Context) error {
 					pressure := low
 					update := now.Unix()/60 != minute || p.pending.Load()
 					minute = now.Unix() / 60
-					if !update && previous == low && p.warmed.Load() {
+					if panel == nil && !update && previous == low && p.warmed.Load() {
 						continue
 					}
 					w.QueueCommand(func(w *gg.Window) {
 						if sh.Top() == p {
+							if panel != nil && panel.refresh(p, now) {
+								w.InvalidateLayout()
+							}
 							p.pressure(pressure)
 							if update {
 								p.advance()
 								w.InvalidateLayout()
 							} else {
 								if !p.warmed.Load() {
-									p.warm(w, now)
+									p.warm(w, p.wall())
 								}
 							}
 						}
@@ -283,7 +320,9 @@ func run(parent context.Context) error {
 			}
 		}
 	})
-	log.Print("TSV-01 offline drawer ready")
+	if panel == nil {
+		log.Print("TSV-01 offline drawer ready")
+	}
 	err = r.Run(live, w)
 	if p, ok := sh.Top().(*page); ok {
 		p.close()
@@ -313,6 +352,18 @@ func prepareTemp(root string) (string, error) {
 }
 
 func start(ctx context.Context) error {
+	if panel != nil {
+		// Hold the hardware lease across startup and surface teardown.
+		lock, err := os.OpenFile("/data/misc/eve/panel.lock", os.O_CREATE|os.O_RDWR, 0600)
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
+		if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			return err
+		}
+	}
+
 	dir, err := prepareTemp("/data/misc/lanovo/pilot-tmp")
 	if err != nil {
 		return err

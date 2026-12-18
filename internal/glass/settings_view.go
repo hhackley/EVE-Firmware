@@ -119,7 +119,11 @@ func (v *View) preferences(m Model) {
 			v.settingsReadout(x, y+125, span, "Screen layout", choose(m.Portrait, "Portrait", "Landscape"), "Orientation follows the native display.")
 			v.settingsReadout(x, y+224, span, "Voice assistant", assistantAvailability(m), "Availability follows the native voice and privacy controls.")
 			v.settingsReadout(x, y+323, span, "Installed firmware", fallback(m.Firmware, "Unavailable"), "See Terminal information for public device status.")
-			v.settingsReadout(x, y+422, span, "Device settings", choose(m.Prefs.Locked, "PIN configured", "PIN unset"), "The native policy applies when a preference needs approval.")
+			if m.Prefs.Native {
+				v.settingsReadout(x, y+422, span, "Speaker", choose(m.Prefs.Speaker, "Available", "Unavailable"), "Use Sound to adjust volume and test playback.")
+			} else {
+				v.settingsReadout(x, y+422, span, "Device settings", choose(m.Prefs.Locked, "PIN configured", "PIN unset"), "The native policy applies when a preference needs approval.")
+			}
 		}
 		return
 	}
@@ -129,7 +133,7 @@ func (v *View) preferences(m Model) {
 	v.aligned(x, y, 37, ink, span, true, title, true)
 	description := fallback(category.description, "Manage these preferences through their existing owner.")
 	if route == "Appearance" {
-		description = "Rendering quality applies until Glass restarts."
+		description = choose(m.Prefs.Native, "Rendering quality is saved on this terminal.", "Rendering quality applies until Glass restarts.")
 	}
 	v.aligned(x, y+42, 20, mutedInk, span, false, description, true)
 	if route == "Appearance" {

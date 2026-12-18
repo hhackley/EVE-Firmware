@@ -36,6 +36,6 @@ void main() {
         vec3 tint=i==0?vec3(145,226,255):vec3(255,180,238);
         rgb=mix(rgb,tint/255.,f*f*44./256.);
     }
-    vec4 icon=sampleAt(clamp(p+64.,0.,127.)+vec2(0.,778.));
+    vec4 icon=sampleAt(clamp(p+64.,0.,127.)+vec2(128.*tm[0].z,778.));
     frag_color=vec4(icon.rgb+rgb*(1.-icon.a),1.);
 }

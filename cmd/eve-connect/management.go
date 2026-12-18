@@ -16,6 +16,8 @@ import (
 	shared "github.com/ygelfand/libcountertop/pkg/runtime/component"
 )
 
+var privacy = buttons.ReadMicMute
+
 var management = &manager{
 	path:      dir,
 	connected: func() bool { return dhcp.Get().Lease() != nil },
@@ -70,5 +72,5 @@ func (m *manager) Run(ctx context.Context) error {
 	}
 	m.client.Store(c)
 	// The existing client owns backoff, config revisions and revocation.
-	return c.Run(ctx, buttons.ReadMicMute)
+	return c.Run(ctx, privacy)
 }

@@ -1,4 +1,4 @@
-//go:build linux && tsv01_pilot && payload && eve_synthetic && !eve_glass_primary
+//go:build linux && tsv01_pilot && payload && (eve_synthetic || eve_native) && !eve_glass_primary
 
 package main
 
@@ -144,6 +144,9 @@ func (s *submission) compose(p *page, now time.Time, q []float32, r []uint32) ([
 	// run (slot, texture, scissor, first, count, tm, tm2).
 	phase, lift := glass.PilotOrbPhase(now)
 	run := [40]uint32{orbSlot, orbTexture, 0, 0, 0, 0, uint32(len(q) / 36), 1, math.Float32bits(phase), math.Float32bits(lift)}
+	if !p.model.Muted {
+		run[10] = math.Float32bits(1)
+	}
 	b.runs = append(append(b.runs[:0], r...), run[:]...)
 	b.quads = append(b.quads[:0], q...)
 	rect := glass.AnimationBounds(p.model.Portrait)

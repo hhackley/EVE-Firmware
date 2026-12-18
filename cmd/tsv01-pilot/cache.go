@@ -1,4 +1,4 @@
-//go:build linux && tsv01_pilot && payload && eve_synthetic && !eve_glass_primary
+//go:build linux && tsv01_pilot && payload && (eve_synthetic || eve_native) && !eve_glass_primary
 
 package main
 

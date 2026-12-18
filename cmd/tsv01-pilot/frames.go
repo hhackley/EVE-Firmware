@@ -1,4 +1,4 @@
-//go:build linux && tsv01_pilot && payload && eve_synthetic && !eve_glass_primary
+//go:build linux && tsv01_pilot && payload && (eve_synthetic || eve_native) && !eve_glass_primary
 
 package main
 
@@ -17,6 +17,10 @@ import (
 var profile = os.Getenv("EVE_PILOT_PROFILE") == "1"
 
 func (p *page) advance() {
+	if panel != nil {
+		p.model.EnforceAdministrationBoundary()
+		return
+	}
 	m := &p.model
 	if m.House.Result == house.Accepted {
 		p.lab.Observe(m.House.Request)
@@ -214,6 +218,9 @@ func (s *submission) Frame(rot int, c [4]float32, q []float32, r []uint32) (uint
 	}
 	a, b, err := s.Sink.Frame(rot, c, q, r)
 	end := time.Now()
+	if panel != nil && err == nil && p != nil && p.current != nil && p.navReady {
+		panel.submitted()
+	}
 	if p != nil && p.flash {
 		p.flash = false
 		if !p.holding {

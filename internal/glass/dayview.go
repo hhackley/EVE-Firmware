@@ -264,8 +264,16 @@ func (v *View) daily(m Model) {
 			l.label(492, 21, secondary, false, choose(m.Day.ClockValid, "System time available", "Waiting for time sync"))
 		}
 	case "timers":
+		if m.Prefs.Native {
+			l.label(220, 30, ink, true, "Timers unavailable")
+			return
+		}
 		l.timers(m)
 	case "alarms":
+		if m.Prefs.Native {
+			l.label(220, 30, ink, true, "Alarms unavailable")
+			return
+		}
 		l.alarms(m)
 	case "Notifications":
 		l.notifications(m)

@@ -10,6 +10,8 @@ import (
 // Preferences is a comparable projection. Never put a PIN, network name,
 // credentials, raw HA response or configuration object into a frame.
 type Preferences struct {
+	Native, Speaker, AllowMic                            bool
+	Volume                                               int
 	Commands, SpeechHelper                               bool
 	CameraPresent, CameraKnown, CameraCovered            bool
 	Gain, GainMax                                        int
@@ -96,6 +98,34 @@ func (m Model) options() []Option {
 			return row("", t, "Unavailable")
 		}
 		return rangeRow("level"+strconv.Itoa(i), t, m.Media.Levels[i], 0, 100, 1, "%")
+	}
+	if p.Native {
+		switch m.Nav.route() {
+		case "Audio":
+			if !p.Speaker {
+				return []Option{row("", "Speaker", "Unavailable")}
+			}
+			return []Option{rangeRow("volume", "Master volume", p.Volume, 0, 100, 1, "%"), row("tone", "Test speaker", "Play a short tone")}
+		case "Privacy":
+			return []Option{
+				row("", "Microphone input", choose(m.Known, "Detected", "Unavailable")),
+				row("", "Microphone", mic),
+				flagRow("allow", "Allow when switch permits", p.AllowMic),
+				row("", "Voice processing", "Unavailable"),
+			}
+		case "Connectivity":
+			return []Option{row("", "Wi-Fi", choose(p.Wireless, "Connected", "Disconnected")), row("", "Core management", string(m.Management.State))}
+		case "Accessibility":
+			return []Option{flagRow("motion", "Reduced motion", m.Reduced)}
+		case "More preferences":
+			return []Option{row("", "Additional settings", "Unavailable")}
+		case "Display":
+			light := rangeRow("brightness", "Brightness", p.Brightness, 10, 100, 1, "%")
+			if !p.Board {
+				light = row("", "Brightness", "Unavailable")
+			}
+			return []Option{light, pickRow("after", "Idle timeout", p.Timeout, "Core|30s|1m|2m|5m|15m|never"), row("", "Orientation", choose(m.Portrait, "Portrait", "Landscape")+choose(p.Motion, " / sensor", " / fixed")), flagRow("hours", "24-hour clock", p.Hours24)}
+		}
 	}
 	switch m.Nav.route() {
 	case "", "More preferences":

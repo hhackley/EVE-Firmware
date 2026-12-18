@@ -84,7 +84,7 @@ func (v *View) primaryClock(m Model, now time.Time, x, y int) {
 	if m.Day != nil {
 		clock, date = m.localTime(now)
 	}
-	if pilotBuild && (m.Day == nil || m.Demo.Enabled) && m.Bulletins.Health == "" {
+	if pilotBuild && (m.Prefs.Native || m.Day == nil || m.Demo.Enabled) && m.Bulletins.Health == "" {
 		v.captureClock(x, y)
 	}
 	if m.Page == "" {

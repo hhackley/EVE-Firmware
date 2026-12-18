@@ -1,4 +1,4 @@
-//go:build linux && tsv01_pilot && payload && eve_synthetic && !eve_glass_primary
+//go:build linux && tsv01_pilot && payload && (eve_synthetic || eve_native) && !eve_glass_primary
 
 package glass
 
@@ -91,12 +91,12 @@ func (v *View) captureClock(x, y int) {
 	draw.Draw(v.clockBase, r, v.RGBA, r.Min, draw.Src)
 }
 
-// Only the fixed offline fixture has no timezone, daily data or live voice.
+// Native pages use the configured local wall clock and immutable daily state.
 func (m Model) PilotTime(now time.Time) (field uint8, minute int64) {
 	if m.Page == "Settings" && m.Prefs.Enabled {
 		return 0, 0
 	}
-	if (m.Day == nil || m.Demo.Enabled) && m.Management.Config.Zone == "" && m.Demo.count == 0 && !m.FrameActive() && m.Bulletins.Health == "" {
+	if (m.Prefs.Native || (m.Day == nil || m.Demo.Enabled) && m.Management.Config.Zone == "") && m.Demo.count == 0 && !m.FrameActive() && m.Bulletins.Health == "" {
 		switch m.Page {
 		case "weather":
 			// Only the local date affects today’s high/low on the synthetic overview.
@@ -183,7 +183,7 @@ func (c canvas) pilotField(id fieldID) {
 // PilotOrbFrame paints just the offline ornament. Only the geometry gets
 // the idle pulse. The actual mute symbol, model and hit map stay unchanged.
 func (m Model) PilotOrbFrame(now time.Time) *image.RGBA {
-	if !m.Muted || m.Voice || m.Reduced || m.alerting() || m.Line.busy() || m.Nav.Result != "" ||
+	if (!m.Muted && !m.Prefs.Native) || m.Voice || m.Reduced || m.alerting() || m.Line.busy() || m.Nav.Result != "" ||
 		(m.Page != "" && m.Page != "Conversation") || m.bannerAt(now).key != 0 || m.bulletinTitle(now) != "" {
 		return nil
 	}
@@ -206,7 +206,7 @@ func (m Model) PilotOrbFrame(now time.Time) *image.RGBA {
 
 // One immutable texture for the existing ES3 surface. Four 389px cells
 // contain the three premultiplied shells and the clean background.
-// The last strip holds the exact muted icon over transparent black.
+// The last strip holds the mute and voice-unavailable icons.
 func pilotAtlas(sky *image.RGBA, portrait bool) *image.RGBA {
 	const n = shellSide
 	a := image.NewRGBA(image.Rect(0, 0, 2*n, 2*n+128))
@@ -223,24 +223,26 @@ func pilotAtlas(sky *image.RGBA, portrait bool) *image.RGBA {
 	draw.Draw(a, sky.Rect.Sub(sky.Rect.Min).Add(image.Pt(n, n)), sky, sky.Rect.Min, draw.Src)
 	// Recover antialiased coverage by rendering the original icon twice.
 	x, y := orbCenter(portrait)
-	mask := func(bg image.Image) *image.RGBA {
-		r := rect(x-64, y-64, 128, 128)
-		v := View{canvas: canvas{image.NewRGBA(r)}}
-		draw.Draw(v.RGBA, r, bg, image.Point{}, draw.Src)
-		v.activity("Microphone muted", Model{Portrait: portrait, Muted: true}, time.Time{}, 0)
-		return v.RGBA
+	for i, state := range []string{"Microphone muted", "Voice unavailable"} {
+		mask := func(bg image.Image) *image.RGBA {
+			r := rect(x-64, y-64, 128, 128)
+			v := View{canvas: canvas{image.NewRGBA(r)}}
+			draw.Draw(v.RGBA, r, bg, image.Point{}, draw.Src)
+			v.activity(state, Model{Portrait: portrait, Muted: i == 0}, time.Time{}, 0)
+			return v.RGBA
+		}
+		dark, light := mask(image.Black), mask(image.White)
+		for i := 0; i < len(dark.Pix); i += 4 {
+			dark.Pix[i+3] = 255 - (light.Pix[i] - dark.Pix[i])
+		}
+		draw.Draw(a, rect(i*128, 2*n, 128, 128), dark, dark.Rect.Min, draw.Src)
 	}
-	dark, light := mask(image.Black), mask(image.White)
-	for i := 0; i < len(dark.Pix); i += 4 {
-		dark.Pix[i+3] = 255 - (light.Pix[i] - dark.Pix[i])
-	}
-	draw.Draw(a, rect(0, 2*n, 128, 128), dark, dark.Rect.Min, draw.Src)
 	return a
 }
 
 // PilotOrbAtlas never waits for a foreground or speculative draw.
 func (m Model) PilotOrbAtlas(now time.Time) *image.RGBA {
-	if !m.Muted || m.Voice || m.Reduced || m.alerting() || m.Line.busy() || m.Nav.Result != "" ||
+	if (!m.Muted && !m.Prefs.Native) || m.Voice || m.Reduced || m.alerting() || m.Line.busy() || m.Nav.Result != "" ||
 		(m.Page != "" && m.Page != "Conversation") || m.bannerAt(now).key != 0 || m.bulletinTitle(now) != "" {
 		return nil
 	}

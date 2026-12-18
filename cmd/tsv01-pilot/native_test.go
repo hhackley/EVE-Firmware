@@ -1,0 +1,133 @@
+//go:build linux && tsv01_pilot && payload && eve_native && !eve_glass_primary
+
+package main
+
+import (
+	"context"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	gg "github.com/go-gui-org/go-gui/gui"
+	"github.com/ygelfand/LANovo/internal/glass"
+	"github.com/ygelfand/LANovo/internal/kitchen"
+	"github.com/ygelfand/LANovo/internal/terminal"
+	"github.com/ygelfand/libcountertop/pkg/display/appearance"
+	backend "github.com/ygelfand/libcountertop/pkg/display/gogui"
+	"github.com/ygelfand/libcountertop/pkg/display/shell"
+	"github.com/ygelfand/libcountertop/pkg/input/touch"
+	"github.com/ygelfand/libcountertop/pkg/settings/schema"
+)
+
+func projection() *nativePanel {
+	n := &nativePanel{level: 60, settings: kitchen.Settings{FPS: 15}, skip: map[int]bool{}}
+	n.state.Store(&kitchen.State{Core: terminal.Connected, Clock: true, Zone: "America/Chicago", Associated: true, Known: true, Brightness: 60})
+	return n
+}
+
+func TestNativeState(t *testing.T) {
+	n := projection()
+	p := new(page)
+	now := time.Now()
+	n.refresh(p, now)
+	m := &p.model
+	if !m.Muted || m.Voice || m.Demo.Enabled || p.lab != nil || m.Hardware.WiFi != glass.WiFiConnected || m.Management.State != terminal.Connected || m.Day.Weather.Temperature != "" {
+		t.Fatal("projection")
+	}
+	if n.refresh(p, now) {
+		t.Fatal("invalidated stable projection")
+	}
+	n.settings.AllowMic = true
+	n.refresh(p, now)
+	if m.Muted || m.Voice {
+		t.Fatal("availability")
+	}
+	for _, portrait := range []bool{false, true} {
+		m.Portrait = portrait
+		for _, page := range []string{"", "Apps", "Conversation", "weather", "house", "Microphone", "diagnostics", "Settings"} {
+			m.Page = page
+			if glass.PilotDraw(*m, p.wall(), nil, new(atomic.Bool), nil) == nil {
+				t.Fatal(page)
+			}
+		}
+	}
+	n.state.Store(&kitchen.State{Blocked: true, Core: terminal.Offline})
+	n.refresh(p, now)
+	if !m.Muted || m.Management.State != terminal.Offline {
+		t.Fatal("loss")
+	}
+	n.asleep.Store(true)
+	if !n.wake(touch.Contact{Phase: touch.Down}) || !n.wake(touch.Contact{Phase: touch.Up}) || n.wake(touch.Contact{Phase: touch.Down}) {
+		t.Fatal("wake gesture")
+	}
+	if idleDuration("Core", 63) != 63*time.Second || idleDuration("never", 63) != 0 {
+		t.Fatal("idle")
+	}
+}
+
+type nativeSink struct{ orb atomic.Bool }
+
+func (*nativeSink) Program(int, string, string) error                          { return nil }
+func (*nativeSink) Texture(uint32, int, int, int, int, int, int, []byte) error { return nil }
+func (s *nativeSink) Frame(_ int, _ [4]float32, _ []float32, r []uint32) (uint32, uint32, error) {
+	if len(r) >= 40 && r[len(r)-40] == orbSlot {
+		s.orb.Store(true)
+	}
+	return 0, 0, nil
+}
+func TestNativeBootAndTouch(t *testing.T) {
+	prev := panel
+	n := projection()
+	panel = n
+	defer func() { panel = prev }()
+	sh := shell.New()
+	var settings schema.Screen
+	gg.SetTheme(appearance.Look("", "", "medium", settings.Font, settings.Custom))
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	w := gg.SimpleWindow("EVE", 1280, 800, sh, func(w *gg.Window) { w.SetView(home(sh, cancel)) })
+	sink := new(nativeSink)
+	r, e := newRenderer(&submission{Sink: sink, sh: sh}, w)
+	if e != nil {
+		cancel()
+		t.Fatal(e)
+	}
+	openGlass(sh)
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx, w) }()
+	defer func() { cancel(); <-done; sh.Top().(*page).close() }()
+	for !sink.orb.Load() && ctx.Err() == nil {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !n.ready.Load() || !sink.orb.Load() {
+		t.Fatal("Home or GPU submission missing")
+	}
+	r.Touch(backend.Began, 1, 1172, 682)
+	r.Touch(backend.Ended, 1, 1172, 682)
+	var apps atomic.Bool
+	for ctx.Err() == nil {
+		w.QueueCommand(func(*gg.Window) { p := sh.Top().(*page); apps.Store(p.current != nil && p.current.route() == "Apps") })
+		time.Sleep(20 * time.Millisecond)
+		if apps.Load() {
+			return
+		}
+	}
+	t.Fatal("launcher geometry changed")
+}
+
+func TestPanelSettings(t *testing.T) {
+	n := projection()
+	n.path = t.TempDir() + "/panel.json"
+	p := new(page)
+	n.refresh(p, time.Now())
+	for _, action := range []string{"Settings", "category/Privacy", "pref/allow", "Apply", "category/Appearance", "quality/high", "category/Display", "pref/after", "value/1", "Apply"} {
+		n.apply(p, action)
+	}
+	var saved kitchen.Settings
+	if !kitchen.Read(n.path, &saved) || !saved.AllowMic || saved.FPS != 30 || idleDuration(saved.Timeout, 60) != 30*time.Second {
+		t.Fatalf("settings %+v", saved)
+	}
+	n.locked = true
+	if n.save(kitchen.Settings{}) {
+		t.Fatal("lock bypass")
+	}
+}

@@ -52,7 +52,7 @@ var applications = []application{
 	{"diagnostics", "Diagnostics", adminEnabled, (*View).household, (*Model).adminAction},
 	{"admin", "Administration", adminEnabled, (*View).household, (*Model).adminAction},
 	{"cameras", "Cameras", func(m Model) bool { return m.Viewer.Enabled }, (*View).household, (*Model).cameraAction},
-	{"house", "Smart home", houseEnabled, (*View).household, (*Model).houseAction},
+	{"house", "Smart home", func(m Model) bool { return m.Prefs.Native || houseEnabled(m) }, (*View).household, (*Model).houseAction},
 	{"media", "Music", func(m Model) bool { return m.Media.Enabled }, (*View).media, (*Model).mediaAction},
 
 	{"intercom", "Intercom", func(m Model) bool { return m.Line.Enabled }, (*View).intercom, (*Model).intercomAction},
@@ -139,6 +139,9 @@ func (m *Model) applicationAction(a string) (string, bool) {
 				} else if a == "Back" && app.id == "litter" {
 					m.Page = m.Demo.back
 				}
+				return "", true
+			}
+			if m.Prefs.Native && m.Page == "house" {
 				return "", true
 			}
 			if app.available(*m) {
@@ -310,6 +313,10 @@ func (m Model) tiles() []tile {
 	for _, a := range applications {
 		if a.id != "litter" && a.available(m) {
 			status := "Available"
+			if m.Prefs.Native && (a.id == "house" || a.id == "everyday" || a.id == "alarms" || a.id == "timers") {
+				items = append(items, tile{a.id, a.title, "Unavailable", false})
+				continue
+			}
 			if a.id == "admin" {
 				status = "LANovo only"
 			}

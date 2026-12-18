@@ -1,0 +1,27 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+source /opt/eve/build/stage-g/go-env.sh
+export CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 GOPROXY=off
+umask 077
+version=${1:?supply an application version}
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+out=/opt/eve/build/kitchen-$version
+mkdir -p "$out"
+flags="-s -w -X github.com/ygelfand/LANovo/internal/layout.BuildDate=2026-12-17T00:00:00Z"
+go build -trimpath -buildvcs=false -ldflags "$flags -X main.version=$version" -tags payload,eve_native,tsv01_pilot -o "$out/application" ./cmd/tsv01-pilot
+sha256sum "$out/application" | cut -d' ' -f1 > "$out/release"
+echo "$out"
+[[ ${2:-} == initial ]] || exit 0
+go build -trimpath -buildvcs=false -ldflags "$flags" -tags eve_native,eve_connectivity,eve_household -o "$out/lanovod" ./cmd/eve-connect
+old=/opt/eve/build/tsv01-connectivity/native
+serial=$(sed -n "s/^\$""serial = '\([[:alnum:]]*\)'.*/\1/p" "$old/Recover-TSV01.ps1")
+[[ $serial =~ ^[[:alnum:]]+$ ]]
+sed "s/@serial@/$serial/" scripts/kitchen/Install.ps1 > "$out/Install.ps1"
+digest(){ sha256sum "$1"|cut -d' ' -f1; }
+sed -e "s/@app@/$(cat "$out/release")/" -e "s/@service@/$(digest "$out/lanovod")/" -e "s/@profile@/$(digest "$old/terminal.json")/" scripts/kitchen/device.sh > "$out/device.sh"
+cp LICENSE internal/glass/FONT-LICENSE "$out/"
+cd "$out"
+sha256sum application release lanovod device.sh Install.ps1 LICENSE FONT-LICENSE > SHA256SUMS
+tar cf kitchen.tar application release lanovod device.sh Install.ps1 LICENSE FONT-LICENSE SHA256SUMS
+sha256sum kitchen.tar

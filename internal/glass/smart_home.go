@@ -47,6 +47,10 @@ func (v *View) smartHome(m Model) {
 	v.button(36, 32, 112, "Back", "Back")
 	v.button(w-148, 32, 112, "Home", "Home")
 	v.aligned(174, 61, 34, ink, w-340, true, "Smart Home", true)
+	if m.Prefs.Native {
+		v.houseEmpty(l, "Home Assistant unavailable", "No household controls are connected.")
+		return
+	}
 	connected := c != nil && c.Status == "Connected" && !m.House.Restricted
 	v.aligned(175, 97, 17, houseInk, w-205, true, choose(connected, "Synthetic preview  /  Fixture connected", "Synthetic preview"), true)
 	for i, tab := range houseNav {

@@ -1,0 +1,311 @@
+//go:build linux && tsv01_pilot && payload && eve_native && !eve_glass_primary
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
+	"sync/atomic"
+	"time"
+
+	gg "github.com/go-gui-org/go-gui/gui"
+	"github.com/ygelfand/LANovo/internal/config"
+	"github.com/ygelfand/LANovo/internal/glass"
+	"github.com/ygelfand/LANovo/internal/hardware/buttons"
+	"github.com/ygelfand/LANovo/internal/hardware/display"
+	"github.com/ygelfand/LANovo/internal/hardware/speaker"
+	"github.com/ygelfand/LANovo/internal/kitchen"
+	"github.com/ygelfand/LANovo/internal/terminal"
+	"github.com/ygelfand/libcountertop/pkg/input/touch"
+	"github.com/ygelfand/libcountertop/pkg/settings/schema"
+)
+
+var version = "development"
+
+func init() { panel = &nativePanel{} }
+
+type nativePanel struct {
+	path   string
+	locked bool
+	camera atomic.Uint32
+
+	state                        atomic.Pointer[kitchen.State]
+	settings                     kitchen.Settings
+	sound, ready, asleep, motion atomic.Bool
+	skip                         map[int]bool // touch reader only
+	lastPulse                    time.Time
+	level                        int
+	failed                       bool
+	zone                         string
+	location                     *time.Location
+}
+
+func (n *nativePanel) submitted() { n.ready.Store(true) }
+func (n *nativePanel) start(ctx context.Context, w *gg.Window) {
+	n.path = kitchen.SettingsPath
+	n.settings = kitchen.Load()
+	n.locked = config.LoadError() != nil || config.Get().Lock.PIN != ""
+	n.skip = make(map[int]bool)
+	go func() {
+		dec := json.NewDecoder(os.Stdin)
+		for {
+			var s kitchen.State
+			if dec.Decode(&s) != nil {
+				if ctx.Err() == nil {
+					os.Exit(1)
+				}
+				return
+			}
+			n.state.Store(&s)
+		}
+	}()
+	volume := n.settings.Volume
+	go func() {
+		sp := speaker.Get()
+		if sp.Start(ctx) != nil {
+			return
+		}
+		defer sp.Close()
+		if !(speaker.Amplifier{}).Startup().Done {
+			return
+		}
+		sp.SetLevel(schema.StreamMain, volume)
+		sp.SetLevel(schema.StreamMedia, 100)
+		n.sound.Store(true)
+		defer n.sound.Store(false)
+		_ = sp.Run(ctx)
+	}()
+	go func() {
+		keys := buttons.Get()
+		if keys.Start(ctx) != nil {
+			return
+		}
+		defer keys.Close()
+		setCover := func(covered bool) {
+			state := glass.CameraUncovered
+			if covered {
+				state = glass.CameraCovered
+			}
+			n.camera.Store(uint32(state))
+		}
+		if covered, known := keys.State(buttons.CameraCover); known {
+			setCover(covered)
+		}
+		defer n.camera.Store(uint32(glass.CameraUnknown))
+		off := keys.Events.Listen(func(e buttons.Event) {
+			if e.Button == buttons.CameraCover {
+				setCover(e.Pressed)
+				return
+			}
+			if !e.Pressed || (e.Button != buttons.VolumeUp && e.Button != buttons.VolumeDown) {
+				return
+			}
+			w.QueueCommand(func(*gg.Window) {
+				if !n.sound.Load() {
+					return
+				}
+				step := 5
+				if e.Button == buttons.VolumeDown {
+					step = -5
+				}
+				next := n.settings
+				next.Volume = max(0, min(100, next.Volume+step))
+				if n.save(next) {
+					n.tone()
+				}
+			})
+		})
+		defer off()
+		_ = keys.Run(ctx)
+	}()
+}
+
+func (n *nativePanel) tone() {
+	if !n.sound.Load() {
+		return
+	}
+	const count = speaker.Rate / 7
+	samples := make([]int16, count*2)
+	for i := range count {
+		x := float64(i) * math.Pi
+		sample := int16(4200 * math.Sin(880*x/speaker.Rate) * math.Sin(x/count))
+		samples[i*2], samples[i*2+1] = sample, sample
+	}
+	speaker.Get().Play(samples)
+}
+
+func (n *nativePanel) save(next kitchen.Settings) bool {
+	if n.locked || kitchen.Save(n.path, next) != nil {
+		return false
+	}
+	if next.Volume != n.settings.Volume && n.sound.Load() {
+		speaker.Get().SetLevel(schema.StreamMain, next.Volume)
+	}
+	n.settings = next
+	return true
+}
+
+func (n *nativePanel) apply(p *page, action string) {
+	m := &p.model
+	effect := m.Apply(action)
+	next := n.settings
+	switch effect {
+	case "protected-setting":
+		if m.Prefs.Locked {
+			m.FinishSetting("Unavailable")
+			return
+		}
+		o, ok := m.AuthorizedSetting()
+		if !ok {
+			return
+		}
+		value := m.UI.Draft
+		switch o.Key {
+		case "brightness":
+			next.Brightness = value
+		case "volume":
+			next.Volume = value
+		case "tone":
+			n.tone()
+			m.FinishSetting("")
+			return
+		case "after":
+			next.Timeout = o.Display(value)
+		case "motion":
+			next.Reduced = value == 1
+		case "hours":
+			next.Hours24 = value == 1
+		case "allow":
+			next.AllowMic = value == 1
+		default:
+			m.FinishSetting("Unavailable")
+			return
+		}
+	case "":
+		if m.FPS == next.FPS {
+			return
+		}
+		next.FPS = m.FPS
+	default:
+		m.Tools.Hint = "Unavailable"
+		return
+	}
+	if !n.save(next) {
+		m.FinishSetting("Could not save")
+	} else {
+		m.FinishSetting("Saved")
+	}
+	n.refresh(p, time.Now())
+	if n.failed {
+		m.FinishSetting("Backlight unavailable")
+	}
+}
+
+func (n *nativePanel) wake(c touch.Contact) bool {
+	if c.Phase == touch.Down && n.asleep.Load() {
+		n.skip[c.ID] = true
+	}
+	if !n.skip[c.ID] {
+		return false
+	}
+	if c.Phase == touch.Up {
+		delete(n.skip, c.ID)
+	}
+	// The window loop acknowledges wake before accepting another gesture.
+	n.asleep.Store(false)
+	return true
+}
+
+func idleDuration(timeout string, seconds int) time.Duration {
+	if timeout == "never" {
+		return 0
+	}
+	if d, e := time.ParseDuration(timeout); e == nil && d >= 30*time.Second {
+		return d
+	}
+	if seconds < 15 {
+		seconds = 300
+	}
+	return time.Duration(seconds) * time.Second
+}
+func (n *nativePanel) refresh(p *page, now time.Time) bool {
+	if n.ready.Load() && now.Sub(n.lastPulse) >= 5*time.Second {
+		fmt.Println("ready")
+		n.lastPulse = now
+	}
+	s := kitchen.State{Core: terminal.Offline, Blocked: true}
+	if current := n.state.Load(); current != nil {
+		s = *current
+	}
+	pref := n.settings
+	m := &p.model
+	old := *m
+	if n.location == nil || n.zone != s.Zone {
+		n.zone = s.Zone
+		loc, e := time.LoadLocation(s.Zone)
+		if e != nil {
+			loc = time.UTC
+		}
+		n.location = loc
+	}
+	p.wall = func() time.Time { return time.Now().In(n.location) }
+	m.Management = glass.ManagementPresentation(terminal.Snapshot{State: s.Core, Config: terminal.Config{Zone: s.Zone, Locale: s.Locale, Indicator: s.Indicator}})
+	m.Hardware.Camera = glass.CameraCover(n.camera.Load())
+	m.Hardware.WiFi = glass.WiFiUnavailable
+	if s.Associated {
+		m.Hardware.WiFi = glass.WiFiConnected
+	} else if s.Radio {
+		m.Hardware.WiFi = glass.WiFiDisconnected
+	}
+	m.Connect(false, s.Blocked || !pref.AllowMic || !s.Known, s.Known)
+	m.Admin.Enabled = true
+	m.Viewer.Blocked = true
+	m.FPS, m.Reduced = pref.FPS, pref.Reduced
+	m.Firmware = "0.0.13 / " + version
+	light := pref.Brightness
+	if light == 0 {
+		light = s.Brightness
+	}
+	if light == 0 {
+		light = 65
+	}
+	light = max(10, min(100, light))
+	waking := n.level == 0 && !n.asleep.Load()
+	if p.lastInput.IsZero() || waking {
+		p.lastInput = now
+	}
+	idle := idleDuration(pref.Timeout, s.Idle)
+	if !p.holding && idle > 0 && now.Sub(p.lastInput) >= idle {
+		n.asleep.Store(true)
+	}
+	target := light
+	if n.asleep.Load() {
+		target = 0
+	}
+	if target != n.level {
+		n.failed = display.Get().Brightness(target) != nil
+		n.level = target
+		if n.failed {
+			n.asleep.Store(false)
+		}
+	}
+	timeout := pref.Timeout
+	if timeout == "" {
+		timeout = "Core"
+	}
+	m.Prefs = glass.Preferences{
+		Native: true, Locked: n.locked, Enabled: true, Model: "Penghu",
+		Board: !n.failed, Motion: n.motion.Load(), Brightness: light, Timeout: timeout,
+		Hours24: pref.Hours24, Wireless: s.Associated, Speaker: n.sound.Load(),
+		Volume: pref.Volume, AllowMic: pref.AllowMic,
+	}
+	day := glass.Daily{ClockValid: s.Clock && s.Zone != "", Zone: s.Zone, Hours24: pref.Hours24, Weather: glass.Conditions{State: "Unavailable"}}
+	if m.Day == nil || *m.Day != day {
+		m.ObserveDay(&day, now)
+	}
+	return waking || old != *m
+}
+func (n *nativePanel) sensor(on bool) { n.motion.Store(on) }

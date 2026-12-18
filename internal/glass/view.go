@@ -70,6 +70,9 @@ func (m Model) Status() string {
 	case !m.Known:
 		return "Voice unavailable"
 	case !m.Voice:
+		if m.Prefs.Native {
+			return "Voice unavailable"
+		}
 		return "Offline"
 	case m.Phase == "Error":
 		return "Please try again"

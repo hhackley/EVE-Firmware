@@ -1,12 +1,29 @@
+# Household Phase 3 · Kitchen · host prepared
+
+Run `scripts/kitchen/build 3.0.0 initial` on Core for the pair and desktop
+installer. Use a new version without `initial` for application-only releases.
+The native build reuses the pilot compositor with `eve_native` and no
+`eve_synthetic` tag. The existing lanovod service runs the network group,
+holds the management lock and supervises one application. The child owns
+touch, display, motion, speaker and buttons. It neither launches the component
+registry nor opens the enrollment client. Local preferences are separate
+from network state. The app defaults to muted. The switch overrides permission
+and voice processing remains off.
+
+The original Phase 2 binary and native helper are pinned in the installer.
+See `/opt/eve/core/docs/KITCHEN.md` for installation and rollback. Physical
+operation with this pair is pending. Preserve upstream licensing and offer
+corresponding source from this checkout to users of the modified version.
+
 # Household Phase 2 · 2026-12-17
 
 The connectivity-only Penghu build runs in the existing lanovod init slot.
 LANovo supervises Wi-Fi, DHCP and clock, then EVE uses the household terminal
 client. The display helper and P3F interface are preserved but this build
 does not launch a UI. The administrator verified authenticated heartbeats
-without USB. Startup from power-off with this build remains unverified.
+without USB. Cold startup and interruption recovery were also verified and accepted.
 
-Reproduce the verified binary with Go 1.27.0 from the repository root.
+At commit `e883df3`, reproduce the verified binary with Go 1.27.0 from the repository root.
 
 ```sh
 CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -buildvcs=false \
