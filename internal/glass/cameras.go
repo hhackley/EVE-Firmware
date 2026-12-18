@@ -246,6 +246,9 @@ func (m *Model) cameraAction(a string) string {
 		if ok && err == nil && m.Nav.Depth == 0 && v.List.Get(uint16(id)).ID != 0 && v.CatalogCurrent() {
 			v.Selected = uint16(id)
 			m.Nav.push(cameraDetailRoute)
+			if m.Prefs.Native && v.List.Get(v.Selected).CanView() {
+				v.State = "Opening"
+			}
 		}
 	}
 	return ""

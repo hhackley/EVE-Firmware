@@ -55,9 +55,9 @@ func (v *View) cameraView(m Model) {
 	layers.Unlock()
 
 	w := v.Rect.Dx()
-	subtitle := "Home Assistant  /  Snapshots"
+	subtitle := "Home Assistant  /  Cameras"
 	if m.Prefs.Native && m.Phase != "" {
-		subtitle = m.Phase + "  /  Snapshots"
+		subtitle = m.Phase + "  /  Cameras"
 		c.Freshness = m.Phase + "  /  " + c.Freshness
 	}
 	if c.Full && c.State == "Viewing" && c.Token != 0 && (m.Phase == "" || m.Prefs.Native) {
@@ -115,7 +115,7 @@ func (v *View) cameraKey(x, y, w int, name, action string, primary bool) {
 }
 
 func (v *View) cameraOverview(l cameraLayout, c Viewer) {
-	title, body, icon := "Choose a camera", "Viewing starts when you select Start viewing.", "camera"
+	title, body, icon := "Choose a camera", "Choose a shared camera below.", "camera"
 	switch {
 	case c.Blocked:
 		title, body, icon = "Camera access restricted", "Camera presentation is blocked on this terminal.", "lock"
@@ -204,7 +204,10 @@ func (v *View) cameraDetail(l cameraLayout, m Model) {
 		button, action = "Start viewing", "watch"
 		switch c.State {
 		case "Opening", "Loading":
-			status, body, button, action = "Connecting", choose(m.Prefs.Native, "Requesting a snapshot.", "Waiting for the first synthetic frame."), "Cancel", "Stop"
+			status, body, button, action = "Connecting", choose(m.Prefs.Native, "Requesting a camera image.", "Waiting for the first synthetic frame."), "Cancel", "Stop"
+			if m.Prefs.Native && c.Freshness != "" {
+				status = c.Freshness
+			}
 			tone = cameraAccent
 		case "Viewing", "Interrupted":
 			status, body = "Viewing interrupted", "The most recent frame is unavailable."
@@ -321,7 +324,7 @@ func (v *View) cameraControls(r image.Rectangle, c Viewer, portrait bool) {
 	x, y, w := r.Min.X+18, r.Min.Y+28, r.Dx()-36
 	cam := c.List.Get(c.Selected)
 	if cam.ID == 0 {
-		v.aligned(x, y, 20, ink, w, true, "Snapshot viewer", true)
+		v.aligned(x, y, 20, ink, w, true, "Camera viewer", true)
 		v.aligned(x, y+40, 17, secondary, w, false, "Choose a room below to view.", true)
 		v.aligned(x, y+73, 17, secondary, w, false, "Images may be retained by HA.", true)
 		return
@@ -356,4 +359,20 @@ func (v *View) cameraControls(r image.Rectangle, c Viewer, portrait bool) {
 		y += 72
 	}
 	v.aligned(x, y+22, 18, cameraAccent, w, false, c.Feedback, true)
+}
+
+// CameraViewport is the same logical region reserved by cameraDetail.
+// The hardware surface fits the source aspect ratio inside it.
+func (m *Model) CameraViewport() image.Rectangle {
+	if m.Page != "cameras" || m.Viewer.State != "Viewing" || m.Viewer.Token == 0 || !m.Viewer.List.Get(m.Viewer.Selected).CanView() {
+		return image.Rectangle{}
+	}
+	if m.Viewer.Full {
+		w, h := 1280, 800
+		if m.Portrait {
+			w, h = h, w
+		}
+		return rect(35, 138, w-70, h-244)
+	}
+	return cameraMedia(cameraGeometry(m.Portrait, true).primary)
 }

@@ -22,6 +22,10 @@ type snapshots struct {
 	ctx           context.Context
 	fetch         func(context.Context, cameraRow, string) (snapshot, error)
 	eventMissing  bool
+	play          func(context.Context, cameraRow, func(), func() image.Rectangle) error
+	stream        string
+	viewport      image.Rectangle
+	preview       time.Time
 	rows          []cameraRow
 	list          house.Cameras
 	mu            sync.Mutex
@@ -30,13 +34,13 @@ type snapshots struct {
 	frame         image.Image
 	until         time.Time
 	dirty, failed bool
-	refresh       chan bool
+	refresh       chan string
 	source        string
 	captured      int64
 }
 
 func newSnapshots(ctx context.Context, rows []cameraRow) *snapshots {
-	s := &snapshots{ctx: ctx, rows: rows, fetch: fetchFrame}
+	s := &snapshots{ctx: ctx, rows: rows, fetch: fetchFrame, play: playCamera}
 	for i, c := range rows[:min(len(rows), len(s.list))] {
 		s.list[i] = house.Camera{
 			ID: uint16(i + 1), Name: c.Name, Location: c.Area, Available: !c.Offline, Event: c.Event,
@@ -82,65 +86,94 @@ func (s *snapshots) Open(id uint16) uint64 {
 	s.token++
 	token := s.token
 	ctx, cancel := context.WithCancel(s.ctx)
-	refresh := make(chan bool, 1)
+	refresh := make(chan string, 1)
 	s.refresh, s.cancel = refresh, cancel
 	s.frame, s.failed, s.dirty = nil, false, false
-	go s.run(ctx, token, s.rows[id-1], refresh)
+	s.stream, s.viewport, s.preview = "", image.Rectangle{}, time.Time{}
+	s.eventMissing = false
+	row := s.rows[id-1]
+	if row.Live {
+		s.stream = "Connecting"
+		go s.liveLoop(ctx, token, row)
+	}
+	go s.run(ctx, token, row, refresh)
 	return token
 }
 
-func (s *snapshots) request(token uint64, event bool) {
+func (s *snapshots) request(token uint64, action string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if token == s.token {
 		select {
-		case s.refresh <- event:
+		case s.refresh <- action:
 		default:
 		}
 	}
 }
 
-func (s *snapshots) run(ctx context.Context, token uint64, row cameraRow, refresh <-chan bool) {
-	// Opening and explicit refresh may request a screenshot. The periodic
-	// poll only reads HA and never presses a capture button.
+func (s *snapshots) run(ctx context.Context, token uint64, row cameraRow, refresh <-chan string) {
+	// The stream and first passive snapshot start independently. Never
+	// trigger an SDK screenshot while opening a live stream.
 	action := "frame"
-	if row.Capture {
+	if row.Capture && !row.Live {
 		action = "capture"
 	}
 	for ctx.Err() == nil {
-		data, err := s.fetch(ctx, row, action)
-		missing := action == "last-event" && err != nil
-		if missing && ctx.Err() == nil {
-			// Reauthorize a normal frame. Never label a fallback as the requested event.
-			data, err = s.fetch(ctx, row, "frame")
-		}
-		s.mu.Lock()
-		if s.token != token || ctx.Err() != nil {
+		if action != "" {
+			request := action
+			if request == "preview" {
+				request = "frame"
+			}
+			data, err := s.fetch(ctx, row, request)
+			missing := action == "last-event" && err != nil
+			if missing && ctx.Err() == nil {
+				data, err = s.fetch(ctx, row, "frame")
+			}
+			s.mu.Lock()
+			if s.token != token || ctx.Err() != nil {
+				s.mu.Unlock()
+				return
+			}
+			s.dirty = true
+			if err != nil {
+				s.frame = nil
+				s.failed = true
+				if !row.Live {
+					s.mu.Unlock()
+					return
+				}
+			} else {
+				s.failed = false
+				s.eventMissing = missing
+				s.frame, s.captured, s.source = data.img, data.At, data.Source
+				s.until = time.Now().Add(15 * time.Second)
+				if action == "last-event" || action == "capture" || action == "preview" {
+					s.preview = time.Now().Add(5 * time.Second)
+				}
+			}
 			s.mu.Unlock()
-			return
 		}
-		s.dirty = true
-		if err != nil {
-			s.frame = nil
-			s.failed = true
-			s.mu.Unlock()
-			return
-		}
-		s.eventMissing = missing
-		s.frame, s.captured, s.source = data.img, data.At, data.Source
-		s.until = time.Now().Add(15 * time.Second)
-		s.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(5 * time.Second):
+			s.mu.Lock()
+			if token != s.token {
+				s.mu.Unlock()
+				return
+			}
+			if !s.preview.IsZero() {
+				s.preview = time.Time{}
+				s.dirty = true
+			}
 			action = "frame"
-		case event := <-refresh:
-			action = "frame"
-			if event && row.Event {
-				action = "last-event"
-			} else if row.Capture {
-				action = "capture"
+			if s.showLive() {
+				action = ""
+			}
+			s.mu.Unlock()
+		case action = <-refresh:
+			if action == "capture" && !row.Capture {
+				action = "preview"
 			}
 		}
 	}
@@ -181,9 +214,15 @@ func decodeSnapshot(b []byte) (snapshot, error) {
 func (s *snapshots) status(now time.Time) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.showLive() {
+		return "Live · muted"
+	}
 	label := map[string]string{"screen": "Screenshot", "event": "Event image"}[s.source]
 	if label == "" {
 		label = "Snapshot"
+	}
+	if s.stream != "" && s.stream != "Live" {
+		label = s.stream + " · " + label
 	}
 	if s.eventMissing {
 		label = "Event unavailable · " + label
@@ -206,6 +245,8 @@ func (s *snapshots) Close(token uint64) {
 	defer s.mu.Unlock()
 	if s.token == token && s.cancel != nil {
 		s.cancel()
+		s.stream = ""
+		s.viewport = image.Rectangle{}
 		s.frame = nil
 		s.token++
 	}
@@ -213,13 +254,22 @@ func (s *snapshots) Close(token uint64) {
 func (s *snapshots) expired() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.dirty || s.frame != nil && time.Now().After(s.until)
+	return s.dirty || !s.showLive() && s.frame != nil && time.Now().After(s.until)
 }
 func (s *snapshots) Poll(token uint64) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.dirty = false
-	if token != s.token || s.failed {
+	if token != s.token {
+		return "Failed"
+	}
+	if s.showLive() {
+		return "Viewing"
+	}
+	if s.stream != "" && (s.frame == nil || time.Now().After(s.until)) {
+		return "Loading"
+	}
+	if s.failed {
 		return "Failed"
 	}
 	if s.frame == nil {
@@ -232,6 +282,10 @@ func (s *snapshots) Poll(token uint64) string {
 }
 func (s *snapshots) Present(token uint64, dst *image.RGBA, r image.Rectangle) bool {
 	s.mu.Lock()
+	if token == s.token && s.showLive() {
+		s.mu.Unlock()
+		return true
+	}
 	frame := s.frame
 	ok := frame != nil && s.token == token && time.Now().Before(s.until)
 	s.mu.Unlock()

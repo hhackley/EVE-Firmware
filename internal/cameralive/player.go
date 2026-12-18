@@ -87,18 +87,18 @@ func Play(parent context.Context, screen Screen, c Decoder, open func(context.Co
 		}
 	}()
 	send := func(at time.Duration, au []byte) error {
-		if start.IsZero() {
-			start = time.Now()
-			if err := c.VideoClock(id, 0, true); err != nil {
-				return err
-			}
-		}
 		// Do not replay a large backlog after a transport outage.
-		if at > time.Since(start)+10*time.Second || time.Since(start) > at+10*time.Second {
+		if !start.IsZero() && (at > time.Since(start)+10*time.Second || time.Since(start) > at+10*time.Second) {
 			return invalid
 		}
 		for ctx.Err() == nil {
 			pl, err := c.VideoSample(id, at, 0, au)
+			if err == nil && start.IsZero() {
+				if err := c.VideoClock(id, 0, true); err != nil {
+					return err
+				}
+				start = time.Now()
+			}
 			if pl.Shown > shown {
 				deadline.Reset(8 * time.Second)
 				if shown == 0 {

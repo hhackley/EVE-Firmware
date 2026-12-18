@@ -257,7 +257,11 @@ func (n *nativePanel) apply(p *page, action string) {
 			return
 		}
 		if effect == "refresh-camera" || effect == "last-event" {
-			h.video.request(v.Token, effect == "last-event")
+			action := "capture"
+			if effect == "last-event" {
+				action = "last-event"
+			}
+			h.video.request(v.Token, action)
 			v.Feedback = "Refreshing…"
 			return
 		}

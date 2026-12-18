@@ -14,13 +14,13 @@ import (
 )
 
 type cameraRow struct {
-	ID, Name, Area string
-	Directions     [4]string
-	Presets        [8]string
-	Motion, Person string
-	Capture, Event bool
-	Revision       uint64
-	Offline        bool
+	ID, Name, Area       string
+	Directions           [4]string
+	Presets              [8]string
+	Motion, Person       string
+	Capture, Event, Live bool
+	Revision             uint64
+	Offline              bool
 }
 type observation struct {
 	Version, Status, Notice string
@@ -159,23 +159,53 @@ func (h *household) update(m *glass.Model, now time.Time, connected, awake bool)
 		}
 	}
 	m.Viewer.Blocked = false
+	if previous, ok := m.Viewer.Source.(*snapshots); ok && previous != h.video && awake && m.Viewer.Token != 0 {
+		selected := int(m.Viewer.Selected)
+		full := m.Viewer.Full
+		m.StopVideo()
+		m.Viewer.Source = h.video
+		m.Viewer.Selected, m.Viewer.Preset = 0, 0
+		m.Viewer.Feedback = ""
+		if selected > 0 && selected <= len(previous.rows) {
+			for i, row := range h.video.rows[:min(len(h.video.rows), len(h.video.list))] {
+				id := uint16(i + 1)
+				if row.ID == previous.rows[selected-1].ID && h.video.list.Get(id).CanView() {
+					m.Viewer.Selected, m.Viewer.State, m.Viewer.Full = id, "Opening", full
+					break
+				}
+			}
+		}
+	}
 	oldFrame := m.Viewer.Frame
 	m.UpdateVideo(h.video, awake, m.Viewer.State != "Viewing" || h.video.expired())
+	if m.Viewer.Token != 0 {
+		h.video.position(m.Viewer.Token, m.CameraViewport())
+	}
 	if m.Viewer.State == "Viewing" {
 		if oldFrame != m.Viewer.Frame && m.Viewer.Feedback == "Refreshing…" {
 			m.Viewer.Feedback = ""
 		}
 		m.Viewer.Freshness = h.video.status(now)
+	} else if m.Viewer.State == "Loading" {
+		h.video.mu.Lock()
+		m.Viewer.Freshness = h.video.stream
+		if h.video.failed && h.video.stream == "Live unavailable" {
+			m.Viewer.Freshness = "Unavailable · retrying"
+		}
+		h.video.mu.Unlock()
 	}
 	select {
 	case result := <-h.result:
 		h.result = nil
 		if h.cameraSource != nil {
 			if h.cameraSource == h.video && m.Viewer.Token == h.cameraToken {
-				m.Viewer.Feedback = "No confirmation"
-				if result == house.Accepted {
+				m.Viewer.Feedback = "No confirmation from HA"
+				switch result {
+				case house.Accepted:
 					m.Viewer.Feedback = "HA accepted request"
-					h.video.request(h.cameraToken, false)
+					h.video.request(h.cameraToken, "frame")
+				case house.Failed:
+					m.Viewer.Feedback = "HA camera request failed"
 				}
 			}
 			h.cameraSource = nil

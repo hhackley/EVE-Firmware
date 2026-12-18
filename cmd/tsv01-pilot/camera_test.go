@@ -85,7 +85,7 @@ func TestCameraControls(t *testing.T) {
 	m.Phase = "Follow-up listening"
 	_, src.cancel = context.WithCancel(context.Background())
 	src.token, src.frame, src.until, src.captured, src.source = 1, snap.img, now.Add(time.Minute), snap.At, snap.Source
-	src.refresh = make(chan bool, 1)
+	src.refresh = make(chan string, 1)
 	m.Viewer.Token, m.Viewer.State = 1, "Loading"
 	n.refresh(p, now)
 	if !strings.Contains(m.Viewer.Freshness, "stale") {
@@ -119,7 +119,7 @@ func TestCameraControls(t *testing.T) {
 		n.apply(p, "last-event")
 		select {
 		case event := <-src.refresh:
-			if !event {
+			if event != "last-event" {
 				t.Fatal("wrong event action")
 			}
 		default:

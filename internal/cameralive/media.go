@@ -38,6 +38,7 @@ type track struct {
 	params   [][]byte
 	keyed    bool
 	origin   int64
+	nextDTS  int64
 }
 
 func videoTrack(data []byte) (track, error) {
@@ -81,7 +82,18 @@ func (v *track) fragment(data []byte, send func(time.Duration, []byte) error) er
 			if t.ID != v.id {
 				continue
 			}
+			// Tolerate modest overlap in decode timestamps across HA fragments.
+			// A larger timeline jump needs a fresh decoder and live edge.
+			if t.BaseTime > 1<<60 {
+				return invalid
+			}
 			dts := int64(t.BaseTime)
+			if v.keyed {
+				if dts < v.nextDTS-v.scale/2 || dts > v.nextDTS+3*v.scale {
+					return invalid
+				}
+				dts = max(dts, v.nextDTS)
+			}
 			for _, s := range t.Samples {
 				pts := dts + int64(s.PTSOffset)
 				dts += int64(s.Duration)
@@ -104,6 +116,7 @@ func (v *track) fragment(data []byte, send func(time.Duration, []byte) error) er
 					}
 					v.keyed, v.origin = true, pts
 				}
+				v.nextDTS = dts
 				if key {
 					units = append(append(h264.AVCC{}, v.params...), units...)
 				}
