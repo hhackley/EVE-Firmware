@@ -15,6 +15,11 @@ import (
 
 type cameraRow struct {
 	ID, Name, Area string
+	Directions     [4]string
+	Presets        [8]string
+	Motion, Person string
+	Capture        bool
+	Revision       uint64
 	Offline        bool
 }
 type observation struct {
@@ -27,14 +32,16 @@ type observation struct {
 }
 
 type household struct {
-	ctx       context.Context
-	updates   chan observation
-	refresh   chan struct{}
-	result    chan house.Result
-	submitted house.Request
-	deadline  time.Time
-	view      observation
-	video     *snapshots
+	ctx          context.Context
+	updates      chan observation
+	refresh      chan struct{}
+	result       chan house.Result
+	submitted    house.Request
+	cameraToken  uint64
+	cameraSource *snapshots
+	deadline     time.Time
+	view         observation
+	video        *snapshots
 }
 
 func (h *household) start(ctx context.Context, n *nativePanel) {
@@ -152,11 +159,27 @@ func (h *household) update(m *glass.Model, now time.Time, connected, awake bool)
 		}
 	}
 	m.Viewer.Blocked = false
+	oldFrame := m.Viewer.Frame
 	m.UpdateVideo(h.video, awake, m.Viewer.State != "Viewing" || h.video.expired())
+	if m.Viewer.State == "Viewing" {
+		if oldFrame != m.Viewer.Frame && m.Viewer.Feedback == "Refreshing…" {
+			m.Viewer.Feedback = ""
+		}
+		m.Viewer.Freshness = h.video.status(now)
+	}
 	select {
 	case result := <-h.result:
 		h.result = nil
-		if h.submitted == m.House.Request && m.House.Result == house.Pending {
+		if h.cameraSource != nil {
+			if h.cameraSource == h.video && m.Viewer.Token == h.cameraToken {
+				m.Viewer.Feedback = "No confirmation"
+				if result == house.Accepted {
+					m.Viewer.Feedback = "HA accepted request"
+					h.video.request(h.cameraToken)
+				}
+			}
+			h.cameraSource = nil
+		} else if h.submitted == m.House.Request && m.House.Result == house.Pending {
 			m.House.Result = result
 			h.deadline = now.Add(10 * time.Second)
 		} else if h.submitted.ID == m.House.CycleID {

@@ -194,9 +194,10 @@ func (n *nativePanel) dialog(ctx context.Context, notice string) error {
 		up := resample.NewRational(24000, speaker.Rate, 1)
 		up.Headroom(.9)
 		xruns := sp.PlaybackUnderruns()
-		window, err = c.Voice(ctx, session, notice, n.clockHeader(), u.pcm, func(raw []byte, rate int) error {
+		var jitter speechStart
+		play := func(raw []byte, rate int) error {
 			for len(raw) > 0 {
-				for sp.Queued() > speaker.Rate/12 {
+				for sp.Queued() > speaker.Rate*startupMS/1000 {
 					if ctx.Err() != nil {
 						return ctx.Err()
 					}
@@ -230,6 +231,9 @@ func (n *nativePanel) dialog(ctx context.Context, notice string) error {
 				}
 			}
 			return nil
+		}
+		window, err = c.Voice(ctx, session, notice, n.clockHeader(), u.pcm, func(raw []byte, rate int) error {
+			return jitter.push(raw, rate, play)
 		}, func(cmd terminal.VoiceAction) error {
 			q := localCommand{ctx, cmd, make(chan error, 1)}
 			select {
@@ -248,6 +252,9 @@ func (n *nativePanel) dialog(ctx context.Context, notice string) error {
 			}
 		})
 		if err != nil {
+			return err
+		}
+		if err := jitter.flush(play); err != nil {
 			return err
 		}
 		v.level.Store(0)
@@ -275,4 +282,41 @@ func (n *nativePanel) audioLevel() float32 {
 		return 0
 	}
 	return float32(n.chat.level.Load()) / 100
+}
+
+// Two typical 80 ms OpenAI packets before the first ALSA write. Subsequent
+// packets pass through immediately, sharing the same turn's resampler.
+const startupMS = 160
+
+type speechStart struct {
+	pcm     []byte
+	rate    int
+	started bool
+}
+
+func (b *speechStart) push(raw []byte, rate int, play func([]byte, int) error) error {
+	if b.started {
+		return play(raw, rate)
+	}
+	if b.rate != 0 && rate != b.rate {
+		if err := b.flush(play); err != nil {
+			return err
+		}
+		return play(raw, rate)
+	}
+	b.rate = rate
+	b.pcm = append(b.pcm, raw...)
+	if len(b.pcm) < rate*2*startupMS/1000 {
+		return nil
+	}
+	return b.flush(play)
+}
+func (b *speechStart) flush(play func([]byte, int) error) error {
+	if len(b.pcm) == 0 {
+		return nil
+	}
+	pcm := b.pcm
+	b.pcm = nil
+	b.started = true
+	return play(pcm, b.rate)
 }

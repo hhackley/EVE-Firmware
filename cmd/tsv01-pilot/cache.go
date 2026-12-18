@@ -97,6 +97,7 @@ func (p *page) drop(i int, reason string) {
 	}
 }
 func (p *page) close() {
+	p.model.StopVideo()
 	p.returning.Store(true)
 	p.cancelFade()
 	p.cancelWork("drawer")
@@ -267,7 +268,7 @@ func (p *page) prepare(w *gg.Window, k frameKey, now time.Time, idle bool) {
 }
 
 func (p *page) warm(w *gg.Window, t time.Time) {
-	if p.model.Phase != "" {
+	if p.model.Phase != "" || p.model.Viewer.Token != 0 {
 		return
 	}
 	if p.low || (p.current != nil && !p.current.priority()) {
@@ -337,7 +338,7 @@ func (p *page) resolve(w *gg.Window, width, height int, now time.Time) (*screen,
 // Start a cold primary destination only after the pressed quad was
 // acknowledged. Never dispatch an action from the preview model.
 func (p *page) preparePressed() {
-	if p.low || p.job != nil || !p.navReady || p.current == nil {
+	if p.model.Viewer.Token != 0 || p.low || p.job != nil || !p.navReady || p.current == nil {
 		return
 	}
 	switch p.action {

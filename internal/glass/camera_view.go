@@ -55,23 +55,35 @@ func (v *View) cameraView(m Model) {
 	layers.Unlock()
 
 	w := v.Rect.Dx()
-	if c.Full && c.State == "Viewing" && c.Token != 0 && m.Phase == "" {
+	subtitle := "Home Assistant  /  Snapshots"
+	if m.Prefs.Native && m.Phase != "" {
+		subtitle = m.Phase + "  /  Snapshots"
+		c.Freshness = m.Phase + "  /  " + c.Freshness
+	}
+	if c.Full && c.State == "Viewing" && c.Token != 0 && (m.Phase == "" || m.Prefs.Native) {
 		area := rect(35, 138, w-70, v.Rect.Dy()-244)
 		if v.cameraFrame(c, area) {
-			v.cameraHeader(w, c.List.Get(c.Selected).Name, choose(m.Prefs.Native, "Snapshot", "Synthetic video"))
+			v.cameraHeader(w, c.List.Get(c.Selected).Name, choose(m.Prefs.Native, c.Freshness, "Synthetic video"))
 			v.cameraKey(36, v.Rect.Dy()-93, 152, "Stop viewing", "Stop", true)
 			v.cameraKey(w-188, v.Rect.Dy()-93, 152, "Exit full screen", "Full", false)
 			return
 		}
 	}
-	v.cameraHeader(w, "Cameras & Doorbells", choose(m.Prefs.Native, "Home Assistant  /  Snapshots", "Synthetic sources"))
+	v.cameraHeader(w, choose(m.Prefs.Native, "Cameras", "Cameras & Doorbells"), choose(m.Prefs.Native, subtitle, "Synthetic sources"))
 	if detail {
 		v.cameraDetail(l, m)
 	} else {
 		v.cameraOverview(l, c)
 		v.cameraCatalog(l.catalog, m)
 	}
-	v.cameraEvents(l.events, c, m.Portrait)
+	if m.Prefs.Native {
+		if m.Portrait && detail {
+			v.box(l.events.Min.X, l.events.Min.Y, l.events.Dx(), 260, 27, 0xeef1ff, .84, false)
+		}
+		v.cameraControls(l.events, c, m.Portrait)
+	} else {
+		v.cameraEvents(l.events, c, m.Portrait)
+	}
 }
 
 func (v *View) cameraHeader(w int, title, subtitle string) {
@@ -165,15 +177,19 @@ func (v *View) cameraDetail(l cameraLayout, m Model) {
 	status, tone := cameraStatus(device)
 	v.aligned(r.Min.X+24, r.Min.Y+36, 27, ink, r.Dx()-220, true, device.Name, true)
 	v.aligned(r.Min.X+25, r.Min.Y+67, 17, secondary, r.Dx()-220, false, kind+choose(device.Location != "", "  /  "+device.Location, ""), true)
-	v.cameraKey(r.Max.X-153, r.Min.Y+16, 129, choose(slices.Contains(c.Stars[:], device.ID), "Unfavorite", "Favorite"), "star", false)
+	if m.Prefs.Native && c.State == "Viewing" {
+		v.cameraKey(r.Max.X-153, r.Min.Y+16, 129, "Refresh", "refresh-camera", false)
+	} else if !m.Prefs.Native {
+		v.cameraKey(r.Max.X-153, r.Min.Y+16, 129, choose(slices.Contains(c.Stars[:], device.ID), "Unfavorite", "Favorite"), "star", false)
+	}
 
 	media := cameraMedia(r)
-	viewing := m.Phase == "" && c.State == "Viewing" && device.CanView() && v.cameraFrame(c, media)
+	viewing := (m.Prefs.Native || m.Phase == "") && c.State == "Viewing" && device.CanView() && v.cameraFrame(c, media)
 	action, button, body := "", "", ""
 	if viewing {
-		status, tone, button, action = choose(m.Prefs.Native, "Snapshot", "Synthetic viewing"), 0x28604c, "Stop viewing", "Stop"
+		status, tone, button, action = choose(m.Prefs.Native, c.Freshness, "Synthetic viewing"), 0x28604c, "Stop viewing", "Stop"
 		v.cameraKey(r.Max.X-326, r.Max.Y-73, 144, "Full screen", "Full", false)
-	} else if device.CanView() && m.Phase == "" {
+	} else if device.CanView() && (m.Phase == "" || m.Prefs.Native && c.State == "Loading") {
 		button, action = "Start viewing", "watch"
 		switch c.State {
 		case "Opening", "Loading":
@@ -192,12 +208,15 @@ func (v *View) cameraDetail(l cameraLayout, m Model) {
 			status, body = choose(m.Prefs.Native, "Snapshot unavailable", "Stream unavailable"), "The request did not establish viewing."
 			tone = 0x77511e
 		default:
-			status, body = "Ready to view", choose(m.Prefs.Native, "Start viewing to request one snapshot.", "Start viewing to open a synthetic stream.")
+			status, body = "Ready to view", choose(m.Prefs.Native, "Snapshots refresh every five seconds.", "Start viewing to open a synthetic stream.")
 		}
 	} else {
 		switch {
 		case m.Phase != "":
 			status, body = "Viewing interrupted", "The assistant has priority."
+			if c.State == "Opening" {
+				status, body = "Opening camera", "Waiting for speech to finish."
+			}
 			tone = 0x77511e
 		case !device.Available:
 			body, icon = "The camera is offline.", "cloud"
@@ -285,4 +304,45 @@ func (v *View) cameraCatalog(r image.Rectangle, m Model) {
 			v.hit(x, y, width, 106, "camera/"+strconv.Itoa(int(device.ID)))
 		}
 	}
+}
+
+func (v *View) cameraControls(r image.Rectangle, c Viewer, portrait bool) {
+	x, y, w := r.Min.X+18, r.Min.Y+28, r.Dx()-36
+	cam := c.List.Get(c.Selected)
+	if cam.ID == 0 {
+		v.aligned(x, y, 20, ink, w, true, "Snapshot viewer", true)
+		v.aligned(x, y+40, 17, secondary, w, false, "Choose a room below to view.", true)
+		v.aligned(x, y+73, 17, secondary, w, false, "Images may be retained by HA.", true)
+		return
+	}
+	sensor := func(s string) string {
+		if s == "on" || s == "off" {
+			return s
+		}
+		return "—"
+	}
+	v.aligned(x, y, 18, ink, w, true, "Motion "+sensor(cam.Motion)+"    /    Person "+sensor(cam.Person), true)
+	if c.State != "Viewing" {
+		v.aligned(x, y+42, 17, secondary, w, false, "Controls available while viewing.", true)
+		return
+	}
+	y += 24
+	cols := choose(portrait, 4, 2)
+	width := (w+8)/cols - 8
+	for i, d := range cam.Directions {
+		if d != "" {
+			v.cameraKey(x+i%cols*(width+8), y+i/cols*72, width, map[string]string{"left": "Pan left", "right": "Pan right", "up": "Tilt up", "down": "Tilt down"}[d], d, false)
+		}
+	}
+	y += choose(portrait, 72, 144)
+	if preset := cam.Presets[c.Preset]; preset != "" {
+		if cam.Presets[1] != "" {
+			v.cameraKey(x, y, w-105, preset+"  ›", "next-preset", false)
+		} else {
+			v.aligned(x, y+30, 18, ink, w-110, false, preset, true)
+		}
+		v.cameraKey(x+w-96, y, 96, "Go", "preset", true)
+		y += 72
+	}
+	v.aligned(x, y+22, 18, cameraAccent, w, false, c.Feedback, true)
 }

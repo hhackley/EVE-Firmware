@@ -290,6 +290,16 @@ func (p *page) accept(f *screen, action string) bool {
 	if k.model == f.model || p.model.SameDailyTarget(f.model, action) {
 		return true
 	}
+	// The same snapshot controls stay in place while image age, pixels or
+	// frame counts change. Never rebase across a session or layout.
+	if k.model.Page == "cameras" && k.model.Viewer.Token != 0 && k.model.Viewer.CatalogCurrent() {
+		prior := f.model
+		prior.Viewer.Frame = k.model.Viewer.Frame
+		prior.Viewer.Freshness = k.model.Viewer.Freshness
+		if prior == k.model {
+			return true
+		}
+	}
 	if !f.priority() || !k.priority() || f.model.Page == "Settings" {
 		return false
 	}

@@ -11,6 +11,9 @@ import (
 )
 
 type Camera struct {
+	Directions                             [4]string
+	Presets                                [8]string
+	Motion, Person                         string
 	ID                                     uint16
 	Name, Location                         string
 	Allowed, Metadata, Available, Doorbell bool
@@ -32,7 +35,7 @@ func (c Cameras) Get(id uint16) Camera {
 	return Camera{}
 }
 
-// Video is currently supplied only by the lab pattern. Handles own transient
+// The native snapshot viewer and the lab pattern own transient
 // frames. Catalog permission alone conveys no viewing or retention rights.
 type Video interface {
 	DiscoverCameras() Cameras

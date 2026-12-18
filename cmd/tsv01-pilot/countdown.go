@@ -114,7 +114,7 @@ func (n *nativePanel) tickClocks(now time.Time, d *glass.Daily, m *glass.Model) 
 						n.clocks = n.clocks[:len(n.clocks)-1]
 						accepted = false
 					}
-				} else if n.home.video != nil && (m.Page == "" || m.Page == "Conversation") {
+				} else if n.home.video != nil && (m.Page == "" || m.Page == "Conversation" || m.Page == "cameras") {
 					for i, c := range n.home.video.rows {
 						if c.ID == q.cmd.Camera && !c.Offline {
 							m.Cancel()

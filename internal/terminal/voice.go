@@ -42,7 +42,7 @@ func (c *Client) Voice(ctx context.Context, session, notice, clocks string, audi
 	req.Header.Set("X-Terminal", c.id)
 	req.Header.Set("X-Session", session)
 	req.Header.Set("X-Clock", clocks)
-	req.Header.Set("X-Voice-Protocol", "2")
+	req.Header.Set("X-Voice-Protocol", "3")
 	if notice != "" {
 		req.Header.Set("X-Notice", notice)
 	}
@@ -58,7 +58,7 @@ func (c *Client) Voice(ctx context.Context, session, notice, clocks string, audi
 	}
 	return consumeSpeech(res.Body, play, func(cmd VoiceAction) error {
 		err := action(cmd)
-		if cmd.Clock == nil || cmd.Ack == "" || ctx.Err() != nil {
+		if (cmd.Clock == nil && cmd.Camera == "") || cmd.Ack == "" || ctx.Err() != nil {
 			return err
 		}
 		status := "saved"

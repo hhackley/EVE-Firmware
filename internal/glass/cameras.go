@@ -18,6 +18,8 @@ const camerasPerPage = 4
 
 type Viewer struct {
 	LastRing                         uint64
+	Freshness, Feedback              string
+	Preset                           int
 	Source                           house.Video
 	List                             house.Cameras
 	Selected, Ring, EventCamera      uint16
@@ -34,6 +36,7 @@ func (m *Model) StopVideo() {
 	}
 	v.Token, v.Frame = 0, 0
 	v.Full = false
+	v.Freshness, v.Feedback, v.Preset = "", "", 0
 	v.State = ""
 }
 
@@ -130,7 +133,15 @@ func (m *Model) UpdateVideo(src house.Video, awake, sampleFrame bool) {
 		v.Selected = 0
 		v.State = "Access restricted"
 	}
-	if m.alerting() || m.Line.busy() || m.Nav.Result != "" || m.Phase != "" || v.Portrait != m.Portrait {
+	busy := m.alerting() || m.Line.busy() || m.Nav.Result != ""
+	rotated := v.Portrait != m.Portrait
+	v.Portrait = m.Portrait
+	// A voice-open receipt confirms navigation. Defer the first fetch until
+	// the assistant has finished speaking on the requesting terminal.
+	if m.Prefs.Native && v.State == "Opening" && (m.Phase == "Thinking" || m.Phase == "Speaking") && !busy && c.CanView() {
+		return
+	}
+	if busy || !m.Prefs.Native && (m.Phase != "" || rotated) {
 		if v.Token != 0 || v.State == "Opening" {
 			m.StopVideo()
 			v.State = "Interrupted"
@@ -176,6 +187,23 @@ func (m *Model) cameraAction(a string) string {
 	v := &m.Viewer
 	c := v.List.Get(v.Selected)
 	switch a {
+	case "refresh-camera", "left", "right", "up", "down", "preset", "next-preset":
+		if !m.Prefs.Native || v.Token == 0 || v.Full || v.State != "Viewing" || !c.CanView() || !v.CatalogCurrent() || m.alerting() {
+			return ""
+		}
+		if a == "refresh-camera" || slices.Contains(c.Directions[:], a) {
+			return a
+		}
+		if c.Presets[v.Preset] != "" {
+			if a == "preset" {
+				return a
+			}
+			v.Preset = (v.Preset + 1) % len(c.Presets)
+			if c.Presets[v.Preset] == "" {
+				v.Preset = 0
+			}
+			v.Feedback = ""
+		}
 	case "Back":
 		if v.Full {
 			v.Full = false
