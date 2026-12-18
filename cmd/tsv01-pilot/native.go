@@ -111,9 +111,6 @@ func (n *nativePanel) start(ctx context.Context, w *gg.Window) {
 	n.home.start(ctx, n)
 	n.path = kitchen.SettingsPath
 	n.settings = kitchen.Load()
-	if !kitchen.Read(wakePath, &n.hotword.templates) || len(n.hotword.templates) != 3 {
-		n.hotword.templates = nil
-	}
 	n.chat.permission.Store(n.settings.AllowMic)
 	n.locked = config.LoadError() != nil || config.Get().Lock.PIN != ""
 	n.skip = make(map[int]bool)
@@ -223,6 +220,11 @@ func (n *nativePanel) save(next kitchen.Settings) bool {
 	if next.Volume != n.settings.Volume && n.sound.Load() {
 		speaker.Get().SetLevel(schema.StreamMain, next.Volume)
 	}
+	if !next.AllowMic || !next.WakeEnabled || next.WakeSensitivity != n.settings.WakeSensitivity {
+		n.hotword.stop()
+		n.hotword.next = time.Time{}
+		n.hotword.fail = false
+	}
 	n.settings = next
 	n.chat.permission.Store(next.AllowMic)
 	if !next.AllowMic {
@@ -233,9 +235,6 @@ func (n *nativePanel) save(next kitchen.Settings) bool {
 
 func (n *nativePanel) apply(p *page, action string) {
 	m := &p.model
-	if n.hotword.training {
-		n.hotword.stop()
-	}
 	if action == "Ring voice" && m.Day != nil && (m.Day.TimerRinging || m.Day.AlarmRinging) && m.Voice && !m.Muted {
 		n.talk()
 		return
@@ -262,7 +261,7 @@ func (n *nativePanel) apply(p *page, action string) {
 				action = "last-event"
 			}
 			h.video.request(v.Token, action)
-			v.Feedback = "Refreshing…"
+			v.Feedback = "Refreshing..."
 			return
 		}
 		if h.ctx == nil || h.result != nil {
@@ -272,7 +271,7 @@ func (n *nativePanel) apply(p *page, action string) {
 		row := h.video.rows[v.Selected-1]
 		h.cameraSource, h.cameraToken = h.video, v.Token
 		h.send(house.Request{ID: row.ID, Revision: row.Revision, Value: v.Preset}, effect)
-		v.Feedback = "Requesting…"
+		v.Feedback = "Requesting..."
 		return
 	case "Save alarm", "Delete alarm", "Toggle alarm", "Snooze", "Dismiss alarm", "Start timer", "Pause", "Resume", "Cancel timer", "Stop timers":
 		n.timerAction(m, effect)
@@ -325,24 +324,10 @@ func (n *nativePanel) apply(p *page, action string) {
 		}
 		value := m.UI.Draft
 		switch o.Key {
-		case "wakeTrain":
-			if len(n.hotword.templates) == 3 {
-				n.hotword.stop()
-				if kitchen.Save(wakePath, []phrase{}) != nil {
-					m.FinishSetting("Could not erase")
-					return
-				}
-				n.hotword.templates = nil
-				m.FinishSetting("Wake off")
-			} else if m.Muted || !m.Voice {
-				m.FinishSetting("Open microphone and connect first")
-			} else if !n.hotword.training {
-				n.listenWake(true)
-				m.FinishSetting("Say Hey EVE once")
-			} else {
-				m.FinishSetting("Listening")
-			}
-			return
+		case "wakeEnabled":
+			next.WakeEnabled = value == 1
+		case "wakeSensitivity":
+			next.WakeSensitivity = value
 		case "brightness":
 			next.Brightness = value
 		case "volume":
@@ -447,20 +432,19 @@ func (n *nativePanel) refresh(p *page, now time.Time) bool {
 	// release never overrides its block or the saved software restriction.
 	known := s.Known && switchKnown
 	m.Connect(n.sound.Load() && s.Core == terminal.Connected && n.home.view.Status == "Connected", !known || switchMuted || s.Blocked || !pref.AllowMic, known)
-	if m.Voice && !m.Muted {
+	voiceAllowed := m.Voice && !m.Muted
+	if n.home.ctx != nil && n.wakeTick(now, m.Day == nil || !m.Day.TimerRinging && !m.Day.AlarmRinging, voiceAllowed) {
+		if m.Page != "" && m.Page != "Conversation" && m.Page != "cameras" {
+			m.Apply("Conversation")
+		}
+	}
+	if voiceAllowed {
 		m.Phase = n.chat.status()
 		if n.chat.running.Load() {
 			p.lastInput = now
 		}
 	} else {
 		n.chat.stop()
-	}
-	if n.home.ctx != nil {
-		wasTraining := n.hotword.training
-		n.wakeTick(now, (m.Page == "" || m.Page == "Conversation") && (m.Day == nil || !m.Day.TimerRinging && !m.Day.AlarmRinging), m.Voice && !m.Muted)
-		if wasTraining && !n.hotword.training {
-			m.UI.Hint = n.hotword.label()
-		}
 	}
 	m.Admin.Enabled = true
 
@@ -498,7 +482,9 @@ func (n *nativePanel) refresh(p *page, now time.Time) bool {
 		timeout = "Core"
 	}
 	m.Prefs = glass.Preferences{
-		Wake: n.hotword.label(), Native: true, Locked: n.locked, Enabled: true, Model: "Penghu",
+		Wake:        n.hotword.label(pref.WakeEnabled, m.Voice && m.Known, m.Muted || n.chat.running.Load()),
+		WakeEnabled: pref.WakeEnabled, WakeSensitivity: pref.WakeSensitivity,
+		Native: true, Locked: n.locked, Enabled: true, Model: "Penghu",
 		Board: !n.failed, Motion: n.motion.Load(), Brightness: light, Timeout: timeout,
 		Hours24: pref.Hours24, Wireless: s.Associated, Speaker: n.sound.Load(),
 		Volume: pref.Volume, AllowMic: pref.AllowMic,

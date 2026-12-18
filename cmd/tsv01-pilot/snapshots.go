@@ -215,29 +215,32 @@ func (s *snapshots) status(now time.Time) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.showLive() {
-		return "Live · muted"
+		return "Live / muted"
+	}
+	if s.stream == "Connecting" && !s.eventMissing && s.preview.IsZero() {
+		return "Connecting to live..."
 	}
 	label := map[string]string{"screen": "Screenshot", "event": "Event image"}[s.source]
 	if label == "" {
 		label = "Snapshot"
 	}
 	if s.stream != "" && s.stream != "Live" {
-		label = s.stream + " · " + label
+		label = s.stream + " / " + label
 	}
 	if s.eventMissing {
-		label = "Event unavailable · " + label
+		label = "Event unavailable / " + label
 	}
 	if s.captured <= 0 {
-		return label + " · age unknown"
+		return label + " / age unknown"
 	}
 	age := now.Unix() - s.captured
 	if age < -2 {
-		return label + " · check clock"
+		return label + " / check clock"
 	}
 	if age > 30 {
-		return label + " · stale · " + time.Unix(s.captured, 0).In(now.Location()).Format("Jan 2 15:04")
+		return label + " / stale / " + time.Unix(s.captured, 0).In(now.Location()).Format("Jan 2 15:04")
 	}
-	return fmt.Sprintf("%s · %s", label, time.Unix(s.captured, 0).In(now.Location()).Format("15:04:05"))
+	return fmt.Sprintf("%s / %s", label, time.Unix(s.captured, 0).In(now.Location()).Format("15:04:05"))
 }
 
 func (s *snapshots) Close(token uint64) {

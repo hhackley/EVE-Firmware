@@ -182,7 +182,7 @@ func (h *household) update(m *glass.Model, now time.Time, connected, awake bool)
 		h.video.position(m.Viewer.Token, m.CameraViewport())
 	}
 	if m.Viewer.State == "Viewing" {
-		if oldFrame != m.Viewer.Frame && m.Viewer.Feedback == "Refreshing…" {
+		if oldFrame != m.Viewer.Frame && m.Viewer.Feedback == "Refreshing..." {
 			m.Viewer.Feedback = ""
 		}
 		m.Viewer.Freshness = h.video.status(now)
@@ -190,7 +190,7 @@ func (h *household) update(m *glass.Model, now time.Time, connected, awake bool)
 		h.video.mu.Lock()
 		m.Viewer.Freshness = h.video.stream
 		if h.video.failed && h.video.stream == "Live unavailable" {
-			m.Viewer.Freshness = "Unavailable · retrying"
+			m.Viewer.Freshness = "Unavailable / retrying"
 		}
 		h.video.mu.Unlock()
 	}

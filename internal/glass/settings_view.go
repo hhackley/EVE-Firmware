@@ -147,6 +147,8 @@ func (v *View) preferences(m Model) {
 		pitch := 67
 		if m.Portrait {
 			pitch = 79
+		} else if route == "Privacy" && m.Prefs.Native {
+			pitch = 60
 		}
 		for i, option := range options {
 			yy := y + 80 + i/cols*pitch

@@ -11,6 +11,8 @@ import (
 // credentials, raw HA response or configuration object into a frame.
 type Preferences struct {
 	VoiceTiming, VoiceStart, VoiceBuffer                 string
+	WakeEnabled                                          bool
+	WakeSensitivity                                      int
 	SwitchKnown, SwitchMuted                             bool
 	Native, Speaker, AllowMic                            bool
 	Volume                                               int
@@ -111,12 +113,17 @@ func (m Model) options() []Option {
 				row("", "Voice startup", fallback(p.VoiceStart, "No turn yet")),
 				row("", "Queued / free · packet gap", fallback(p.VoiceBuffer, "No turn yet"))}
 		case "Privacy":
+			sensitivity := rangeRow("wakeSensitivity", "Wake sensitivity", p.WakeSensitivity, 0, 2, 1, "")
+			sensitivity.Choices = "Low|Normal|High"
+			sensitivity.Value = sensitivity.Display(sensitivity.Level)
 			return []Option{
 				row("", "Physical switch", choose(p.SwitchKnown, choose(p.SwitchMuted, "Muted", "Open"), "Unknown")),
 				row("", "Microphone input", choose(m.Known, "Detected", "Unconfirmed")),
 				row("", "Effective privacy", choose(m.Muted, "Muted", "Unmuted")),
 				flagRow("allow", "Allow when switch permits", p.AllowMic),
-				row("wakeTrain", "Hey EVE · personal", p.Wake),
+				flagRow("wakeEnabled", "Hey EVE", p.WakeEnabled),
+				row("", "Wake status", fallback(p.Wake, "Off")),
+				sensitivity,
 			}
 		case "Connectivity":
 			return []Option{row("", "Wi-Fi", choose(p.Wireless, "Connected", "Disconnected")), row("", "Core management", string(m.Management.State))}

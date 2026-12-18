@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"image"
-	"math"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -48,7 +47,7 @@ func TestVoiceActivationAndPrivacy(t *testing.T) {
 	}
 }
 
-func TestVoiceVADAndWake(t *testing.T) {
+func TestVoiceVADPreservesRequestAndPause(t *testing.T) {
 	var u utterance
 	frame := make([]int16, 320)
 	for range 400 {
@@ -62,28 +61,13 @@ func TestVoiceVADAndWake(t *testing.T) {
 	for range 10 {
 		u.add(frame, 800)
 	}
-	for range 35 {
+	for range 49 {
 		if u.add(frame, 0) {
 			t.Fatal("early cutoff")
 		}
 	}
 	if !u.add(frame, 0) || !u.heard {
 		t.Fatal("missing endpoint")
-	}
-	tone := func(hz float64) phrase {
-		var p phrase
-		for range 28 {
-			for i := range frame {
-				frame[i] = int16(2600 * math.Sin(2*math.Pi*float64(i)*hz/16000))
-			}
-			p = append(p, features(frame))
-		}
-		return p
-	}
-	a, b := tone(420), tone(3700)
-	w := wakeState{templates: []phrase{a, b, a}}
-	if !w.matches(a) || w.matches(b) || w.matches(nil) {
-		t.Fatal("template vote")
 	}
 }
 
@@ -218,7 +202,7 @@ func TestVoiceCameraDuringSpeech(t *testing.T) {
 		}
 		if phase == "Speaking" {
 			n.apply(p, "last-event")
-		} else if v.Freshness != "Event unavailable · Snapshot · age unknown" {
+		} else if v.Freshness != "Event unavailable / Snapshot / age unknown" {
 			t.Fatal(v.Freshness)
 		}
 	}

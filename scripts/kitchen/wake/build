@@ -1,0 +1,40 @@
+#!/bin/bash
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+source /opt/eve/build/stage-g/go-env.sh
+source_tar=$(realpath "${1:?supply the PocketSphinx v5.1.1 source archive}")
+out=$(realpath "${2:?supply the output bundle path}")
+musl_deb=$(realpath "${KITCHEN_WAKE_MUSL:?supply the pinned ARMhf musl-dev package}")
+cmake=${CMAKE:-cmake}
+ndk="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+cc="$ndk/clang"
+target=armv7a-linux-musleabihf
+builtins=$("$cc" --target=armv7a-linux-androideabi21 --print-libgcc-file-name)
+printf '%s  %s\n' e2db414eb66618cd0a98de77507db32517a48f6900b06bfb94c0acc4bef5761d "$source_tar" | sha256sum -c -
+printf '%s  %s\n' db485234c01cb9887da0907f3e47d36d101a3299528afd3bbeb46edd551c8264 "$musl_deb" | sha256sum -c -
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+mkdir "$work/source" "$work/bundle"
+tar -xf "$source_tar" -C "$work/source" --strip-components=1
+dpkg-deb -x "$musl_deb" "$work/musl"
+headers="$work/musl/usr/include/arm-linux-musleabihf"
+lib="$work/musl/usr/lib/arm-linux-musleabihf"
+# Link against Linux musl so the Android version on the terminal does not
+# determine which libc, loader or Android symbols the helper can use.
+"$cmake" -S "$work/source" -B "$work/arm" -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=OFF \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=armv7 \
+    -DCMAKE_C_COMPILER="$cc" -DCMAKE_C_COMPILER_TARGET="$target" \
+    -DCMAKE_SYSROOT="$work/musl" -DCMAKE_C_FLAGS="-isystem $headers -ffile-prefix-map=$work=." \
+    -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DPS_THREAD_LOCAL_RNG=OFF
+"$cmake" --build "$work/arm" --target pocketsphinx -j 2
+"$cc" --target="$target" --sysroot="$work/musl" -isystem "$headers" \
+    -O2 -static -nostdlib -fuse-ld=lld -I"$work/source/include" -I"$work/arm/include" \
+    "$lib/crt1.o" "$lib/crti.o" "$here/spot.c" "$work/arm/libpocketsphinx.a" \
+    -Wl,--start-group "$lib/libc.a" "$builtins" -Wl,--end-group "$lib/crtn.o" -o "$work/bundle/spot"
+"$ndk/llvm-strip" "$work/bundle/spot"
+cp -R "$work/source/model/en-us/en-us" "$work/bundle/model"
+cp "$here/hey-eve.dict" "$here/candidates.kws" "$work/bundle/"
+cp "$work/source/LICENSE" "$work/bundle/POCKETSPHINX-LICENSE"
+cp "$work/musl/usr/share/doc/musl-dev/copyright" "$work/bundle/MUSL-LICENSE"
+tar --sort=name --mode=u+rwX,go-rwx --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$work/bundle" \
+    -cf - spot hey-eve.dict candidates.kws model POCKETSPHINX-LICENSE MUSL-LICENSE | gzip -n > "$out"

@@ -333,7 +333,7 @@ func (v *View) cameraControls(r image.Rectangle, c Viewer, portrait bool) {
 		if s == "on" || s == "off" {
 			return s
 		}
-		return "—"
+		return "-"
 	}
 	v.aligned(x, y, 18, ink, w, true, "Motion "+sensor(cam.Motion)+"    /    Person "+sensor(cam.Person), true)
 	if c.State != "Viewing" {
@@ -351,7 +351,7 @@ func (v *View) cameraControls(r image.Rectangle, c Viewer, portrait bool) {
 	y += choose(portrait, 72, 144)
 	if preset := cam.Presets[c.Preset]; preset != "" {
 		if cam.Presets[1] != "" {
-			v.cameraKey(x, y, w-105, preset+"  ›", "next-preset", false)
+			v.cameraKey(x, y, w-105, preset+"  >", "next-preset", false)
 		} else {
 			v.aligned(x, y+30, 18, ink, w-110, false, preset, true)
 		}

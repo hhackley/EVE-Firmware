@@ -19,6 +19,7 @@ import (
 	"github.com/ygelfand/LANovo/internal/kitchen"
 	"github.com/ygelfand/LANovo/internal/terminal"
 	"github.com/ygelfand/libcountertop/pkg/audio/resample"
+	"github.com/ygelfand/libcountertop/pkg/audio/upsample"
 	"github.com/ygelfand/libcountertop/pkg/settings/schema"
 )
 
@@ -33,17 +34,25 @@ type conversation struct {
 	level      atomic.Int32
 	permission atomic.Bool
 	running    atomic.Bool
+	echoUntil  atomic.Int64
 	cancel     context.CancelFunc // UI thread only
 }
 
 func (v *conversation) set(phase string) {
 	if p := v.phase.Load(); p == nil || *p != phase {
 		v.phase.Store(&phase)
-		if v.changed != nil {
-			v.changed()
-		}
+		v.notify()
 	}
 }
+func (v *conversation) notify() {
+	if v.changed != nil {
+		v.changed()
+	}
+}
+func (v *conversation) echoPending() bool {
+	return time.Now().UnixNano() < v.echoUntil.Load()
+}
+
 func (v *conversation) status() string {
 	if p := v.phase.Load(); p != nil {
 		return *p
@@ -80,7 +89,7 @@ type utterance struct {
 }
 
 func (u *utterance) add(frame []int16, power float64) bool {
-	// 20 ms periods, 300 ms pre-roll and 720 ms trailing silence.
+	// 20 ms periods, 300 ms pre-roll and 1 s trailing silence.
 	if !u.heard && len(u.pcm) >= 9600 {
 		copy(u.pcm, u.pcm[640:])
 		u.pcm = u.pcm[:len(u.pcm)-640]
@@ -101,24 +110,44 @@ func (u *utterance) add(frame []int16, power float64) bool {
 		u.loud = 0
 		u.quiet++
 	}
-	return (u.heard && u.quiet >= 36) || len(u.pcm) >= 640000
+	return (u.heard && u.quiet >= 50) || len(u.pcm) >= 640000
 }
 
 func (n *nativePanel) talk() { n.beginVoice("") }
 func (n *nativePanel) beginVoice(notice string) {
 	n.hotword.stop()
+	n.startVoice(notice, nil)
+}
+func (n *nativePanel) startVoice(notice string, wake *wakeTurn) {
 	v := &n.chat
 	if !v.running.CompareAndSwap(false, true) {
-		v.stop()
+		if wake != nil {
+			wake.cancel()
+		} else {
+			v.stop()
+		}
 		return
 	}
 	ctx, cancel := context.WithTimeout(n.home.ctx, 15*time.Minute)
 	v.cancel = cancel
+	if notice == "" {
+		v.set("Listening")
+	} else {
+		v.set("Thinking")
+	}
 	go func() {
-		defer v.running.Store(false)
-		defer cancel()
-		defer v.set("")
-		defer v.level.Store(0)
+		defer func() {
+			cancel()
+			v.level.Store(0)
+			v.phase.Store(nil)
+			v.running.Store(false)
+			v.notify()
+		}()
+		if wake != nil {
+			unlink := context.AfterFunc(ctx, wake.cancel)
+			defer unlink()
+			defer wake.cancel()
+		}
 		go func() {
 			tick := time.NewTicker(40 * time.Millisecond)
 			defer tick.Stop()
@@ -134,7 +163,7 @@ func (n *nativePanel) beginVoice(notice string) {
 				}
 			}
 		}()
-		if err := n.dialog(ctx, notice); err != nil && ctx.Err() == nil {
+		if err := n.dialog(ctx, notice, wake); err != nil && ctx.Err() == nil {
 			v.set("Error")
 			select {
 			case <-ctx.Done():
@@ -144,7 +173,7 @@ func (n *nativePanel) beginVoice(notice string) {
 	}()
 }
 
-func (n *nativePanel) dialog(ctx context.Context, notice string) error {
+func (n *nativePanel) dialog(ctx context.Context, notice string, wake *wakeTurn) error {
 	v := &n.chat
 	var id [16]byte
 	if _, err := rand.Read(id[:]); err != nil {
@@ -156,28 +185,25 @@ func (n *nativePanel) dialog(ctx context.Context, notice string) error {
 		return err
 	}
 	sp := speaker.Get()
-	defer sp.Drain()
+	lane := sp.Lane(schema.StreamVoice)
 	for turn, window := 0, 8; window > 0 && turn < 16; turn++ {
 		var u utterance
-		start := time.Now()
 		if notice == "" {
-			deadline := start.Add(time.Duration(window) * time.Second)
-			v.input.Lock()
-			err := mic.Kitchen(ctx, n.permitted, func(frame []int16) bool {
-				power := rms(frame)
-				v.level.Store(int32(min(100., power/20)))
-				done := u.add(frame, power)
-				if turn > 0 && !u.heard {
-					v.set("Follow-up listening")
-				} else {
-					v.set("Listening")
+			var captureErr error
+			if wake != nil {
+				select {
+				case result := <-wake.result:
+					u, captureErr = result.utterance, result.err
+				case <-ctx.Done():
+					return ctx.Err()
 				}
-				return !done && (u.heard || time.Now().Before(deadline))
-			})
-			v.input.Unlock()
+				wake = nil
+			} else {
+				u, captureErr = n.captureTurn(ctx, sp, turn > 0, time.Duration(window)*time.Second)
+			}
 			v.level.Store(0)
-			if err != nil || !u.heard {
-				return err
+			if captureErr != nil || !u.heard {
+				return captureErr
 			}
 			if len(u.pcm) >= 640000 {
 				return terminal.Invalid
@@ -195,16 +221,17 @@ func (n *nativePanel) dialog(ctx context.Context, notice string) error {
 		var queued time.Duration
 		up := resample.NewRational(24000, speaker.Rate, 1)
 		up.Headroom(.9)
+		fallback, _ := upsample.New(upsample.Sinc, speaker.Rate)
 		xruns := sp.PlaybackUnderruns()
 		var jitter speechStart
-		lane := sp.Lane(schema.StreamVoice)
 		var started, lastPacket time.Time
 		var gap time.Duration
 		var initial, free int
 		var gaps, splits, startXRuns, mixerBase, splitBase, hwBase uint64
 		play := func(raw []byte, rate int) error {
 			for len(raw) > 0 {
-				for lane.Queued() > speaker.Rate*startupMS/1000 {
+				frames := speechFrames(len(raw)/2, rate, started.IsZero())
+				for lane.Queued()+frames*speaker.Rate/rate > speaker.Rate*(startupMS+20)/1000 {
 					if ctx.Err() != nil {
 						return ctx.Err()
 					}
@@ -215,10 +242,19 @@ func (n *nativePanel) dialog(ctx context.Context, notice string) error {
 				}
 				// Prime the continuously running mixer in one push. A GPIO read
 				// or scheduling delay between periods must not expose a partial start.
-				frame := make([]int16, speechFrames(len(raw)/2, rate, started.IsZero()))
+				frame := make([]int16, frames)
 				for i := range frame {
 					frame[i] = int16(binary.LittleEndian.Uint16(raw))
 					raw = raw[2:]
+				}
+				var stereo []int16
+				if rate == 24000 {
+					stereo = make([]int16, 0, len(frame)*4)
+					for _, sample := range up.Run(frame) {
+						stereo = append(stereo, sample, sample)
+					}
+				} else {
+					stereo = fallback.Run(frame, make([]int16, 0, len(frame)*6))
 				}
 				if started.IsZero() {
 					started = time.Now()
@@ -226,15 +262,7 @@ func (n *nativePanel) dialog(ctx context.Context, notice string) error {
 					hwBase = sp.PlaybackUnderruns()
 					_, splitBase, mixerBase, _ = sp.Stats()
 				}
-				if rate == 24000 {
-					stereo := make([]int16, 0, len(frame)*4)
-					for _, sample := range up.Run(frame) {
-						stereo = append(stereo, sample, sample)
-					}
-					sp.PlayStream(schema.StreamVoice, stereo)
-				} else {
-					sp.PlayVoice(frame)
-				}
+				sp.PlayStream(schema.StreamVoice, stereo)
 				if initial == 0 {
 					initial = lane.Queued()
 				}
@@ -282,21 +310,20 @@ func (n *nativePanel) dialog(ctx context.Context, notice string) error {
 				return ctx.Err()
 			}
 		})
-		if err != nil {
-			return err
+		if err == nil {
+			err = jitter.flush(play)
 		}
-		if err := jitter.flush(play); err != nil {
+		if err == nil && !started.IsZero() {
+			err = waitForSpeech(ctx, lane.Queued, sp.Delay)
+		}
+		if err != nil {
+			if !started.IsZero() {
+				lane.Drain()
+				v.echoUntil.Store(time.Now().Add(max(0, sp.Delay()) + 350*time.Millisecond).UnixNano())
+			}
 			return err
 		}
 		v.level.Store(0)
-		for sp.Queued() > 0 && ctx.Err() == nil {
-			time.Sleep(10 * time.Millisecond)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(max(0, sp.Delay()) + 350*time.Millisecond):
-		}
 		if !first && notice == "" {
 			timing := fmt.Sprintf("%.2fs / %.2fs · %d xruns", queued.Seconds(), time.Since(sent).Seconds(), sp.PlaybackUnderruns()-xruns)
 			v.timing.Store(&voiceTiming{
@@ -312,6 +339,55 @@ func (n *nativePanel) dialog(ctx context.Context, notice string) error {
 	}
 	return nil
 }
+func (n *nativePanel) captureTurn(ctx context.Context, sp *speaker.Speaker, follow bool, window time.Duration) (utterance, error) {
+	v := &n.chat
+	var u utterance
+	v.input.Lock()
+	defer v.input.Unlock()
+	deadline := time.Now().Add(window)
+	announced := false
+	err := mic.Kitchen(ctx, n.permitted, func(frame []int16) bool {
+		if sp.Queued() > 0 || sp.Sounding() || v.echoPending() {
+			u = utterance{}
+			return time.Now().Before(deadline)
+		}
+		if !announced {
+			if follow {
+				v.set("Follow-up listening")
+			}
+			announced = true
+		}
+		power := rms(frame)
+		v.level.Store(int32(min(100., power/20)))
+		done := u.add(frame, power)
+		if u.heard {
+			v.set("Listening")
+		}
+		return !done && (u.heard || time.Now().Before(deadline))
+	})
+	return u, err
+}
+
+func waitForSpeech(ctx context.Context, queued func() int, delay func() time.Duration) error {
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for queued() > 0 {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C:
+		}
+	}
+	timer := time.NewTimer(max(0, delay()) + 350*time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 func (n *nativePanel) audioLevel() float32 {
 	if n.chat.status() == "Thinking" {
 		return 0
@@ -327,7 +403,9 @@ func speechFrames(available, rate int, first bool) int {
 	if first {
 		return min(available, rate*startupMS/1000)
 	}
-	return min(available, rate/50)
+	// Queue the available 80 ms packet in one batch. Splitting it into
+	// 20 ms writes left ready PCM outside the mixer during scheduling gaps.
+	return min(available, rate*80/1000)
 }
 
 type speechStart struct {

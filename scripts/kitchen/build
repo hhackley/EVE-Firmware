@@ -9,7 +9,17 @@ version=${1:?supply an application version}
 out=/opt/eve/build/kitchen-$version
 mkdir -p "$out"
 flags="-s -w -X github.com/ygelfand/LANovo/internal/layout.BuildDate=2026-12-17T00:00:00Z"
-go build -trimpath -buildvcs=false -ldflags "$flags -X main.version=$version" -tags payload,eve_native,tsv01_pilot -o "$out/application" ./cmd/tsv01-pilot
+wake_bundle="$out/wake.tar.gz"
+if [[ -n ${KITCHEN_WAKE_SOURCE:-} ]]; then
+    scripts/kitchen/wake/build "$KITCHEN_WAKE_SOURCE" "$wake_bundle"
+fi
+[[ -s "$wake_bundle" ]] || { echo "Set KITCHEN_WAKE_SOURCE to the pinned PocketSphinx archive" >&2; exit 1; }
+python3 -c 'import json, sys; json.dump({"Replace": {sys.argv[1]: sys.argv[2]}}, sys.stdout)' \
+    "$PWD/cmd/tsv01-pilot/kitchen-wake.tar.gz" "$wake_bundle" > "$out/wake-overlay.json"
+go build -overlay "$out/wake-overlay.json" -trimpath -buildvcs=false \
+    -ldflags "$flags -X main.version=$version" -tags payload,eve_native,tsv01_pilot,kitchen_wake_bundle \
+    -o "$out/application" ./cmd/tsv01-pilot
+[[ $(stat -c %s "$out/application") -le 67108864 ]]
 sha256sum "$out/application" | cut -d' ' -f1 > "$out/release"
 echo "$out"
 [[ ${2:-} == initial ]] || exit 0

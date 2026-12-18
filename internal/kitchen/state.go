@@ -25,12 +25,18 @@ type Settings struct {
 	Brightness, Volume, FPS    int
 	Timeout                    string
 	AllowMic, Reduced, Hours24 bool
+	WakeEnabled                bool
+	WakeSensitivity            int
 }
 
 func Load() Settings {
-	s := Settings{Volume: 25, FPS: 15}
+	defaults := Settings{Volume: 25, FPS: 15, WakeSensitivity: 1}
+	s := defaults
 	if !Read(SettingsPath, &s) {
-		return Settings{Volume: 25, FPS: 15}
+		return defaults
+	}
+	if s.WakeSensitivity < 0 || s.WakeSensitivity > 2 {
+		s.WakeSensitivity = defaults.WakeSensitivity
 	}
 	return s
 }

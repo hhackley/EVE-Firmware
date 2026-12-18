@@ -122,11 +122,11 @@ func TestPanelSettings(t *testing.T) {
 	n.path = t.TempDir() + "/panel.json"
 	p := new(page)
 	n.refresh(p, time.Now())
-	for _, action := range []string{"Settings", "category/Privacy", "pref/allow", "Apply", "category/Appearance", "quality/high", "category/Display", "pref/after", "value/1", "Apply"} {
+	for _, action := range []string{"Settings", "category/Privacy", "pref/allow", "Apply", "pref/wakeEnabled", "Apply", "pref/wakeSensitivity", "value/2", "Apply", "category/Appearance", "quality/high", "category/Display", "pref/after", "value/1", "Apply"} {
 		n.apply(p, action)
 	}
 	var saved kitchen.Settings
-	if !kitchen.Read(n.path, &saved) || !saved.AllowMic || saved.FPS != 30 || idleDuration(saved.Timeout, 60) != 30*time.Second {
+	if !kitchen.Read(n.path, &saved) || !saved.AllowMic || !saved.WakeEnabled || saved.WakeSensitivity != 2 || saved.FPS != 30 || idleDuration(saved.Timeout, 60) != 30*time.Second {
 		t.Fatalf("settings %+v", saved)
 	}
 	n.locked = true

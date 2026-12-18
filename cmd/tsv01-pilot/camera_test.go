@@ -174,3 +174,23 @@ func TestSpeechStartMixer(t *testing.T) {
 		}
 	}
 }
+
+func TestCameraStartupLabelFollowsDecodedFrames(t *testing.T) {
+	now := time.Now()
+	s := &snapshots{stream: "Connecting", frame: image.NewRGBA(image.Rect(0, 0, 16, 9))}
+	if label := s.status(now); label != "Connecting to live..." {
+		t.Fatal(label)
+	}
+	s.stream = "Live"
+	if label := s.status(now); label != "Live / muted" {
+		t.Fatal(label)
+	}
+	s.preview = now.Add(time.Second)
+	if label := s.status(now); label != "Snapshot / age unknown" {
+		t.Fatal(label)
+	}
+	s.stream = "Live unavailable"
+	if label := s.status(now); label != "Live unavailable / Snapshot / age unknown" {
+		t.Fatal(label)
+	}
+}
