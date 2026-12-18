@@ -1,4 +1,4 @@
-//go:build eve_household && linux
+//go:build (eve_household || eve_native) && linux
 
 package buttons
 

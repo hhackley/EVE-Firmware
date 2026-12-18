@@ -137,6 +137,16 @@ func (v *View) home(m Model, now time.Time, status string, level float64, shortc
 			v.hit(x-198, cy-44, 396, 128, "clock")
 		}
 	}
+	if m.Prefs.Native && m.Muted {
+		switch {
+		case m.Prefs.SwitchMuted:
+			status = "Muted by switch"
+		case !m.Known:
+			status = "Mic unavailable"
+		case !m.Prefs.AllowMic:
+			status = "Muted in Settings"
+		}
+	}
 	if status == "Follow-up listening" {
 		status = "Follow-up window"
 	}

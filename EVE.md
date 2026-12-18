@@ -1,18 +1,25 @@
-# Household Phase 3 · Kitchen · host prepared
+# Household Phase 3 · Kitchen · deployed 3.0.0
 
-Run `scripts/kitchen/build 3.0.0 initial` on Core for the pair and desktop
-installer. Use a new version without `initial` for application-only releases.
+The 3.0.0 pair from `4dfccb2` is installed. Preserve its rollback directory.
+The administrator confirmed display, navigation, rotation, cold-start UI
+and Core communication. Wireless delivery is enabled. Application 3.0.1
+is prepared for administrator publication and physical slider verification.
+The UI now samples the existing GPIO reader on both native microphone
+events and once per second for recovery. A validated open switch, supervisor
+clearance, detected input and existing local permission are all required
+to report unmuted. No microphone capture starts.
+
+The original pair used `scripts/kitchen/build 3.0.0 initial`. Use a new version without `initial` for application-only releases.
 The native build reuses the pilot compositor with `eve_native` and no
 `eve_synthetic` tag. The existing lanovod service runs the network group,
 holds the management lock and supervises one application. The child owns
 touch, display, motion, speaker and buttons. It neither launches the component
 registry nor opens the enrollment client. Local preferences are separate
-from network state. The app defaults to muted. The switch overrides permission
+from network state. The app defaults to muted. The switch can only restrict permission
 and voice processing remains off.
 
 The original Phase 2 binary and native helper are pinned in the installer.
-See `/opt/eve/core/docs/KITCHEN.md` for installation and rollback. Physical
-operation with this pair is pending. Preserve upstream licensing and offer
+See `/opt/eve/core/docs/KITCHEN.md` for installation and rollback. Preserve upstream licensing and offer
 corresponding source from this checkout to users of the modified version.
 
 # Household Phase 2 · 2026-12-17

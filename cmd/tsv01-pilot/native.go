@@ -31,6 +31,7 @@ type nativePanel struct {
 	path   string
 	locked bool
 	camera atomic.Uint32
+	slider atomic.Pointer[micSwitch]
 
 	state                        atomic.Pointer[kitchen.State]
 	settings                     kitchen.Settings
@@ -41,6 +42,34 @@ type nativePanel struct {
 	failed                       bool
 	zone                         string
 	location                     *time.Location
+}
+
+type micSwitch struct{ muted, known bool }
+
+// Watch both edges. The native watcher reports false for read errors too,
+// so confirm the GPIO before treating a release as permission. Reconcile
+// at startup and after missed events, even if the volume keys fail to open.
+func (n *nativePanel) watchMic(ctx context.Context, keys *buttons.Controller, read func() (bool, bool), ticks <-chan time.Time) {
+	changed := make(chan struct{}, 1)
+	off := keys.Events.Listen(func(e buttons.Event) {
+		if e.Button == buttons.MicMute {
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
+		}
+	})
+	defer off()
+	for {
+		muted, known := read()
+		n.slider.Store(&micSwitch{muted, known})
+		select {
+		case <-ctx.Done():
+			return
+		case <-changed:
+		case <-ticks:
+		}
+	}
 }
 
 func (n *nativePanel) submitted() { n.ready.Store(true) }
@@ -61,6 +90,11 @@ func (n *nativePanel) start(ctx context.Context, w *gg.Window) {
 			}
 			n.state.Store(&s)
 		}
+	}()
+	go func() {
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		n.watchMic(ctx, buttons.Get(), buttons.ReadMicMute, tick.C)
 	}()
 	volume := n.settings.Volume
 	go func() {
@@ -260,7 +294,13 @@ func (n *nativePanel) refresh(p *page, now time.Time) bool {
 	} else if s.Radio {
 		m.Hardware.WiFi = glass.WiFiDisconnected
 	}
-	m.Connect(false, s.Blocked || !pref.AllowMic || !s.Known, s.Known)
+	slider := n.slider.Load()
+	switchKnown := slider != nil && slider.known
+	switchMuted := switchKnown && slider.muted
+	// The installed supervisor also checks the PCM input and slider. A
+	// release never overrides its block or the saved software restriction.
+	known := s.Known && switchKnown
+	m.Connect(false, !known || switchMuted || s.Blocked || !pref.AllowMic, known)
 	m.Admin.Enabled = true
 	m.Viewer.Blocked = true
 	m.FPS, m.Reduced = pref.FPS, pref.Reduced
@@ -301,6 +341,7 @@ func (n *nativePanel) refresh(p *page, now time.Time) bool {
 		Board: !n.failed, Motion: n.motion.Load(), Brightness: light, Timeout: timeout,
 		Hours24: pref.Hours24, Wireless: s.Associated, Speaker: n.sound.Load(),
 		Volume: pref.Volume, AllowMic: pref.AllowMic,
+		SwitchKnown: switchKnown, SwitchMuted: switchMuted,
 	}
 	day := glass.Daily{ClockValid: s.Clock && s.Zone != "", Zone: s.Zone, Hours24: pref.Hours24, Weather: glass.Conditions{State: "Unavailable"}}
 	if m.Day == nil || *m.Day != day {

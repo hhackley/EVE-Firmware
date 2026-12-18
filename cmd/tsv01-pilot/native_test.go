@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"sync/atomic"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	gg "github.com/go-gui-org/go-gui/gui"
 	"github.com/ygelfand/LANovo/internal/glass"
+	"github.com/ygelfand/LANovo/internal/hardware/buttons"
 	"github.com/ygelfand/LANovo/internal/kitchen"
 	"github.com/ygelfand/LANovo/internal/terminal"
 	"github.com/ygelfand/libcountertop/pkg/display/appearance"
@@ -21,6 +23,7 @@ import (
 
 func projection() *nativePanel {
 	n := &nativePanel{level: 60, settings: kitchen.Settings{FPS: 15}, skip: map[int]bool{}}
+	n.slider.Store(&micSwitch{known: true})
 	n.state.Store(&kitchen.State{Core: terminal.Connected, Clock: true, Zone: "America/Chicago", Associated: true, Known: true, Brightness: 60})
 	return n
 }
@@ -130,4 +133,88 @@ func TestPanelSettings(t *testing.T) {
 	if n.save(kitchen.Settings{}) {
 		t.Fatal("lock bypass")
 	}
+}
+
+func TestMicSwitchEvents(t *testing.T) {
+	n := projection()
+	n.slider.Store(nil)
+	keys := new(buttons.Controller)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	defer func() { cancel(); <-done }()
+	ticks := make(chan time.Time, 1)
+	var sample atomic.Pointer[micSwitch]
+	sample.Store(&micSwitch{true, true})
+	go func() {
+		defer close(done)
+		n.watchMic(ctx, keys, func() (bool, bool) { s := sample.Load(); return s.muted, s.known }, ticks)
+	}()
+	p := new(page)
+	check := func(want micSwitch, muted, known bool) {
+		t.Helper()
+		deadline := time.Now().Add(time.Second)
+		for {
+			s := n.slider.Load()
+			if s != nil && *s == want {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("slider did not propagate", want)
+			}
+			time.Sleep(time.Millisecond)
+		}
+		n.refresh(p, time.Now())
+		m := p.model
+		if m.Voice || m.Muted != muted || m.Known != known || m.Prefs.SwitchKnown != want.known || m.Prefs.SwitchMuted != (want.muted && want.known) {
+			t.Fatalf("wrong privacy for %+v, muted=%v known=%v", want, m.Muted, m.Known)
+		}
+	}
+	edge := func(muted, known bool) {
+		sample.Store(&micSwitch{muted, known})
+		keys.Deliver(buttons.Event{Button: buttons.MicMute, Pressed: muted})
+	}
+	check(micSwitch{true, true}, true, true)
+	before := p.model
+	edge(false, true)
+	check(micSwitch{false, true}, true, true)
+	if before == p.model || n.settings.AllowMic {
+		t.Fatal("software block obscured edge or was cleared")
+	}
+	// A saved software block must keep the mute symbol, but changing
+	// the physical switch must still change the visible explanation.
+	for _, route := range []string{"Home", "Privacy"} {
+		a, b := before, p.model
+		if route == "Privacy" {
+			for _, m := range []*glass.Model{&a, &b} {
+				m.Apply("Settings")
+				m.Apply("category/Privacy")
+			}
+		}
+		now := p.wall()
+		first := glass.PilotDraw(a, now, nil, new(atomic.Bool), nil)
+		second := glass.PilotDraw(b, now, nil, new(atomic.Bool), nil)
+		if bytes.Equal(first.Pix, second.Pix) {
+			t.Fatalf("%s did not repaint the switch", route)
+		}
+	}
+	n.settings.AllowMic = true
+	check(micSwitch{false, true}, false, true)
+	edge(true, true)
+	check(micSwitch{true, true}, true, true)
+	state := *n.state.Load()
+	state.Blocked = true
+	n.state.Store(&state)
+	edge(false, true)
+	check(micSwitch{false, true}, true, true)
+	clear := state
+	clear.Blocked = false
+	n.state.Store(&clear)
+	check(micSwitch{false, true}, false, true)
+	edge(false, false)
+	check(micSwitch{}, true, false)
+	sample.Store(&micSwitch{false, true})
+	ticks <- time.Now()
+	check(micSwitch{false, true}, false, true)
+	n.state.Store(&kitchen.State{})
+	check(micSwitch{false, true}, true, false)
 }
