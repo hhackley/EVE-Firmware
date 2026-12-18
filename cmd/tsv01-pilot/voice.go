@@ -18,25 +18,32 @@ import (
 	"github.com/ygelfand/LANovo/internal/hardware/speaker"
 	"github.com/ygelfand/LANovo/internal/kitchen"
 	"github.com/ygelfand/LANovo/internal/terminal"
+	"github.com/ygelfand/libcountertop/pkg/audio/resample"
+	"github.com/ygelfand/libcountertop/pkg/settings/schema"
 )
 
 type conversation struct {
-	input      sync.Mutex
-	phase      atomic.Pointer[string]
-	timing     atomic.Pointer[string]
-	lastAudio  atomic.Int64
+	input   sync.Mutex
+	phase   atomic.Pointer[string]
+	changed func()
+	timing  atomic.Pointer[string]
+
 	level      atomic.Int32
 	permission atomic.Bool
 	running    atomic.Bool
 	cancel     context.CancelFunc // UI thread only
 }
 
-func (v *conversation) set(phase string) { v.phase.Store(&phase) }
+func (v *conversation) set(phase string) {
+	if p := v.phase.Load(); p == nil || *p != phase {
+		v.phase.Store(&phase)
+		if v.changed != nil {
+			v.changed()
+		}
+	}
+}
 func (v *conversation) status() string {
 	if p := v.phase.Load(); p != nil {
-		if *p == "Speaking" && time.Now().UnixMilli()-v.lastAudio.Load() > 250 {
-			return "Thinking"
-		}
 		return *p
 	}
 	return ""
@@ -103,7 +110,7 @@ func (n *nativePanel) beginVoice(notice string) {
 		v.stop()
 		return
 	}
-	ctx, cancel := context.WithTimeout(n.home.ctx, 3*time.Minute)
+	ctx, cancel := context.WithTimeout(n.home.ctx, 15*time.Minute)
 	v.cancel = cancel
 	go func() {
 		defer v.running.Store(false)
@@ -148,7 +155,7 @@ func (n *nativePanel) dialog(ctx context.Context, notice string) error {
 	}
 	sp := speaker.Get()
 	defer sp.Drain()
-	for turn, window := 0, 8; window > 0 && turn < 6; turn++ {
+	for turn, window := 0, 8; window > 0 && turn < 16; turn++ {
 		var u utterance
 		start := time.Now()
 		if notice == "" {
@@ -184,7 +191,10 @@ func (n *nativePanel) dialog(ctx context.Context, notice string) error {
 		sent := time.Now()
 		first := true
 		var queued time.Duration
-		window, err = c.Voice(ctx, session, notice, n.clockHeader(), u.pcm, func(raw []byte) error {
+		up := resample.NewRational(24000, speaker.Rate, 1)
+		up.Headroom(.9)
+		xruns := sp.PlaybackUnderruns()
+		window, err = c.Voice(ctx, session, notice, n.clockHeader(), u.pcm, func(raw []byte, rate int) error {
 			for len(raw) > 0 {
 				for sp.Queued() > speaker.Rate/12 {
 					if ctx.Err() != nil {
@@ -195,12 +205,20 @@ func (n *nativePanel) dialog(ctx context.Context, notice string) error {
 				if ctx.Err() != nil || !n.permitted() {
 					return context.Canceled
 				}
-				frame := make([]int16, min(len(raw)/2, 320))
+				frame := make([]int16, min(len(raw)/2, rate/50))
 				for i := range frame {
 					frame[i] = int16(binary.LittleEndian.Uint16(raw))
 					raw = raw[2:]
 				}
-				sp.PlayVoice(frame)
+				if rate == 24000 {
+					stereo := make([]int16, 0, len(frame)*4)
+					for _, sample := range up.Run(frame) {
+						stereo = append(stereo, sample, sample)
+					}
+					sp.PlayStream(schema.StreamVoice, stereo)
+				} else {
+					sp.PlayVoice(frame)
+				}
 				power := rms(frame)
 				v.level.Store(int32(min(100., power/24)))
 				if power > 30 && first {
@@ -208,24 +226,23 @@ func (n *nativePanel) dialog(ctx context.Context, notice string) error {
 					queued = time.Since(sent)
 				}
 				if !first {
-					v.lastAudio.Store(time.Now().UnixMilli())
 					v.set("Speaking")
 				}
 			}
 			return nil
 		}, func(cmd terminal.VoiceAction) error {
-			q := localCommand{ctx, cmd, make(chan bool, 1)}
+			q := localCommand{ctx, cmd, make(chan error, 1)}
 			select {
 			case n.commands <- q:
+				if v.changed != nil {
+					v.changed()
+				}
 			case <-ctx.Done():
 				return ctx.Err()
 			}
 			select {
-			case ok := <-q.ack:
-				if !ok {
-					return terminal.Invalid
-				}
-				return nil
+			case err := <-q.ack:
+				return err
 			case <-ctx.Done():
 				return ctx.Err()
 			}
@@ -233,6 +250,7 @@ func (n *nativePanel) dialog(ctx context.Context, notice string) error {
 		if err != nil {
 			return err
 		}
+		v.level.Store(0)
 		for sp.Queued() > 0 && ctx.Err() == nil {
 			time.Sleep(10 * time.Millisecond)
 		}
@@ -242,7 +260,7 @@ func (n *nativePanel) dialog(ctx context.Context, notice string) error {
 		case <-time.After(max(0, sp.Delay()) + 350*time.Millisecond):
 		}
 		if !first && notice == "" {
-			timing := fmt.Sprintf("%.2fs / %.2fs", queued.Seconds(), time.Since(sent).Seconds())
+			timing := fmt.Sprintf("%.2fs / %.2fs · %d xruns", queued.Seconds(), time.Since(sent).Seconds(), sp.PlaybackUnderruns()-xruns)
 			v.timing.Store(&timing)
 		}
 		if first || notice != "" {

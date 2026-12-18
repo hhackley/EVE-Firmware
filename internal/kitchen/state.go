@@ -3,6 +3,7 @@ package kitchen
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 
@@ -39,6 +40,8 @@ func Read(path string, target any) bool {
 	return e == nil && json.Unmarshal(b, target) == nil
 }
 
+var ErrDurability = errors.New("renamed but directory sync unconfirmed")
+
 func Save(path string, data any) error {
 	b, e := json.Marshal(data)
 	if e != nil {
@@ -64,8 +67,11 @@ func Save(path string, data any) error {
 	}
 	d, e := os.Open(dir)
 	if e != nil {
-		return e
+		return ErrDurability
 	}
 	defer d.Close()
-	return d.Sync()
+	if d.Sync() != nil {
+		return ErrDurability
+	}
+	return nil
 }

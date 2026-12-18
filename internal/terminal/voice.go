@@ -20,13 +20,14 @@ type ClockAction struct {
 }
 
 type VoiceAction struct {
+	Ack    string
 	Clock  *ClockAction
 	Timer  int
 	Camera string
 }
 
 // Voice exchanges one bounded PCM utterance over the enrolled pinned transport.
-func (c *Client) Voice(ctx context.Context, session, notice, clocks string, audio []byte, play func([]byte) error, action func(VoiceAction) error) (int, error) {
+func (c *Client) Voice(ctx context.Context, session, notice, clocks string, audio []byte, play func([]byte, int) error, action func(VoiceAction) error) (int, error) {
 	a, err := c.load("authority")
 	token := a.str("credential")
 	if err != nil || !tokenPattern.MatchString(token) || token[:3] != "et_" {
@@ -41,6 +42,7 @@ func (c *Client) Voice(ctx context.Context, session, notice, clocks string, audi
 	req.Header.Set("X-Terminal", c.id)
 	req.Header.Set("X-Session", session)
 	req.Header.Set("X-Clock", clocks)
+	req.Header.Set("X-Voice-Protocol", "2")
 	if notice != "" {
 		req.Header.Set("X-Notice", notice)
 	}
@@ -54,19 +56,49 @@ func (c *Client) Voice(ctx context.Context, session, notice, clocks string, audi
 	if res.StatusCode != 200 {
 		return 0, Invalid
 	}
-	return consumeSpeech(res.Body, play, action)
+	return consumeSpeech(res.Body, play, func(cmd VoiceAction) error {
+		err := action(cmd)
+		if cmd.Clock == nil || cmd.Ack == "" || ctx.Err() != nil {
+			return err
+		}
+		status := "saved"
+		if err == Invalid {
+			status = "failed"
+		} else if err != nil {
+			status = "unknown"
+		}
+		// The stream occupies the pinned transport's single connection.
+		// Clone the transport (including certificate checks) for the receipt.
+		ack, e := http.NewRequestWithContext(ctx, "POST", req.URL.String(), bytes.NewBufferString(status))
+		if e != nil {
+			return e
+		}
+		ack.Header = req.Header.Clone()
+		ack.Header.Del("X-Clock")
+		ack.Header.Set("X-Clock-Ack", cmd.Ack)
+		receipt := client
+		receipt.Timeout = 4 * time.Second
+		receipt.Transport = client.Transport.(*http.Transport).Clone()
+		result, e := receipt.Do(ack)
+		// If the receipt is lost, keep reading for Core's timeout reply.
+		// Never retry the clock action.
+		if e == nil {
+			result.Body.Close()
+		}
+		return ctx.Err()
+	})
 }
 
-func consumeSpeech(r io.Reader, play func([]byte) error, action func(VoiceAction) error) (int, error) {
+func consumeSpeech(r io.Reader, play func([]byte, int) error, action func(VoiceAction) error) (int, error) {
 	scan := bufio.NewScanner(io.LimitReader(r, 8<<20))
 	acted := false
 	changes := 0
 	audio := false
 	for scan.Scan() {
 		var packet struct {
-			Audio       []byte
-			Done, Error bool
-			Follow      int
+			Audio        []byte
+			Done, Error  bool
+			Follow, Rate int
 			VoiceAction
 		}
 		if json.Unmarshal(scan.Bytes(), &packet) != nil || packet.Error {
@@ -99,7 +131,13 @@ func consumeSpeech(r io.Reader, play func([]byte) error, action func(VoiceAction
 			return 0, Invalid
 		}
 		audio = true
-		if err := play(packet.Audio); err != nil {
+		if packet.Rate == 0 {
+			packet.Rate = 16000
+		}
+		if packet.Rate != 16000 && packet.Rate != 24000 {
+			return 0, Invalid
+		}
+		if err := play(packet.Audio, packet.Rate); err != nil {
 			return 0, err
 		}
 	}

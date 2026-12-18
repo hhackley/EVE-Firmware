@@ -12,7 +12,7 @@ import (
 // deadlines, weather caches, persistence and device configuration.
 type Hour struct{ Time, Temperature, Condition, Chance string }
 type Conditions struct {
-	Animated                                                           bool
+	Animated, AlertsCurrent                                            bool
 	Observed                                                           ForecastDay
 	Station                                                            string
 	Hours                                                              [24]Hour
@@ -107,6 +107,22 @@ func (m *Model) ObserveDay(d *Daily, now time.Time) {
 		d = &safe
 	}
 	m.Day = d
+	if d != nil {
+		count := -1
+		switch {
+		case m.Page == "timers" && m.Nav.Depth == 0:
+			count = d.Count
+		case m.Page == "alarms" && m.Nav.Depth == 0:
+			count = d.AlarmCount
+		case m.Nav.route() == "Hourly":
+			count = d.Weather.HourCount
+		case m.Nav.route() == "Daily forecast":
+			count = d.Weather.DayCount
+		}
+		if count >= 0 {
+			m.Nav.Offset = min(m.Nav.Offset, max(0, (count-1)/4*4))
+		}
+	}
 	if d == nil {
 		m.Tools.Inbox = Demo{}
 		m.Tools.SelectedNotice = ""
@@ -171,6 +187,17 @@ func (m *Model) dailyAction(a string) string {
 	if n.Sheet != "" {
 		sheet := n.Sheet
 		n.Sheet = ""
+		if a == "Confirm" && m.Prefs.Native && sheet == "Dismiss warning" && n.Selected == d.Weather.WarningID {
+			for i := range t.Inbox.count {
+				item := &t.Inbox.items[i]
+				if item.source == "Weather" && item.nativeID == n.Selected {
+					item.acknowledged = true
+					item.viewed = true
+				}
+			}
+			n.pop()
+			return ""
+		}
 		if a == "Confirm" {
 			return sheet
 		}
@@ -220,7 +247,10 @@ func (m *Model) dailyAction(a string) string {
 		m.Nav = Navigation{}
 	case "Radar playback":
 		n.Selected = choose(n.Selected == "paused", "", "paused")
-	case "Hourly", "Daily forecast", "Radar", "Weather settings", "Warning", "Clock settings", "Repeat":
+	case "Radar":
+		n.Selected = ""
+		n.push(a)
+	case "Hourly", "Daily forecast", "Weather settings", "Warning", "Clock settings", "Repeat":
 		n.push(a)
 	case "show/clock", "show/timers", "show/alarms":
 		if timePage(m.Page) && n.Depth == 0 {
@@ -300,6 +330,16 @@ func (m *Model) dailyAction(a string) string {
 		i, err := strconv.Atoi(value)
 		if err == nil && i >= 0 {
 			switch op {
+			case "forecast":
+				if i < d.Weather.DayCount {
+					n.push("Day details")
+					n.Selected = d.Weather.Days[i].Date
+				}
+			case "from":
+				if i < d.Weather.HourCount {
+					n.push("Hourly")
+					n.Offset = i / 4 * 4
+				}
 			case "day":
 				if i < 7 {
 					t.Draft.Days ^= 1 << i
@@ -452,4 +492,82 @@ func (m *Model) reconcileTimer(now time.Time) {
 }
 func (m Model) CreatingTimer(draft uint64) bool {
 	return m.Page == "timers" && m.Nav.route() == "New timer" && m.Tools.TimerDraft == draft
+}
+
+// SameDailyTarget checks the target shown at touch-down against live state.
+// A countdown tick, weather update or radar frame isn't a navigation change.
+func (m Model) SameDailyTarget(old Model, action string) bool {
+	if !m.Prefs.Native || old.Day == nil || m.Day == nil || old.Portrait != m.Portrait || m.Line.busy() || m.Nav.Result != "" {
+		return false
+	}
+	if m.alerting() || old.alerting() {
+		if !m.alerting() || !old.alerting() {
+			return false
+		}
+		switch action {
+		case "Stop timers":
+			return m.Day.TimerRinging && m.Day.TimerKey == old.Day.TimerKey
+		case "Dismiss alarm", "Snooze":
+			return m.Day.AlarmRinging && m.Day.Ring == old.Day.Ring
+		case "Ring voice":
+			return m.Voice && !m.Muted && m.Known && m.Phase == old.Phase && m.Day.Ring == old.Day.Ring && m.Day.TimerKey == old.Day.TimerKey
+		}
+		return false
+	}
+	if m.Page != old.Page || m.Nav != old.Nav {
+		return false
+	}
+	if action == "Talk" {
+		return m.Voice && !m.Muted && m.Known && (m.Phase == "") == (old.Phase == "")
+	}
+	if !timePage(m.Page) && m.Page != "weather" {
+		return false
+	}
+	if m.Page == "weather" {
+		return m.Day.Weather.WarningID == old.Day.Weather.WarningID && m.Day.Weather.Days == old.Day.Weather.Days && m.Day.Weather.Hours == old.Day.Weather.Hours
+	}
+	switch action {
+	case "Hour +", "Hour -", "Minute +", "Minute -", "Second +", "Second -", "Timer label", "Alarm label", "Start timer", "Save alarm":
+		return m.Tools.TimerDraft == old.Tools.TimerDraft && m.Tools.Draft.ID == old.Tools.Draft.ID
+	}
+	a, b := *m.Day, *old.Day
+	a.Weather = b.Weather
+	for i := range a.Times {
+		a.Times[i].Seconds = b.Times[i].Seconds
+	}
+	return a == b && m.Tools.Timer.ID == old.Tools.Timer.ID && m.Tools.Draft == old.Tools.Draft
+}
+
+// DailySwipe uses the same page boundaries as Previous and Next.
+func (m Model) DailySwipe(dy int) string {
+	if !m.Prefs.Native || m.Day == nil || m.alerting() || m.Nav.Sheet != "" || m.Line.busy() {
+		return ""
+	}
+	count := 0
+	switch {
+	case m.Page == "weather" && m.Nav.route() == "Hourly":
+		count = m.Day.Weather.HourCount
+	case m.Page == "weather" && m.Nav.route() == "Daily forecast":
+		count = m.Day.Weather.DayCount
+	case m.Page == "timers" && m.Nav.Depth == 0:
+		count = m.Day.Count
+	case m.Page == "alarms" && m.Nav.Depth == 0:
+		count = m.Day.AlarmCount
+	case m.Page == "weather" && m.Nav.route() == "Warning":
+		a := m.Day.Weather
+		if dy > 70 && m.Nav.Offset > 0 {
+			return "Prior text"
+		}
+		width := choose(m.Portrait, 704, 984)
+		if dy < -70 && (m.Nav.Offset+1)*6 < len(wrap(strings.TrimSpace(a.Headline+" "+a.Instruction), width/13)) {
+			return "More text"
+		}
+	}
+	if count > 0 && dy > 70 && m.Nav.Offset > 0 {
+		return "Earlier"
+	}
+	if dy < -70 && m.Nav.Offset+4 < count {
+		return "More"
+	}
+	return ""
 }

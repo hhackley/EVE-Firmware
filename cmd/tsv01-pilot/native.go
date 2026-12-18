@@ -33,6 +33,9 @@ type nativePanel struct {
 	commands  chan localCommand
 	clocks    []countdown
 	clockFile string
+	saving    bool
+	active    *page
+	post      func(func(*glass.Model))
 	saved     atomic.Pointer[string]
 	seen      []string
 	hotword   wakeState
@@ -83,9 +86,26 @@ func (n *nativePanel) watchMic(ctx context.Context, keys *buttons.Controller, re
 	}
 }
 
-func (n *nativePanel) submitted() { n.ready.Store(true) }
+func (n *nativePanel) screenAsleep() bool { return n.asleep.Load() }
+func (n *nativePanel) submitted()         { n.ready.Store(true) }
 func (n *nativePanel) start(ctx context.Context, w *gg.Window) {
 	n.commands = make(chan localCommand, 1)
+	n.post = func(fn func(*glass.Model)) {
+		w.QueueCommand(func(w *gg.Window) {
+			if n.active != nil {
+				fn(&n.active.model)
+				n.refresh(n.active, time.Now())
+				w.InvalidateLayout()
+			}
+		})
+	}
+	n.chat.changed = func() {
+		w.QueueCommand(func(w *gg.Window) {
+			if n.active != nil && n.refresh(n.active, time.Now()) {
+				w.InvalidateLayout()
+			}
+		})
+	}
 	n.clockFile = kitchen.Root + "/clock.json"
 	n.restore()
 	n.home.start(ctx, n)
@@ -177,15 +197,20 @@ func (n *nativePanel) start(ctx context.Context, w *gg.Window) {
 	}()
 }
 
-func (n *nativePanel) tone() {
+func (n *nativePanel) tone() { n.chime("") }
+func (n *nativePanel) chime(volume string) {
 	if !n.sound.Load() {
 		return
+	}
+	amp := 4200.
+	if volume == "static" {
+		amp = 7600
 	}
 	const count = speaker.Rate / 7
 	samples := make([]int16, count*2)
 	for i := range count {
 		x := float64(i) * math.Pi
-		sample := int16(4200 * math.Sin(880*x/speaker.Rate) * math.Sin(x/count))
+		sample := int16(amp * math.Sin(880*x/speaker.Rate) * math.Sin(x/count))
 		samples[i*2], samples[i*2+1] = sample, sample
 	}
 	speaker.Get().Play(samples)
@@ -216,6 +241,9 @@ func (n *nativePanel) apply(p *page, action string) {
 		return
 	}
 	effect := m.Apply(action)
+	if effect == "" && (m.Page == "timers" || m.Page == "clock" || m.Page == "weather" || m.Page == "alarms") {
+		n.refresh(p, time.Now())
+	}
 	if m.House.Result == house.Pending && n.home.result == nil {
 		m.Advance(&n.home)
 	}
@@ -225,6 +253,15 @@ func (n *nativePanel) apply(p *page, action string) {
 	switch effect {
 	case "Save alarm", "Delete alarm", "Toggle alarm", "Snooze", "Dismiss alarm", "Start timer", "Pause", "Resume", "Cancel timer", "Stop timers":
 		n.timerAction(m, effect)
+		n.refresh(p, time.Now())
+		return
+	case "Time format":
+		next := n.settings
+		next.Hours24 = !next.Hours24
+		if !n.save(next) {
+			m.Tools.Hint = "Could not save time format"
+		}
+		n.refresh(p, time.Now())
 		return
 	case "Talk":
 		n.talk()
@@ -233,6 +270,10 @@ func (n *nativePanel) apply(p *page, action string) {
 		n.chat.stop()
 		return
 	case "house-refresh", "Refresh weather":
+		if effect == "Refresh weather" {
+			m.Tools.Hint = "Refreshing…"
+			n.radar = radarPlayer{}
+		}
 		select {
 		case n.home.refresh <- struct{}{}:
 		default:
@@ -357,6 +398,7 @@ func (n *nativePanel) refresh(p *page, now time.Time) bool {
 	}
 	pref := n.settings
 	m := &p.model
+	n.active = p
 	old := *m
 	if n.location == nil || n.zone != s.Zone {
 		n.zone = s.Zone
@@ -465,6 +507,17 @@ func (n *nativePanel) refresh(p *page, now time.Time) bool {
 		n.announced[id] = now.Add(24 * time.Hour)
 		n.asleep.Store(false)
 		n.beginVoice(id)
+	}
+	if m.Day != nil && (day.TimerRinging || day.AlarmRinging || m.IgnoreCountdown() || m.Page != "" && m.Page != "clock" && m.Page != "timers") {
+		// Don't churn unrelated frame keys for hidden countdown digits.
+		for i := range day.Count {
+			if day.Times[i].ID == m.Day.Times[i].ID && day.Times[i].Paused == m.Day.Times[i].Paused {
+				day.Times[i].Seconds = m.Day.Times[i].Seconds
+			}
+		}
+	}
+	if m.Day != nil && !m.Day.TimerRinging && !m.Day.AlarmRinging && (day.TimerRinging || day.AlarmRinging) {
+		p.lastInput = now
 	}
 	if m.Day == nil || *m.Day != day {
 		m.ObserveDay(&day, now)

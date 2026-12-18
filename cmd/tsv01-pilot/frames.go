@@ -49,7 +49,7 @@ func (p *page) build(w *gg.Window) gg.View {
 	wall := p.wall()
 	prev := p.current
 	f, hit := p.resolve(w, width, height, wall)
-	if f != prev {
+	if f != prev && (prev == nil || f == nil || f.route() != prev.route() || f.field != prev.field || f.width != prev.width) {
 		p.stopOrb()
 	}
 	if f == nil {
@@ -77,7 +77,7 @@ func (p *page) build(w *gg.Window) gg.View {
 		p.action = ""
 		p.pressed = image.Rectangle{}
 		if !discard && old != nil && old.width == width && old.height == height && old.model.Page != p.model.Page &&
-			hit && p.transitionStep() != 0 {
+			hit && p.transitionStep() != 0 && !(p.model.Prefs.Native && (old.route() == "Home" || old.route() == "Conversation" || f.route() == "Home" || f.route() == "Conversation")) {
 			p.step = p.transitionStep()
 			p.outgoing, p.fadeStart, p.lastFrame = old, now, now
 		}
@@ -125,6 +125,9 @@ func (p *page) build(w *gg.Window) gg.View {
 	if p.navReady && !p.flash && !p.holding {
 		p.pressed = image.Rectangle{}
 	}
+	if !cpuOrb && p.orbActive(now) && p.orb == nil {
+		p.tickOrb(now)
+	}
 	p.scheduleOrb(w, now)
 	if r := p.pressed; (p.action != "" || p.flash || !p.navReady) && !r.Empty() {
 		radius := float32(18)
@@ -146,6 +149,7 @@ func (p *page) build(w *gg.Window) gg.View {
 				p.cancelWork("touch")
 			}
 			pt := point(e)
+			p.origin = pt
 			p.action = v.Tap(pt.X, pt.Y)
 			p.pressed = v.ButtonBounds(pt)
 			p.flash = p.action != "" && !p.pressed.Empty()
@@ -159,11 +163,17 @@ func (p *page) build(w *gg.Window) gg.View {
 		},
 		OnMouseUp: func(e gg.EventCtx) {
 			pt := point(e)
+			held := p.holding
 			p.holding = false
 			p.lastInput = time.Now()
 			action := p.action
 			p.action = ""
-			if action != "" && !p.returning.Load() && f == p.current && v.Tap(pt.X, pt.Y) == action && p.accept(f, action) {
+			same := v.Tap(pt.X, pt.Y) == action
+			if delta := pt.Sub(p.origin); held && p.origin.Y > 120 && delta.Y*delta.Y > delta.X*delta.X && (delta.Y > 70 || delta.Y < -70) {
+				action = f.model.DailySwipe(delta.Y)
+				same = true
+			}
+			if held && action != "" && !p.returning.Load() && f == p.current && same && p.accept(f, action) {
 				if !p.flash {
 					p.feedback = time.Time{}
 				}
@@ -277,7 +287,7 @@ func (p *page) transitionStep() time.Duration {
 // navigation choice from the visible rail. Never replay a stale control.
 func (p *page) accept(f *screen, action string) bool {
 	k := keyFor(p.model, f.width, f.height, time.Now())
-	if k.model == f.model {
+	if k.model == f.model || p.model.SameDailyTarget(f.model, action) {
 		return true
 	}
 	if !f.priority() || !k.priority() || f.model.Page == "Settings" {

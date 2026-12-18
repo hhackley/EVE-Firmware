@@ -18,7 +18,7 @@ import (
 type localCommand struct {
 	ctx context.Context
 	cmd terminal.VoiceAction
-	ack chan bool
+	ack chan error
 }
 
 type countdown struct {
@@ -39,9 +39,17 @@ func (n *nativePanel) addTimer(now time.Time, seconds int, label string) bool {
 
 func (n *nativePanel) timerAction(m *glass.Model, action string) {
 	now := time.Now()
+	if n.saving {
+		m.Tools.Pending = false
+		m.Tools.Hint = "Saving clock changes"
+		return
+	}
 	before := slices.Clone(n.clocks)
 	defer func() {
-		if !n.persist() {
+		if slices.Equal(before, n.clocks) {
+			return
+		}
+		if !n.commitClock(before, nil, nil) {
 			n.clocks = before
 			m.Tools.Hint = "Timer changed or unavailable"
 		}
@@ -76,6 +84,10 @@ func (n *nativePanel) timerAction(m *glass.Model, action string) {
 			n.clocks = append(n.clocks[:i], n.clocks[i+1:]...)
 			m.Apply("Back")
 		case "Pause":
+			if !t.end.After(now) {
+				return
+			}
+			t.item.Seconds = int((t.end.Sub(now) + time.Second - 1) / time.Second)
 			t.item.Paused = true
 		case "Resume":
 			if t.item.Paused {
@@ -88,34 +100,43 @@ func (n *nativePanel) timerAction(m *glass.Model, action string) {
 }
 
 func (n *nativePanel) tickClocks(now time.Time, d *glass.Daily, m *glass.Model) {
-	select {
-	case q := <-n.commands:
-		accepted := false
-		if q.ctx.Err() == nil && m.Voice && !m.Muted {
-			if q.cmd.Clock != nil {
-				accepted = n.change(*q.cmd.Clock, now)
-			} else if q.cmd.Timer > 0 {
-				accepted = n.addTimer(now, q.cmd.Timer, "Kitchen timer")
-				if accepted && !n.persist() {
-					n.clocks = n.clocks[:len(n.clocks)-1]
-					accepted = false
-				}
-			} else if n.home.video != nil && (m.Page == "" || m.Page == "Conversation") {
-				for i, c := range n.home.video.rows {
-					if c.ID == q.cmd.Camera && !c.Offline {
-						m.Cancel()
-						m.Apply("Apps")
-						m.Apply("cameras")
-						m.Apply(fmt.Sprintf("camera/%d", i+1))
-						m.Apply("watch")
-						accepted = m.Viewer.State == "Opening"
-						break
+	if !n.saving {
+		select {
+		case q := <-n.commands:
+			accepted := false
+			if q.ctx.Err() == nil && m.Voice && !m.Muted {
+				if q.cmd.Clock != nil {
+					accepted = n.applyClock(*q.cmd.Clock, now, q.ack)
+				} else if q.cmd.Timer > 0 {
+					before := slices.Clone(n.clocks)
+					accepted = n.addTimer(now, q.cmd.Timer, "Kitchen timer")
+					if accepted && !n.commitClock(before, slices.Clone(n.seen), q.ack) {
+						n.clocks = n.clocks[:len(n.clocks)-1]
+						accepted = false
+					}
+				} else if n.home.video != nil && (m.Page == "" || m.Page == "Conversation") {
+					for i, c := range n.home.video.rows {
+						if c.ID == q.cmd.Camera && !c.Offline {
+							m.Cancel()
+							m.Apply("Apps")
+							m.Apply("cameras")
+							m.Apply(fmt.Sprintf("camera/%d", i+1))
+							m.Apply("watch")
+							accepted = m.Viewer.State == "Opening"
+							break
+						}
 					}
 				}
 			}
+			if !n.saving {
+				if accepted {
+					q.ack <- nil
+				} else {
+					q.ack <- terminal.Invalid
+				}
+			}
+		default:
 		}
-		q.ack <- accepted
-	default:
 	}
 	d.Connected = true
 	var next time.Time
@@ -125,13 +146,20 @@ func (n *nativePanel) tickClocks(now time.Time, d *glass.Daily, m *glass.Model) 
 		alarm := t.alarm.ID != ""
 		if alarm {
 			d.Alarms[d.AlarmCount] = t.alarm
+			format := "3:04 PM"
+			if d.Hours24 {
+				format = "15:04"
+			}
+			if t.alarm.Snoozed != "" {
+				d.Alarms[d.AlarmCount].Snoozed = t.end.In(n.location).Format(format)
+			}
 			d.AlarmCount++
 			if !t.alarm.Enabled {
 				continue
 			}
 			if now.Before(t.end) && (next.IsZero() || t.end.Before(next)) {
 				next = t.end
-				d.NextID, d.NextName, d.Upcoming = t.item.ID, t.item.Name, next.In(n.location).Format("Mon 3:04 PM")
+				d.NextID, d.NextName, d.Upcoming = t.item.ID, t.item.Name, next.In(n.location).Format("Mon "+format)
 			}
 		}
 		if !t.item.Paused {
@@ -141,7 +169,7 @@ func (n *nativePanel) tickClocks(now time.Time, d *glass.Daily, m *glass.Model) 
 			if !audible && !n.chat.running.Load() && now.Sub(t.last) > 3*time.Second && now.Sub(t.end) < time.Minute && t.alarm.Volume != "silent" {
 				t.last = now
 				audible = true
-				n.tone()
+				n.chime(t.alarm.Volume)
 			}
 			if !d.TimerRinging && !d.AlarmRinging {
 				if alarm {
@@ -160,7 +188,7 @@ func (n *nativePanel) tickClocks(now time.Time, d *glass.Daily, m *glass.Model) 
 		}
 		d.Times[d.Count] = t.item
 		d.Count++
-		if t.item.ID == m.Tools.Timer.ID {
+		if t.item.ID == m.Tools.Timer.ID && m.Page == "timers" && m.Nav.Depth > 0 && !d.TimerRinging && !d.AlarmRinging {
 			m.Tools.Timer = t.item
 		}
 	}
@@ -187,10 +215,44 @@ func (n *nativePanel) restore() {
 	n.snapshot()
 }
 
-func (n *nativePanel) persist() bool {
-	s := schedule{Seen: n.seen}
+// Serialize disk writes. Only the window loop owns live clocks. The voice
+// reader waits for file and directory sync before forwarding its receipt.
+func (n *nativePanel) commitClock(before []countdown, seen []string, ack chan error) bool {
+	s := schedule{Seen: slices.Clone(n.seen)}
 	for _, t := range n.clocks {
 		s.Items = append(s.Items, storedClock{t.item, t.end, t.alarm})
+	}
+	if n.post != nil && n.clockFile != "" {
+		n.saving = true
+		go func() {
+			err := kitchen.Save(n.clockFile, s)
+			n.post(func(m *glass.Model) {
+				n.saving = false
+				if err == kitchen.ErrDurability {
+					n.snapshot()
+					m.Tools.Hint = "Could not confirm clock storage"
+				} else if err != nil {
+					err = terminal.Invalid
+					n.clocks = before
+					if ack != nil {
+						n.seen = seen
+					}
+					m.Tools.Hint = "Timer changed or unavailable"
+					if m.Day != nil && m.Day.AlarmRinging {
+						m.Tools.Hint = "Alarm changed or could not be saved"
+					}
+				} else {
+					n.snapshot()
+					if m.Tools.Hint == "Saving clock changes" {
+						m.Tools.Hint = ""
+					}
+				}
+				if ack != nil {
+					ack <- err
+				}
+			})
+		}()
+		return true
 	}
 	if n.clockFile != "" && kitchen.Save(n.clockFile, s) != nil {
 		return false
@@ -226,6 +288,9 @@ func (n *nativePanel) clockHeader() string {
 }
 
 func (n *nativePanel) change(a terminal.ClockAction, now time.Time) bool {
+	return n.applyClock(a, now, nil)
+}
+func (n *nativePanel) applyClock(a terminal.ClockAction, now time.Time, ack chan error) bool {
 	if a.ID == "" || len(a.ID) > 40 || len([]rune(a.Name)) > 48 || a.Kind != "alarm" && a.Kind != "timer" {
 		return false
 	}
@@ -247,7 +312,7 @@ func (n *nativePanel) change(a terminal.ClockAction, now time.Time) bool {
 		if a.Kind == "alarm" {
 			wall := end.In(n.location)
 			t.alarm = glass.Wake{ID: a.ID, Name: a.Name, Enabled: true, Hour: wall.Hour(), Minute: wall.Minute(), Snooze: 9, Volume: "gentle", Sound: "timer"}
-		} else if sec > 86400 {
+		} else if end.Unix()-now.Unix() > 86401 {
 			return false
 		}
 		n.clocks = append(n.clocks, t)
@@ -260,6 +325,12 @@ func (n *nativePanel) change(a terminal.ClockAction, now time.Time) bool {
 			return false
 		}
 		t := &n.clocks[index]
+		if a.Op != "snooze" && (t.end.Unix() != a.End || t.item.Paused != (a.Paused > 0)) {
+			return false
+		}
+		if t.alarm.ID != "" && !t.alarm.Enabled {
+			return false
+		}
 		if (t.alarm.ID != "") != (a.Kind == "alarm") {
 			return false
 		}
@@ -284,7 +355,7 @@ func (n *nativePanel) change(a terminal.ClockAction, now time.Time) bool {
 			return false
 		}
 	}
-	if !n.persist() {
+	if !n.commitClock(before, seen, ack) {
 		n.clocks, n.seen = before, seen
 		return false
 	}
@@ -295,8 +366,10 @@ func nextAlarm(now time.Time, loc *time.Location, a glass.Wake) time.Time {
 	for i := 0; i <= 14; i++ {
 		d := now.In(loc).AddDate(0, 0, i)
 		t := time.Date(d.Year(), d.Month(), d.Day(), a.Hour, a.Minute, 0, 0, loc)
-		if t.After(now) && t.Hour() == a.Hour && (a.Days == 0 || a.Days&(1<<t.Weekday()) != 0) {
-			return t
+		for _, candidate := range []time.Time{t, t.Add(time.Hour)} {
+			if candidate.After(now) && candidate.Hour() == a.Hour && candidate.Minute() == a.Minute && (a.Days == 0 || a.Days&(1<<candidate.Weekday()) != 0) {
+				return candidate
+			}
 		}
 	}
 	return time.Time{}
@@ -309,6 +382,10 @@ func (n *nativePanel) alarmAction(m *glass.Model, action string, now time.Time) 
 	}
 	if action == "Toggle alarm" {
 		a.Enabled = !a.Enabled
+	}
+	if (action == "Save alarm" || action == "Toggle alarm") && !m.Day.ClockValid {
+		m.Tools.Hint = "Waiting for system time"
+		return
 	}
 	if a.ID == "" && action == "Save alarm" && len(n.clocks) < 24 {
 		a.ID = fmt.Sprint(now.UnixNano())

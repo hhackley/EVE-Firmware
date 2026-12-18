@@ -41,7 +41,7 @@ func keyFor(m glass.Model, w, h int, t time.Time) frameKey {
 	}
 	// Neither of these routes reads the household or playback projection.
 	// A fresh immutable catalog must not evict an unrelated page.
-	if m.Page == "Conversation" || (m.Page == "Settings" && m.Prefs.Enabled) {
+	if m.Page == "Conversation" || (m.Page == "Settings" && m.Prefs.Enabled) || m.Prefs.Native && (m.Page == "timers" || m.Page == "alarms" || m.Page == "weather" || m.Page == "clock") {
 		m.House = glass.Household{}
 		m.Media = glass.Playback{}
 	}
@@ -267,6 +267,9 @@ func (p *page) prepare(w *gg.Window, k frameKey, now time.Time, idle bool) {
 }
 
 func (p *page) warm(w *gg.Window, t time.Time) {
+	if p.model.Phase != "" {
+		return
+	}
 	if p.low || (p.current != nil && !p.current.priority()) {
 		p.warmed.Store(true)
 		return

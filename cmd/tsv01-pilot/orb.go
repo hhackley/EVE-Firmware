@@ -51,6 +51,19 @@ func newRenderer(s *submission, w *gg.Window) (*backend.Renderer, error) {
 }
 
 func (p *page) orbActive(now time.Time) bool {
+	if p.model.Prefs.Native && !cpuOrb && p.current != nil {
+		shown := p.current.model
+		// Keep the GPU layer on the displayed page during label/clock paints.
+		// Never composite across an alert, orientation or privacy boundary.
+		if display, ok := panel.(interface{ screenAsleep() bool }); ok && display.screenAsleep() {
+			return false
+		}
+		return !p.returning.Load() && !p.model.Reduced && p.outgoing == nil &&
+			(shown.Page == "" || shown.Page == "Conversation") && shown.Page == p.model.Page &&
+			shown.Portrait == p.model.Portrait && shown.Muted == p.model.Muted && shown.Voice == p.model.Voice && shown.Known == p.model.Known &&
+			(shown.Day == nil || !shown.Day.TimerRinging && !shown.Day.AlarmRinging) &&
+			p.model.PilotOrbAtlas(p.wall()) != nil
+	}
 	return p.navReady && !p.holding && !p.flash && p.outgoing == nil && !p.returning.Load() && !p.model.Reduced &&
 		(p.model.Page == "" || p.model.Page == "Conversation") && now.Sub(p.lastInput) < orbIdle
 }
@@ -128,6 +141,8 @@ type orbBatch struct {
 	count, late  int
 	worst, total time.Duration
 	energy       float32
+	sampled      time.Time
+	animation    time.Duration
 }
 
 // Keep the normal muted page underneath. If the helper cannot link the
@@ -143,7 +158,19 @@ func (s *submission) compose(p *page, now time.Time, q []float32, r []uint32) ([
 	}
 	// libcountertop UIFrame takes four 9-float vertices and a 40-word
 	// run (slot, texture, scissor, first, count, tm, tm2).
-	phase, lift := glass.PilotOrbPhase(now)
+	// Advance by monotonic presentation intervals, bounding motion after a stall.
+	dt := now.Sub(b.sampled)
+	if b.sampled.IsZero() {
+		b.animation = time.Duration(now.UnixMilli()%120000) * time.Millisecond
+	}
+	if dt > time.Second {
+		b.energy = 0
+	}
+	b.sampled = now
+	dt = max(0, min(dt, max(100*time.Millisecond, p.interval())))
+	b.animation += dt
+	phase := float32((b.animation % (120 * time.Second)).Seconds() * math.Pi / 60)
+	lift := float32(3 * math.Sin(float64(phase)*19))
 	run := [40]uint32{orbSlot, orbTexture, 0, 0, 0, 0, uint32(len(q) / 36), 1, math.Float32bits(phase), math.Float32bits(lift)}
 	if !p.model.Muted {
 		run[10] = math.Float32bits(1)
@@ -154,11 +181,28 @@ func (s *submission) compose(p *page, now time.Time, q []float32, r []uint32) ([
 		if meter, ok := panel.(interface{ audioLevel() float32 }); ok {
 			energy = meter.audioLevel()
 		}
-		if p.model.Phase == "Thinking" {
-			energy = .25 + .15*float32(math.Sin(float64(phase)*36))
+		switch p.model.Phase {
+		case "Thinking":
+			energy = .23 + .09*float32(math.Sin(float64(phase)*36))
+		case "Listening":
+			energy = .10 + .62*energy
+		case "Speaking":
+			energy = .14 + .68*energy
+		case "Follow-up listening":
+			energy = .07 + .50*energy
+		default:
+			energy = 0
 		}
 	}
-	b.energy += .45 * (energy - b.energy)
+	tau := .22
+	if energy > b.energy {
+		tau = .105
+	}
+	blend := float32(1 - math.Exp(-dt.Seconds()/tau))
+	b.energy += max(-.18, min(.18, blend*(min(1, max(0, energy))-b.energy)))
+	if p.model.Muted || !p.model.Voice {
+		b.energy = 0
+	}
 	run[11] = math.Float32bits(b.energy)
 	b.runs = append(append(b.runs[:0], r...), run[:]...)
 	b.quads = append(b.quads[:0], q...)

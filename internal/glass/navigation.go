@@ -318,7 +318,7 @@ func (m Model) tiles() []tile {
 	for _, a := range applications {
 		if a.id != "litter" && a.available(m) {
 			status := "Available"
-			if m.Prefs.Native && (a.id == "house" && !houseEnabled(m) || a.id == "everyday" || a.id == "alarms" || a.id == "timers") {
+			if m.Prefs.Native && (a.id == "house" && !houseEnabled(m) || a.id == "everyday") {
 				items = append(items, tile{a.id, a.title, "Unavailable", false})
 				continue
 			}

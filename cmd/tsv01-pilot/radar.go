@@ -65,6 +65,11 @@ func decodeScans(b []byte) scans {
 func (p *radarPlayer) update(ctx context.Context, now time.Time, a *glass.Conditions, paused bool) {
 	select {
 	case result := <-p.inbox:
+		if paused && len(p.frames) > 0 {
+			p.inbox = nil
+			p.next = now
+			break
+		}
 		p.inbox = nil
 		if len(result.frames) > 0 || len(p.frames) == 0 {
 			p.scans = result
@@ -80,7 +85,7 @@ func (p *radarPlayer) update(ctx context.Context, now time.Time, a *glass.Condit
 		}
 	default:
 	}
-	if p.inbox == nil && !now.Before(p.next) {
+	if p.inbox == nil && !now.Before(p.next) && (!paused || len(p.frames) == 0) {
 		ch := make(chan scans, 1)
 		p.inbox = ch
 		go func() {
@@ -102,6 +107,8 @@ func (p *radarPlayer) update(ctx context.Context, now time.Time, a *glass.Condit
 	}
 	age := now.Sub(p.frames[len(p.frames)-1].at)
 	if age > time.Hour {
+		p.frames = nil
+		p.next = now
 		return
 	}
 	if !paused && now.After(p.step) {

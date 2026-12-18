@@ -31,7 +31,7 @@ void main() {
     p.y-=lift;
     for(int i=0;i<2;++i){
         float a=phase*9.+.55*sin(phase*5.)+float(i)*(3.14159265+.38*sin(phase*13.));
-        vec2 d=p-round(vec2((2.*float(i)-1.)*34.-21.*cos(a),30.*sin(a)));
+        vec2 d=p-vec2((2.*float(i)-1.)*34.-21.*cos(a),30.*sin(a));
         float f=max(0.,1.-dot(d,d)/(86.*86.));
         vec3 tint=i==0?vec3(145,226,255):vec3(255,180,238);
         rgb=mix(rgb,tint/255.,f*f*(44.+110.*tm[0].w)/256.);

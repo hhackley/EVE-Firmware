@@ -200,3 +200,5 @@ func (s *Speaker) Muted(stream schema.Stream) bool { return s.engine.Muted(strea
 func (s *Speaker) Stats() (queued int, splices, underruns, dropped uint64) {
 	return s.Queued(), s.engine.Splices(), s.engine.Underruns(), s.deaf.Load()
 }
+
+func (s *Speaker) PlaybackUnderruns() uint64 { return uint64(s.xruns.Load()) }

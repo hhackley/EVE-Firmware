@@ -96,10 +96,10 @@ func TestVoiceLocalTools(t *testing.T) {
 	now := time.Now()
 	n.refresh(p, now)
 	for _, cmd := range []terminal.VoiceAction{{Timer: 10}, {Camera: "cam"}} {
-		q := localCommand{context.Background(), cmd, make(chan bool, 1)}
+		q := localCommand{context.Background(), cmd, make(chan error, 1)}
 		n.commands <- q
 		n.refresh(p, now)
-		if !<-q.ack {
+		if <-q.ack != nil {
 			t.Fatal(cmd, p.model.Page, p.model.Viewer.State)
 		}
 	}

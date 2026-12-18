@@ -61,6 +61,11 @@ func PilotDraw(m Model, now time.Time, previous *View, cancel *atomic.Bool, time
 	active = &paintJob{cancel, times}
 	defer func() { active = nil }()
 	var v View
+	// The GPU already animates all three shells over this fallback layer.
+	// A second, unsynchronized software animation can flash between submits.
+	if m.Prefs.Native && (m.Page == "" || m.Page == "Conversation") {
+		m.Management.Config.Indicator = "static"
+	}
 	if previous != nil && previous.clockBase != nil {
 		v = *previous
 		v.RGBA = image.NewRGBA(previous.Rect)

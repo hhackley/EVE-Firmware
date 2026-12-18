@@ -73,6 +73,7 @@ type page struct {
 	sequence                      uint64
 	fadeStart, lastFrame, release time.Time
 	timer                         *time.Timer
+	origin                        image.Point
 	pressed                       image.Rectangle
 	action                        string
 	pending, returning, warmed    atomic.Bool
@@ -302,7 +303,7 @@ func run(parent context.Context) error {
 					}
 					w.QueueCommand(func(w *gg.Window) {
 						if sh.Top() == p {
-							if panel != nil && panel.refresh(p, now) {
+							if panel != nil && panel.refresh(p, time.Now()) {
 								w.InvalidateLayout()
 							}
 							p.pressure(pressure)

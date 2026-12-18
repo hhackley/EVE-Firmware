@@ -270,8 +270,11 @@ func (v *View) outlook(r image.Rectangle, a Conditions, p bool) {
 		note = "Offline"
 	}
 	v.weatherAligned(x+30, y+choose(note == "", 56, 42), 27, homeInk, 300, true, "Daily outlook", true)
-	v.weatherAligned(x+30, y+79, 19, mutedInk, r.Dx()-340, false, note, true)
-	v.key(r.Max.X-263, y+23, 238, "Daily forecast  >", "Daily forecast", accent)
+	v.weatherAligned(x+30, y+79, 19, mutedInk, r.Dx()-470, false, note, true)
+	if a.HourCount > 0 {
+		v.button(r.Max.X-432, y+24, 155, "Hourly", "Hourly")
+	}
+	v.key(r.Max.X-263, y+23, 238, "Daily forecast  >", choose(a.DayCount > 0, "Daily forecast", ""), accent)
 	count := min(a.DayCount, choose(p, 6, 7))
 	if count <= 0 {
 		v.cardGlass(rect(x+23, y+115, r.Dx()-46, r.Dy()-138), 28)
@@ -291,6 +294,7 @@ func (v *View) outlook(r image.Rectangle, a Conditions, p bool) {
 		top := y + 106 + row*height
 		d := a.Days[i]
 		v.cardGlass(rect(cx-step/2+7, top+6, step-14, height-12), 26)
+		v.hit(cx-step/2+7, top+6, step-14, height-12, "forecast/"+strconv.Itoa(i))
 		v.weatherText(cx, top+32, 21, homeInk, step-30, true, d.Date)
 		v.weatherArt(cx, top+height/2-5, min(height/4, step/3), d.Condition)
 		v.highLow(cx+5, top+height-36, choose(step >= 203, 26, 23), ink, secondary, d)
@@ -310,6 +314,7 @@ func (l dayLayout) forecast(m Model) {
 		d := a.Days[m.Nav.Offset+i]
 		if p {
 			y := 203 + i*221
+			l.hit(38, y, 724, 201, "forecast/"+strconv.Itoa(m.Nav.Offset+i))
 			l.cardGlass(rect(38, y, 724, 201), 36)
 			l.weatherArt(161, y+99, 88, d.Condition)
 			l.weatherAligned(294, y+54, 26, homeInk, 422, true, d.Date, true)
@@ -317,6 +322,7 @@ func (l dayLayout) forecast(m Model) {
 			l.highLow(424, y+151, 34, ink, secondary, d)
 		} else {
 			x := (w-min(4, n)*304)/2 + 8 + i*304
+			l.hit(x, 198, 288, 394, "forecast/"+strconv.Itoa(m.Nav.Offset+i))
 			l.cardGlass(rect(x, 198, 288, 394), 42)
 			l.weatherText(x+144, 247, 28, homeInk, 250, true, d.Date)
 			l.weatherArt(x+144, 372, 99, d.Condition)
@@ -325,7 +331,7 @@ func (l dayLayout) forecast(m Model) {
 		}
 	}
 	if a.HourCount > 0 {
-		l.button(w/2-110, h-198, 220, "Hourly", "Hourly")
+		l.button(w/2-110, h-choose(p, 176, 198), 220, "Hourly", "Hourly")
 	} else if n > 0 {
 		l.weatherText(w/2, h-153, 20, secondary, w-80, false, choose(a.State == "Stale", "Stale conditions - forecast age unknown", "Forecast age unknown"))
 	}

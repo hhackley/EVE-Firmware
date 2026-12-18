@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -140,6 +141,9 @@ func (v *View) dayView(m Model, now time.Time) *View {
 		v.previous = m
 		v.targets = v.targets[:0]
 		v.box(0, 0, w, h, 0, ink, .38, false)
+		v.sliderCount = 0
+		v.preferenceSlider = houseSlider{}
+		v.clockBase = nil
 		v.ringOverlay(m)
 		return v
 	}
@@ -152,7 +156,7 @@ func (v *View) ringOverlay(m Model) {
 	c, y := v.Rect.Dx()/2, v.Rect.Dy()/2
 	v.box(c-340, y-208, 680, 416, 54, 0xf0f3ff, 1, true)
 	v.box(c-45, y-172, 90, 90, 45, 0xdedaff, 1, false)
-	if m.Tools.Hint == "Alarm changed or could not be saved" || m.Tools.Hint == "Timer changed or unavailable" {
+	if m.Tools.Hint == "Could not confirm clock storage" || m.Tools.Hint == "Alarm changed or could not be saved" || m.Tools.Hint == "Timer changed or unavailable" {
 		v.text(c, y+77, 17, red, 610, true, m.Tools.Hint)
 	}
 	if m.Prefs.Native && m.Voice && !m.Muted {
@@ -261,22 +265,20 @@ func (v *View) daily(m Model) {
 			v.clockOverview(m, v.lastDraw)
 		} else {
 			l.row(0, "Time format", choose(m.Day.Hours24, "24 hour", "12 hour"), "Time format")
-			l.row(1, "Time zone", fallback(m.Day.Zone, "Automatic"), "Time zone")
-			l.row(2, "Native clock face", m.Day.Face, "Clock face")
-			l.row(3, "Idle display", "Sleep and wake", "Idle display")
+			if m.Prefs.Native {
+				l.row(1, "Time zone", fallback(m.Day.Zone, "Waiting for sync"), "")
+				l.row(2, "Clock face", "System default", "")
+				l.row(3, "Idle timeout", m.Prefs.Timeout+" · Settings / Display", "")
+			} else {
+				l.row(1, "Time zone", fallback(m.Day.Zone, "Automatic"), "Time zone")
+				l.row(2, "Native clock face", m.Day.Face, "Clock face")
+				l.row(3, "Idle display", "Sleep and wake", "Idle display")
+			}
 			l.label(492, 21, secondary, false, choose(m.Day.ClockValid, "System time available", "Waiting for time sync"))
 		}
 	case "timers":
-		if m.Prefs.Native {
-			l.label(220, 30, ink, true, "Timers unavailable")
-			return
-		}
 		l.timers(m)
 	case "alarms":
-		if m.Prefs.Native {
-			l.label(220, 30, ink, true, "Alarms unavailable")
-			return
-		}
 		l.alarms(m)
 	case "Notifications":
 		l.notifications(m)
@@ -288,7 +290,7 @@ func (v *View) daily(m Model) {
 		v.targets = v.targets[:0]
 		v.box(0, 0, w, h, 0, ink, .35, false)
 		v.box(c-340, h/2-142, 680, 284, 42, 0xf1f4ff, 1, true)
-		l.text(c, h/2-57, 30, ink, 630, true, m.Nav.Sheet+"?")
+		l.text(c, h/2-57, 30, ink, 630, true, choose(m.Prefs.Native && m.Nav.Sheet == "Dismiss warning", "Acknowledge warning", m.Nav.Sheet)+"?")
 		v.button(c-287, h/2+25, 266, "Keep", "Back")
 		v.key(c+21, h/2+23, 266, "Confirm", "Confirm", red)
 	}
@@ -296,7 +298,34 @@ func (v *View) daily(m Model) {
 func (l dayLayout) weather(m Model) {
 	a := m.Day.Weather
 	switch m.Nav.route() {
+	case "Day details":
+		for _, d := range a.Days[:a.DayCount] {
+			if d.Date != "" && d.Date == m.Nav.Selected {
+				l.label(54, 30, ink, true, d.Date)
+				l.weatherArt(l.c, l.y+179, 85, d.Condition)
+				l.label(296, 25, ink, true, skyName(d.Condition))
+				l.highLow(l.c+8, l.y+362, 34, ink, secondary, d)
+				l.label(418, 18, secondary, false, a.Forecast)
+				for i, hour := range a.Hours[:a.HourCount] {
+					if strings.HasPrefix(hour.Time, strings.SplitN(d.Date, " ", 2)[0]+" ") {
+						l.button(l.c-140, l.y+480, 280, "Hourly from "+hour.Time, "from/"+strconv.Itoa(i))
+						break
+					}
+				}
+				return
+			}
+		}
+		l.label(220, 24, secondary, true, "Forecast no longer available")
 	case "Weather settings":
+		if m.Prefs.Native {
+			l.row(0, "Conditions", fallback(a.Entity, fallback(a.State, "Unavailable")), "")
+			l.row(1, "Forecast", fallback(a.Forecast, "Unavailable"), "")
+			l.row(2, "Weather warnings", choose(a.WarningID != "", "Active", choose(a.AlertsCurrent, "None active", "Feed unavailable")), choose(a.WarningID != "", "Warning", ""))
+			l.row(3, "Observed high / low", fallback(a.Station, "Unavailable"), "")
+			l.label(439, 17, secondary, false, "Sources and location managed by Core and Home Assistant")
+			l.button(l.c-155, l.y+480, 310, "Refresh weather", "Refresh weather")
+			return
+		}
 		l.row(0, "Conditions", fallback(a.Entity, "Choose entity"), "Weather entity")
 		l.row(1, "Forecast", fallback(a.Forecast, "Choose entity"), "Forecast entity")
 		l.row(2, "Weather warnings", state(a.Alerts), "Weather alerts")
@@ -306,6 +335,9 @@ func (l dayLayout) weather(m Model) {
 	case "Daily forecast":
 		l.forecast(m)
 	case "Hourly":
+		if a.HourCount == 0 {
+			l.label(220, 24, secondary, true, "Hourly forecast unavailable")
+		}
 		for i := 0; i < 4 && i+m.Nav.Offset < a.HourCount; i++ {
 			hour := a.Hours[i+m.Nav.Offset]
 			y := l.y + 68 + i*108
@@ -347,7 +379,7 @@ func (l dayLayout) weather(m Model) {
 		l.label(52, 31, red, true, a.Warning)
 		l.label(108, 21, ink, true, a.Headline)
 		l.label(153, 19, secondary, false, a.Area)
-		lines := wrap(a.Instruction, l.w/13)
+		lines := wrap(strings.TrimSpace(a.Headline+" "+a.Instruction), l.w/13)
 		start := min(m.Nav.Offset*6, max(0, (len(lines)-1)/6*6))
 		for i := start; i < min(start+6, len(lines)); i++ {
 			l.label(202+(i-start)*33, 20, secondary, false, lines[i])
@@ -358,7 +390,7 @@ func (l dayLayout) weather(m Model) {
 		if start+6 < len(lines) {
 			l.button(l.x+l.w-185, l.y+412, 185, "Read more", "More text")
 		}
-		l.pair(498, "Radar", "Radar", "Dismiss warning", "Dismiss warning")
+		l.pair(498, "Radar", "Radar", choose(m.Prefs.Native, "Acknowledge", "Dismiss warning"), "Dismiss warning")
 	}
 }
 func wrap(s string, width int) []string {
@@ -449,7 +481,11 @@ func (l dayLayout) timers(m Model) {
 			l.text(l.x+3*l.w/4, y+46, 36, ink, l.w/3, true, remainingText(r.Seconds))
 			l.hit(l.x, y, l.w, 92, fmt.Sprintf("timer/%d", i))
 		}
-		l.pair(427, "Native timer options", "Timer options", "Alert sounds", "Alert sounds")
+		if m.Prefs.Native {
+			l.label(460, 19, secondary, false, choose(m.Prefs.Speaker && m.Prefs.Volume > 0, "Chime · volume follows Sound", "Chime unavailable or muted"))
+		} else {
+			l.pair(427, "Native timer options", "Timer options", "Alert sounds", "Alert sounds")
+		}
 		l.key(l.c-156, l.y+507, 312, "New timer", "New timer", violet)
 		l.pages(m, d.Count)
 	}
@@ -462,15 +498,17 @@ func (l dayLayout) alarms(m Model) {
 		l.stepper([]int{a.Hour, a.Minute})
 		l.button(l.c-94, l.y+145, 188, fallback(a.Name, "Label"), "Alarm label")
 		entry := "24-hour entry   /   " + a.Clock(d.Hours24)
-		if a.ID != "" && a != t.Original {
+		if !m.Prefs.Native && a.ID != "" && a != t.Original {
 			entry += "   /   Save changes before editing sounds"
 		}
 		l.label(321, 18, secondary, false, entry)
 		l.pair(351, "Repeat   /   "+a.Repeat(), "Repeat", choose(a.Enabled, "Enabled", "Disabled"), "Enabled")
-		l.pair(429, "Volume   /   "+a.Volume, "Volume", fmt.Sprintf("Snooze   /   %d min", a.Snooze), "Snooze length")
+		l.pair(429, "Volume   /   "+choose(m.Prefs.Native && a.Volume == "static", "louder", a.Volume), "Volume", fmt.Sprintf("Snooze   /   %d min", a.Snooze), "Snooze length")
 		if a.ID != "" {
 			l.button(l.x, l.y+510, l.w/3-10, "Delete", "Delete alarm")
-			l.button(l.x+l.w/3, l.y+510, l.w/3-10, "Sound and dawn", choose(a == t.Original, "Alarm options", ""))
+			if !m.Prefs.Native {
+				l.button(l.x+l.w/3, l.y+510, l.w/3-10, "Sound and dawn", choose(a == t.Original, "Alarm options", ""))
+			}
 		}
 		l.key(l.x+2*l.w/3, l.y+508, l.w/3, "Save alarm", "Save alarm", violet)
 	case "Repeat":

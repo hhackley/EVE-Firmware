@@ -117,6 +117,12 @@ func (h *household) update(m *glass.Model, now time.Time, connected, awake bool)
 	changed := m.House.Catalog == nil || h.video == nil
 	select {
 	case next := <-h.updates:
+		if m.Tools.Hint == "Refreshing…" {
+			m.Tools.Hint = "Weather updated"
+			if next.Status != "Connected" {
+				m.Tools.Hint = "Weather unavailable"
+			}
+		}
 		changed = true
 		h.view = next
 	default:
