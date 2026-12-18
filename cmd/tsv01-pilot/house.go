@@ -22,6 +22,7 @@ type observation struct {
 	Weather         glass.Conditions
 	Devices         []house.Device
 	Robots          []house.LitterObservation
+	Pets            []house.Pet
 	Cameras         []cameraRow
 }
 
@@ -131,6 +132,9 @@ func (h *household) update(m *glass.Model, now time.Time, connected, awake bool)
 	v := h.view
 	if changed {
 		catalog := &house.Catalog{Title: "Household", Status: v.Status, Epoch: 1}
+		if len(v.Pets) > 0 {
+			catalog.Pets = &house.PetList{Rows: v.Pets}
+		}
 		catalog.Count = copy(catalog.Devices[:], v.Devices)
 		catalog.RobotCount = copy(catalog.Robots[:], v.Robots)
 		if m.House.Catalog == nil || *catalog != *m.House.Catalog {
@@ -151,8 +155,15 @@ func (h *household) update(m *glass.Model, now time.Time, connected, awake bool)
 			h.deadline = now.Add(10 * time.Second)
 		} else if h.submitted.ID == m.House.CycleID {
 			m.House.Message = string(result)
+			if result == house.Accepted {
+				m.House.Message = "Awaiting HA"
+				h.deadline = now.Add(20 * time.Second)
+			}
 		}
 	default:
+	}
+	if m.House.Message == "Awaiting HA" {
+		m.CheckRobot(!now.Before(h.deadline))
 	}
 	if m.House.Result == house.Accepted {
 		// Advance normally uses simulation ticks. Here only elapsed wall time

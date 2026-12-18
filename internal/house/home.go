@@ -22,6 +22,7 @@ type Device struct {
 }
 type Panel struct{ Name, ID string }
 type Catalog struct {
+	Pets          *PetList
 	Robots        [8]LitterObservation
 	RobotCount    int
 	Panels        [8]Panel

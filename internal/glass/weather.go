@@ -8,7 +8,7 @@ import (
 
 func skyName(condition string) string {
 	switch condition {
-	case "partlycloudy", "partly cloudy":
+	case "partlycloudy", "partly cloudy", "partly cloudy night":
 		return "Partly cloudy"
 	case "clear night":
 		return "Clear night"
@@ -56,7 +56,7 @@ func weatherField(title string) fieldID {
 		return snow
 	case "lightning", "lightning rainy", "exceptional":
 		return storm
-	case "clear night":
+	case "clear night", "partly cloudy night":
 		return night
 	}
 	return neutralField
@@ -184,6 +184,9 @@ func (v *View) weatherOverview(day *Daily) {
 		if a.State == "Stale" {
 			v.box(x-4, r.hero.Max.Y-64, 280, 42, 20, 0xffefd0, .97, false)
 			v.weatherText(x+136, r.hero.Max.Y-43, 18, 0x784116, 264, true, "Stale / Last known reading")
+		} else if a.Station != "" {
+			v.highLow(x+96, r.hero.Max.Y-46, 29, white, white, a.Observed)
+			v.weatherAligned(x, r.hero.Max.Y-17, 16, white, 330, true, a.Station, true)
 		} else if day.ClockValid && !v.lastDraw.IsZero() && a.DayCount > 0 && a.Days[0].Date == v.lastDraw.Format("Mon 2") && (a.Days[0].High != "" || a.Days[0].Low != "") {
 			v.highLow(x+128, r.hero.Max.Y-44, 31, white, white, a.Days[0])
 		}
@@ -321,7 +324,9 @@ func (l dayLayout) forecast(m Model) {
 			l.highLow(x+152, 544, 32, ink, secondary, d)
 		}
 	}
-	if n > 0 {
+	if a.HourCount > 0 {
+		l.button(w/2-110, h-198, 220, "Hourly", "Hourly")
+	} else if n > 0 {
 		l.weatherText(w/2, h-153, 20, secondary, w-80, false, choose(a.State == "Stale", "Stale conditions - forecast age unknown", "Forecast age unknown"))
 	}
 	if m.Nav.Offset > 0 {

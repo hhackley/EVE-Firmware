@@ -30,6 +30,7 @@ func init() { panel = &nativePanel{} }
 
 type nativePanel struct {
 	home   household
+	radar  radarPlayer
 	path   string
 	locked bool
 	camera atomic.Uint32
@@ -198,9 +199,9 @@ func (n *nativePanel) apply(p *page, action string) {
 		default:
 		}
 		return
-	case "start", "stop":
+	case "start", "stop", "setting":
 		if n.home.result == nil && n.home.ctx != nil {
-			n.home.send(house.Request{ID: m.House.CycleID, Revision: m.House.CycleRevision}, effect)
+			n.home.send(house.Request{ID: m.House.CycleID, Revision: m.House.CycleRevision, Value: m.House.Choice}, effect)
 		} else {
 			m.House.Message = "Unavailable"
 		}
@@ -370,6 +371,11 @@ func (n *nativePanel) refresh(p *page, now time.Time) bool {
 	day := glass.Daily{ClockValid: s.Clock && s.Zone != "", Zone: s.Zone, Hours24: pref.Hours24, Weather: glass.Conditions{State: "Disconnected"}}
 	if n.home.view.Status == "Connected" {
 		day.Weather = n.home.view.Weather
+	}
+	if m.RadarVisible() && n.home.ctx != nil && n.home.view.Status == "Connected" && !n.asleep.Load() {
+		n.radar.update(n.home.ctx, now.In(n.location), &day.Weather, m.Nav.Selected == "paused")
+	} else {
+		n.radar = radarPlayer{}
 	}
 	if m.Day == nil || *m.Day != day {
 		m.ObserveDay(&day, now)

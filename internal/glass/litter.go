@@ -56,13 +56,34 @@ func (m *Model) litterAction(action string) string {
 	count, _ := m.House.Catalog.LitterCount()
 	h := &m.House
 	if m.Prefs.Native && !h.Restricted {
+		if m.Nav.route() == "Profiles" || m.Nav.route() == "Controls" {
+			if action == "Back" {
+				m.Nav.pop()
+				h.Message = ""
+				return ""
+			}
+			for i := range count {
+				d := h.Catalog.LitterAt(i)
+				if d.ID == m.Nav.Selected {
+					return m.careAction(d, action)
+				}
+			}
+			return ""
+		}
 		for i := range count {
 			d := h.Catalog.LitterAt(i)
 			if !(count == 1 && m.Nav.Depth == 0 || m.Nav.route() == "appliance/"+d.ID) {
 				continue
 			}
+			if action == "Profiles" || action == "Controls" {
+				m.Nav.Selected = d.ID
+				m.Nav.push(action)
+				h.Message = ""
+				return ""
+			}
 			if action == "cycle" && (d.Start || d.Stop) && h.Message != "Pending" {
 				h.CycleID, h.CycleRevision, h.CycleAction = d.ID, d.Revision, choose(d.Start, "start", "stop")
+				h.Choice = 0
 				h.Message = "Confirm"
 				return ""
 			}
@@ -124,7 +145,7 @@ func (v *View) litterApp(m Model) {
 		} else if m.Nav.Depth != 0 {
 			for i := range n {
 				item := c.LitterAt(i)
-				if m.Nav.route() == "appliance/"+item.ID {
+				if m.Nav.route() == "appliance/"+item.ID || (m.Nav.route() == "Profiles" || m.Nav.route() == "Controls") && m.Nav.Selected == item.ID {
 					d = item
 					break
 				}
@@ -134,14 +155,15 @@ func (v *View) litterApp(m Model) {
 			}
 		}
 	}
-	layout := choose(d.ID != "", litterShell, litterCollectionShell)
+	sub := m.Nav.route() == "Profiles" || m.Nav.route() == "Controls"
+	layout := choose(d.ID != "" && !sub, litterShell, litterCollectionShell)
 	layers.Lock()
 	copy(v.Pix, layers.load(layerKey{layout: layout, field: litterField, portrait: m.Portrait}).Pix)
 	layers.Unlock()
 	v.cameraKey(36, 30, 100, "Back", "Back", false)
 	v.cameraKey(w-168, 30, 62, "Home", "Home", false)
 	v.cameraKey(w-98, 30, 62, "Apps", "Apps", false)
-	v.aligned(160, 52, 34, ink, w-350, true, "Litter-Robot", true)
+	v.aligned(154, 52, choose(m.Portrait, 25, 34), ink, choose(m.Portrait, 166, w-650), true, "Litter-Robot", true)
 	v.aligned(161, 87, 18, litterInk, w-350, false, choose(c.LitterSynthetic(), "Synthetic appliance data", "Appliance status"), true)
 	if d.ID == "" {
 		r := litterCollection(m.Portrait)
@@ -160,6 +182,16 @@ func (v *View) litterApp(m Model) {
 		}
 		return
 	}
+	if sub {
+		v.carePanel(m, d)
+		return
+	}
+	if m.Prefs.Native {
+		if c.Pets != nil {
+			v.cameraKey(w-458, 30, 128, "Pet profiles", "Profiles", false)
+		}
+		v.cameraKey(w-322, 30, 135, "Settings", "Controls", true)
+	}
 	v.litterHero(l.hero, d)
 	v.litterGauge(l.drawer, "Waste drawer", "box", 0x26796a, d.Drawer)
 	v.litterGauge(l.level, "Litter level", "cloud", 0x6254a8, d.Level)
@@ -167,10 +199,13 @@ func (v *View) litterApp(m Model) {
 	r := l.controls
 	v.aligned(r.Min.X+26, r.Min.Y+38, 24, ink, r.Dx()-52, true, "Appliance controls", true)
 	v.box(r.Min.X+26, r.Min.Y+72, r.Dx()-52, 73, 16, 0xf3f4fc, .86, false)
+	if m.Prefs.Native && d.Details != nil {
+		v.aligned(r.Min.X+28, r.Min.Y+169, 17, litterInk, r.Dx()-56, false, "Sleep window   "+fallback(d.Details.From, "--")+"  to  "+fallback(d.Details.Until, "--"), true)
+	}
 	if m.Prefs.Native && (d.Start || d.Stop) {
 		label := choose(d.Start, "Start cycle", "Power off")
 		msg := m.House.Message
-		if m.House.CycleID != d.ID || m.House.CycleRevision != d.Revision {
+		if m.House.CycleID != d.ID || m.House.CycleAction == "setting" || msg == "Confirm" && m.House.CycleRevision != d.Revision {
 			msg = ""
 		}
 		if msg == "Confirm" {
@@ -180,6 +215,10 @@ func (v *View) litterApp(m Model) {
 			v.cameraKey(r.Min.X+30, r.Min.Y+78, 200, label, choose(msg == "Pending", "", "cycle"), true)
 			v.aligned(r.Min.X+250, r.Min.Y+108, 18, secondary, r.Dx()-280, false, msg, true)
 		}
+		return
+	}
+	if m.House.CycleID == d.ID && m.House.CycleAction != "setting" && m.House.Message != "" {
+		v.text(r.Min.X+r.Dx()/2, r.Min.Y+108, 19, litterInk, r.Dx()-50, true, m.House.Message)
 		return
 	}
 	v.cameraGlyph(r.Min.X+61, r.Min.Y+108, "lock")
@@ -241,11 +280,19 @@ func (v *View) litterHero(r image.Rectangle, d house.LitterObservation) {
 	}
 	state, tone := litterState(d)
 	v.box(x, y+93, width, 152, 21, 0xf4f6ff, .88, false)
-	v.aligned(x+21, y+122, 18, secondary, width-42, false, "Operating state", true)
+	caption := "Operating state"
+	if d.Since != "" {
+		caption += "   /   since " + d.Since
+	}
+	v.aligned(x+21, y+122, 18, secondary, width-42, false, caption, true)
 	v.aligned(x+21, y+171, 37, tone, width-42, true, state, true)
 	freshness := "No current observation"
 	if d.State != "" && !d.Offline {
 		freshness = choose(d.Cycle != "", "Cycle  /  "+d.Cycle, "Connected  /  Fixture observation")
+	}
+	if a := d.Details; a != nil {
+		freshness = choose(a.Stale, "Stale   /   ", "") + "Last seen   " + fallback(a.Seen, "Unavailable")
+		v.aligned(x, y+322, 18, litterInk, width, false, "Last weight   "+fallback(a.LastWeight, "--"), true)
 	}
 	v.aligned(x, y+282, 19, secondary, width, false, freshness, true)
 }
@@ -268,6 +315,9 @@ func (v *View) litterGauge(r image.Rectangle, title, icon string, tone int, valu
 func (v *View) litterMaintenance(r image.Rectangle, d house.LitterObservation) {
 	x, y, width := r.Min.X+26, r.Min.Y+38, r.Dx()-52
 	v.aligned(x, y, 24, ink, width, true, "Status & maintenance", true)
+	if a := d.Details; a != nil {
+		v.aligned(x, y+117, 19, litterInk, width, true, "Hopper   /   "+fallback(a.Hopper, "Unavailable")+choose(a.Update, "     Firmware available", ""), true)
+	}
 	line := 1
 	for _, message := range [...]string{
 		d.Warning,
@@ -283,6 +333,9 @@ func (v *View) litterMaintenance(r image.Rectangle, d house.LitterObservation) {
 	}
 	if line == 1 {
 		label := "No maintenance status reported"
+		if d.Details != nil {
+			label = "No active warnings reported"
+		}
 		if d.ID == "" || d.Offline {
 			label = "Maintenance status unavailable"
 		}
@@ -300,6 +353,9 @@ func (m *Model) ObserveMaintenance(now time.Time) {
 	if ok {
 		for i := range n {
 			d := c.LitterAt(i)
+			if d.Offline || d.Details != nil && d.Details.Stale {
+				return
+			}
 			if d.Warning != "" {
 				id += d.ID + d.Warning
 				body += d.Name + " - " + d.Warning + "  "

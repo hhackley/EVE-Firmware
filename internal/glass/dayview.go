@@ -302,13 +302,40 @@ func (l dayLayout) weather(m Model) {
 		l.button(l.c-155, l.y+480, 310, "Refresh entities", "Refresh weather")
 	case "Daily forecast":
 		l.forecast(m)
+	case "Hourly":
+		for i := 0; i < 4 && i+m.Nav.Offset < a.HourCount; i++ {
+			hour := a.Hours[i+m.Nav.Offset]
+			y := l.y + 68 + i*108
+			l.cardGlass(rect(l.c-318, y-46, 636, 92), 24)
+			l.weatherText(l.c-212, y, 20, ink, 200, true, hour.Time)
+			l.weatherArt(l.c-70, y, 38, hour.Condition)
+			l.weatherText(l.c+60, y, 20, ink, 172, true, skyName(hour.Condition))
+			l.temperature(l.c+193, y, 24, 84, ink, hour.Temperature, false)
+			l.weatherText(l.c+274, y, 19, ink, 70, true, fallback(hour.Chance, "--"))
+		}
+		l.label(468, 17, secondary, false, "Local time     /     Forecast temperature     /     Precipitation chance")
+		if m.Nav.Offset > 0 {
+			l.button(l.c-298, l.y+502, 180, "Previous", "Earlier")
+		}
+		if m.Nav.Offset+4 < a.HourCount {
+			l.button(l.c+118, l.y+502, 180, "Next", "More")
+		}
 	case "Radar":
 		if a.Radar != nil {
 			draw.Draw(l.RGBA, image.Rect(l.c-320, l.y+8, l.c+320, l.y+368), a.Radar, a.Radar.Bounds().Min, draw.Over)
 		}
-		l.label(405, 19, ink, true, a.RadarStatus)
-		l.label(444, 17, secondary, false, a.Credit)
-		l.button(l.c-185, l.y+492, 370, "Open native radar controls", "Radar options")
+		l.label(400, 21, ink, true, fallback(a.RadarStatus, "Radar unavailable"))
+		if a.Radar != nil {
+			for i, tone := range []int{0x31a7d8, 0x1ca666, 0xf8c22d, 0xe7453d, 0xa83ac2} {
+				l.box(l.c-145+i*58, l.y+436, 56, 14, 6, tone, 1, false)
+			}
+			l.text(l.c-216, l.y+443, 17, ink, 134, true, "Light")
+			l.text(l.c+216, l.y+443, 17, ink, 134, true, "Heavy")
+			l.label(478, 15, secondary, false, a.Credit)
+			if a.Animated {
+				l.button(l.c-108, l.y+501, 216, choose(m.Nav.Selected == "paused", "Play", "Pause"), "Radar playback")
+			}
+		}
 	case "Warning":
 		if a.WarningID == "" {
 			l.label(207, 28, secondary, true, "Warning no longer active")

@@ -36,13 +36,14 @@ type LitterMetric struct {
 }
 
 type LitterObservation struct {
-	Cycle, Warning string
-	Start, Stop    bool
-	Revision       uint64
-	ID, Name, Area string
-	State          string
-	Offline        bool
-	Drawer, Level  LitterMetric
+	Details               *RobotDetails
+	Cycle, Warning, Since string
+	Start, Stop           bool
+	Revision              uint64
+	ID, Name, Area        string
+	State                 string
+	Offline               bool
+	Drawer, Level         LitterMetric
 }
 
 func (c *Catalog) LitterCount() (int, bool) {
@@ -110,4 +111,21 @@ func LitterFixture() *Lab {
 		{ha.Entity{ID: "sensor.second_appliance", Name: "Second appliance", Area: "Mudroom", AreaID: "mudroom"}, Device{Reading: "Waiting", Revision: 1}, false},
 	}
 	return l
+}
+
+type PetDay struct{ Date, Weight, Visits string }
+type Pet struct {
+	ID, Name, Weight, Unit, Visits string
+	History                        []PetDay
+}
+type PetList struct{ Rows []Pet }
+type Setting struct {
+	ID, Name, Current string
+	Options           []string
+	Revision          uint64
+}
+type RobotDetails struct {
+	Seen, From, Until, Hopper, LastWeight string
+	Update, Stale                         bool
+	Settings                              []Setting
 }

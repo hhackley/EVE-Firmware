@@ -128,8 +128,8 @@ func (c canvas) weatherArt(x, y, r int, title string) {
 			line(i, j-6, i, j+6, white)
 		}
 		return
-	case "partlycloudy", "partly cloudy":
-		c.weatherDisc(x+r*41/100, y-r*32/100, r*49/100, false)
+	case "partlycloudy", "partly cloudy", "partly cloudy night":
+		c.weatherDisc(x+r*41/100, y-r*32/100, r*49/100, title == "partly cloudy night")
 		c.weatherCloud(x-r/8, y+r/5, r*9/10, false)
 		return
 	case "cloudy":

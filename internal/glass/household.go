@@ -10,6 +10,8 @@ import (
 
 type Household struct {
 	CycleID, CycleAction string
+	Choice               int
+	Desired              string
 	CycleRevision        uint64
 	Command
 	Catalog *house.Catalog

@@ -10,7 +10,13 @@ import (
 
 // Daily is published as an immutable snapshot. Native services own all
 // deadlines, weather caches, persistence and device configuration.
+type Hour struct{ Time, Temperature, Condition, Chance string }
 type Conditions struct {
+	Animated                                                           bool
+	Observed                                                           ForecastDay
+	Station                                                            string
+	Hours                                                              [24]Hour
+	HourCount                                                          int
 	State, Title, Temperature, Feels, Humidity, Wind, Entity, Forecast string
 	WarningID, Warning, Headline, Instruction, Area                    string
 	Alerts                                                             bool
@@ -212,7 +218,9 @@ func (m *Model) dailyAction(a string) string {
 	case "Home", "Apps":
 		m.Page = choose(a == "Home", "", a)
 		m.Nav = Navigation{}
-	case "Daily forecast", "Radar", "Weather settings", "Warning", "Clock settings", "Repeat":
+	case "Radar playback":
+		n.Selected = choose(n.Selected == "paused", "", "paused")
+	case "Hourly", "Daily forecast", "Radar", "Weather settings", "Warning", "Clock settings", "Repeat":
 		n.push(a)
 	case "show/clock", "show/timers", "show/alarms":
 		if timePage(m.Page) && n.Depth == 0 {
