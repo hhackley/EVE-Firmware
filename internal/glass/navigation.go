@@ -48,6 +48,8 @@ var applications = []application{
 	{"browser", "Reader", func(m Model) bool { return m.Prefs.Native }, (*View).everydayApp, (*Model).everydayAction},
 	{"litter", "Litter-Robot", alwaysAvailable, (*View).litterApp, (*Model).litterAction},
 	{"calendar", "Agenda", alwaysAvailable, (*View).everydayApp, (*Model).everydayAction},
+	{"calendar-view", "Calendar", nativeAvailable, (*View).everydayApp, (*Model).everydayAction},
+	{"reminders", "Reminders", nativeAvailable, (*View).everydayApp, (*Model).everydayAction},
 	{"recipes", "Recipes", alwaysAvailable, (*View).everydayApp, (*Model).everydayAction},
 	{"everyday", "Everyday apps", adminEnabled, (*View).household, (*Model).utilityAction},
 	{"diagnostics", "Diagnostics", adminEnabled, (*View).household, (*Model).adminAction},
@@ -137,7 +139,7 @@ func (m *Model) applicationAction(a string) (string, bool) {
 			return "", true
 		}
 		if m.Page == app.id {
-			if a == "Home" || a == "Apps" || a == "Back" && m.Nav.Depth == 0 && m.Nav.Sheet == "" {
+			if a == "Home" || a == "Apps" || a == "Back" && (m.Nav.Depth == 0 || m.Page == "reminders" && m.Nav.route() == "Tasks") && m.Nav.Sheet == "" {
 				m.Nav = Navigation{}
 				m.Page = "Apps"
 				if a == "Home" {
@@ -353,7 +355,7 @@ func (m Model) tiles() []tile {
 		}
 	}
 	for _, a := range registry {
-		if a.id == "music" && m.Media.Enabled {
+		if a.id == "music" && (m.Prefs.Native || m.Media.Enabled) || a.id == "reminders" && m.Prefs.Native {
 			continue
 		}
 		if m.Day != nil && a.id == "weather" {
@@ -413,5 +415,7 @@ func (m Model) tiles() []tile {
 }
 
 func alwaysAvailable(Model) bool { return true }
+
+func nativeAvailable(m Model) bool { return m.Prefs.Native }
 
 func dayEnabled(m Model) bool { return m.Day != nil }

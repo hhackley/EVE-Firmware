@@ -80,7 +80,7 @@ func (v *View) carePanel(m Model, d house.LitterObservation) {
 			}
 			v.cameraKey(w-340, 30, 144, "More pets", "pet/"+list.Rows[next].ID, false)
 		}
-		v.mark(88, 274, "cat", litterInk)
+		v.mark(88, 266, "cat", litterInk)
 		v.aligned(126, 253, 29, ink, w-338, true, pet.Name+"   /   "+fallback(pet.Breed, "Last 7 days"), true)
 		last := "No timestamped camera sighting"
 		if stamp, err := time.Parse(time.RFC3339, pet.LastSeen); err == nil {
@@ -90,16 +90,20 @@ func (v *View) carePanel(m Model, d house.LitterObservation) {
 		v.aligned(126, 305, 16, secondary, w-340, false, pet.Observation, true)
 		if pet.Reference {
 			if m.HouseApps.Art != nil && m.HouseApps.Photo == pet.ID {
-				v.cover(w-187, 216, 88, m.HouseApps.Art)
-				v.aligned(w-192, 310, 15, secondary, 135, false, "Reference photo", true)
+				v.box(w-180, 216, 106, 106, 16, white, .72, false)
+				v.cover(w-172, 224, 90, m.HouseApps.Art)
 			} else {
-				v.cameraKey(w-214, 226, 158, "Reference photo", "Pet photo", false)
+				label := "Reference photo"
+				if m.HouseApps.Photo == pet.ID && m.HouseApps.Status != "" {
+					label = "Retry photo"
+				}
+				v.cameraKey(w-214, 231, 154, label, "Pet photo", false)
 			}
 		}
 		for i := range 2 {
-			x, y, width := 60+i*(w-100)/2, 320, (w-140)/2
+			x, y, width := 60+i*(w-100)/2, 334, (w-140)/2
 			if p {
-				x, y, width = 60, 320+i*420, w-120
+				x, y, width = 60, 334+i*410, w-120
 				if i == 1 {
 					v.litterPlate(rect(36, 730, 728, 432))
 				}
@@ -220,7 +224,7 @@ func (m *Model) CheckRobot(expired bool) {
 	count, _ := h.Catalog.LitterCount()
 	for i := range count {
 		d := h.Catalog.LitterAt(i)
-		if d.Offline || d.Details != nil && d.Details.Stale {
+		if h.CycleAction != "setting" && (d.Offline || d.Details != nil && d.Details.Stale) {
 			continue
 		}
 		if h.CycleAction == "setting" && d.Details != nil {

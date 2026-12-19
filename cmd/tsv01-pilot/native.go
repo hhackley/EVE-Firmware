@@ -109,11 +109,14 @@ func (n *nativePanel) start(ctx context.Context, w *gg.Window) {
 			}
 		})
 	}
+	n.apps.changed = n.chat.changed
+	kitchen.Read(playerPath, &n.apps.player)
 	n.clockFile = kitchen.Root + "/clock.json"
 	n.restore()
 	n.home.start(ctx, n)
 	n.path = kitchen.SettingsPath
 	n.settings = kitchen.Load()
+	n.apps.client, _ = terminal.OpenHousehold(kitchen.Root, "0.0.13")
 	n.chat.permission.Store(n.settings.AllowMic)
 	n.locked = config.LoadError() != nil || config.Get().Lock.PIN != ""
 	n.skip = make(map[int]bool)
@@ -242,15 +245,20 @@ func (n *nativePanel) apply(p *page, action string) {
 		n.talk()
 		return
 	}
-	before := m.Page
+	before, route, player := m.Page, m.HouseAppRoute(), m.HouseApps.Player
 	effect := m.Apply(action)
+	if player != m.HouseApps.Player {
+		n.apps.artKey = ""
+		n.apps.persistPlayer(m.HouseApps.Player)
+	}
 	if before != m.Page {
 		n.apps.open(n.home.ctx, m)
+	} else if action == "Back" && route != m.HouseAppRoute() && n.apps.pending != nil && !n.apps.mutating {
+		n.apps.cancel()
+		n.apps.pending = nil
+		m.HouseApps.Busy = false
 	}
 	if strings.HasPrefix(effect, "app/") {
-		if effect == "app/media" {
-			n.apps.artKey = ""
-		}
 		n.apps.request(n.home.ctx, m, effect)
 		return
 	}

@@ -11,6 +11,12 @@ func (v *View) everydayApp(m Model) {
 	field := choose(agenda, dawn, dusk)
 	title := choose(agenda, "Agenda", choose(m.Page == "browser", "Reader", "Recipes"))
 	if m.Prefs.Native {
+		switch m.Page {
+		case "calendar-view":
+			title = "Calendar"
+		case "reminders":
+			title = "Reminders"
+		}
 		v.houseApp(m, title)
 		return
 	}

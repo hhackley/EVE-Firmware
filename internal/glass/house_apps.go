@@ -38,22 +38,24 @@ type AppContent struct {
 type AppPlayer struct {
 	AppSource
 	State, Title, Album, Artist, At string
+	Source                          string
+	Sources                         []string
 	Volume, Position, Duration      int
 	Artwork                         bool
 	Controls                        []string
 }
 
 type AppReply struct {
-	Now       string
-	Calendars []AgendaCalendar
-	Lists     []AppSource
-	List      AppSource
-	Items     []TaskItem
-	Controls  []string
-	Terminals []AppSource
-	Players   []AppPlayer
-	More      bool
-	Accepted  bool
+	Now, Problem string
+	Calendars    []AgendaCalendar
+	Lists        []AppSource
+	List         AppSource
+	Items        []TaskItem
+	Controls     []string
+	Terminals    []AppSource
+	Players      []AppPlayer
+	More         bool
+	Accepted     bool
 	AppContent
 }
 
@@ -63,7 +65,7 @@ type HouseApps struct {
 	Art                          *image.RGBA
 	Status, Draft, Player, Photo string
 	Scale                        int
-	StepPage                     int
+	StepPage, CalendarDay        int
 	Shift, Busy                  bool
 }
 
@@ -73,7 +75,7 @@ func (m Model) HouseSwipe(dy int) string {
 		if m.Prefs.Native && m.House.Catalog != nil && m.Nav.route() != "" && !strings.HasPrefix(m.Nav.route(), "device/") {
 			return choose(dy < 0, "Scroll down", "Scroll up")
 		}
-	case "calendar", "recipes", "browser", "intercom", "media":
+	case "calendar", "calendar-view", "reminders", "recipes", "browser", "intercom", "media":
 		if m.Prefs.Native {
 			return choose(dy < 0, "More", "Earlier")
 		}
@@ -136,7 +138,7 @@ func (m *Model) houseAppAction(a string) string {
 		return ""
 	}
 	switch a {
-	case "Upcoming", "Tasks", "New item", "Announcement", "Destinations":
+	case "Upcoming", "Tasks", "New item", "Announcement", "Destinations", "Playback device":
 		n.push(a)
 		h.Draft, h.Status = "", ""
 		if a == "Tasks" {
@@ -151,7 +153,16 @@ func (m *Model) houseAppAction(a string) string {
 		n.pop()
 		return ""
 	case "Reload":
-		return map[string]string{"calendar": "app/agenda", "intercom": "app/directory", "media": "app/media"}[m.Page]
+		return m.HouseAppLoad()
+	case "Later date", "Earlier date":
+		h.CalendarDay = min(6, max(0, h.CalendarDay+choose(a == "Later date", 1, -1)))
+		n.Offset = 0
+		return ""
+	case "No destination":
+		h.Player, h.Art = "-", nil
+		n.pop()
+		return ""
+
 	case "Scale less":
 		h.Scale = max(1, h.Scale-1)
 		return ""
@@ -233,10 +244,24 @@ func (m *Model) houseAppAction(a string) string {
 	if id, ok := strings.CutPrefix(a, "player/"); ok {
 		h.Player, h.Art, h.Status = id, nil, ""
 		n.pop()
-		return "app/media"
+		return ""
 	}
 	if strings.HasPrefix(a, "app/") {
 		return a
+	}
+	return ""
+}
+
+func (m Model) HouseAppLoad() string {
+	switch m.Page {
+	case "calendar", "calendar-view":
+		return "app/agenda"
+	case "reminders":
+		return "app/tasks"
+	case "media":
+		return "app/media"
+	case "intercom":
+		return "app/directory"
 	}
 	return ""
 }
@@ -269,8 +294,10 @@ func (v *View) houseApp(m Model, title string) {
 		l.label(20, 19, violet, true, m.HouseApps.Status)
 	}
 	switch m.Page {
-	case "calendar":
+	case "calendar", "calendar-view":
 		l.houseAgenda(m)
+	case "reminders":
+		l.houseTasks(m)
 	case "media":
 		l.houseMusic(m)
 	case "intercom":
@@ -314,7 +341,9 @@ func (m Model) agendaEvents() ([]AgendaEvent, time.Time) {
 	now = now.In(zone)
 	from := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, zone)
 	to := from.AddDate(0, 0, 1)
-	if m.Nav.Depth > 1 && m.Nav.Stack[1] == "Upcoming" {
+	if m.Page == "calendar-view" {
+		from, to = from.AddDate(0, 0, m.HouseApps.CalendarDay), to.AddDate(0, 0, m.HouseApps.CalendarDay)
+	} else if m.Nav.Depth > 1 && m.Nav.Stack[1] == "Upcoming" {
 		from, to = to, to.AddDate(0, 0, 6)
 	}
 	var rows []AgendaEvent
@@ -330,6 +359,9 @@ func (m Model) agendaEvents() ([]AgendaEvent, time.Time) {
 		y, _ := agendaDate(b.Start, zone)
 		return x.Compare(y)
 	})
+	if m.Page == "calendar-view" {
+		now = from
+	}
 	return rows, now
 }
 
@@ -341,14 +373,18 @@ func (l dayLayout) houseAgenda(m Model) {
 	}
 	c := m.calendar()
 	if c == nil {
-		l.pair(l.y+63, "Refresh", "Reload", "Household lists", "Tasks")
+		l.key(l.c-80, l.y+63, 160, "Refresh", "Reload", violet)
 		var rows []AppSource
 		if h.Agenda != nil {
 			for _, calendar := range h.Agenda.Calendars {
 				rows = append(rows, calendar.AppSource)
 			}
 		}
-		remoteRows(l, m, rows, "calendar/", 144, choose(h.Agenda == nil, "Calendar unavailable", "No EVE-labeled calendars"))
+		message := "Loading calendars"
+		if h.Agenda != nil {
+			message = fallback(h.Agenda.Problem, "No EVE-labeled calendars")
+		}
+		remoteRows(l, m, rows, "calendar/", 144, message)
 		return
 	}
 	l.label(73, 32, ink, true, c.Name)
@@ -367,8 +403,17 @@ func (l dayLayout) houseAgenda(m Model) {
 		l.everydayBody(277, 22, e.Description)
 		return
 	}
-	pivot := choose(upcoming, "Today", "Upcoming")
-	l.key(l.x+l.w-150, l.y+88, 150, pivot, pivot, violet)
+	if m.Page == "calendar-view" {
+		if h.CalendarDay > 0 {
+			l.key(l.x, l.y+96, 103, "Previous", "Earlier date", violet)
+		}
+		if h.CalendarDay < 6 {
+			l.key(l.x+l.w-103, l.y+96, 103, "Next day", "Later date", violet)
+		}
+	} else {
+		pivot := choose(upcoming, "Today", "Upcoming")
+		l.key(l.x+l.w-150, l.y+88, 150, pivot, pivot, violet)
+	}
 	l.label(124, 23, secondary, false, choose(upcoming, "Next six days", now.Format("Monday, January 2")))
 	start, end := everydayRows(len(rows), n.Offset)
 	for i, e := range rows[start:end] {
@@ -391,12 +436,24 @@ func (l dayLayout) houseTasks(m Model) {
 		if h.Lists != nil {
 			lists = h.Lists.Lists
 		}
-		remoteRows(l, m, lists, "list/", 130, choose(h.Lists == nil, "Lists unavailable", "No EVE-labeled lists"))
+		message := "Loading reminder lists"
+		if h.Lists != nil {
+			message = fallback(h.Lists.Problem, "No EVE-labeled lists")
+		}
+		l.key(l.c-70, l.y+55, 140, "Refresh", "Reload", violet)
+		remoteRows(l, m, lists, "list/", 130, message)
 		return
 	}
 	r := h.Detail
-	if r == nil {
-		l.label(180, 24, secondary, false, "List unavailable")
+	if r == nil || r.Problem != "" {
+		message := "List unavailable"
+		if r != nil {
+			message = r.Problem
+		}
+		l.label(180, 24, secondary, false, message)
+		if r != nil && r.List.ID != "" {
+			l.key(l.c-70, l.y+230, 140, "Refresh", "app/tasks/"+r.List.ID, violet)
+		}
 		return
 	}
 	if n.route() == "New item" {
@@ -583,7 +640,7 @@ func (l dayLayout) appText(top int, text string, page int) bool {
 func (m Model) houseAppCount() int {
 	h, n := m.HouseApps, m.Nav
 	switch m.Page {
-	case "calendar":
+	case "calendar", "calendar-view", "reminders":
 		if n.Depth > 0 && n.Stack[0] == "Tasks" {
 			if n.route() == "Tasks" && h.Lists != nil {
 				return len(h.Lists.Lists)
@@ -608,6 +665,13 @@ func (m Model) houseAppCount() int {
 		}
 	case "media":
 		if h.Reply != nil {
+			if n.route() == "Playback device" {
+				for _, player := range h.Reply.Players {
+					if player.ID == h.Player {
+						return len(player.Sources)
+					}
+				}
+			}
 			return len(h.Reply.Players)
 		}
 	case "intercom":
@@ -621,29 +685,51 @@ func (m Model) houseAppCount() int {
 func (l dayLayout) houseMusic(m Model) {
 	h := m.HouseApps
 	if h.Reply == nil || len(h.Reply.Players) == 0 {
-		l.label(150, 27, secondary, false, choose(h.Reply == nil, "Music unavailable", "No EVE-labeled media players"))
+		message := fallback(h.Status, "Loading players")
+		if h.Reply != nil {
+			message = fallback(h.Reply.Problem, "No EVE-labeled media players")
+		}
+		l.label(150, 27, secondary, false, message)
 		l.key(l.c-80, l.y+230, 160, "Refresh", "Reload", violet)
 		return
 	}
-	p := h.Reply.Players[0]
-	rows := make([]AppSource, 0, len(h.Reply.Players))
+	var p AppPlayer
 	for _, row := range h.Reply.Players {
 		if row.ID == h.Player {
 			p = row
 		}
-		rows = append(rows, row.AppSource)
 	}
 	if m.Nav.route() == "Destinations" {
+		rows := make([]AppSource, 0, len(h.Reply.Players))
+		for _, row := range h.Reply.Players {
+			rows = append(rows, row.AppSource)
+		}
+		l.key(l.c-85, l.y+55, 170, "Clear selection", "No destination", violet)
 		remoteRows(l, m, rows, "player/", 130, "No shared destinations")
 		return
 	}
+	if m.Nav.route() == "Playback device" {
+		start, end := everydayRows(len(p.Sources), m.Nav.Offset)
+		for i, source := range p.Sources[start:end] {
+			l.everydayRow(i, 130, source, choose(source == p.Source, "Active", ""), "app/media-control/"+p.ID+"/source/"+source)
+		}
+		l.everydayPages(start, end, len(p.Sources))
+		return
+	}
 	l.key(l.x+l.w-188, l.y+54, 185, "Destination", "Destinations", violet)
+	if p.ID == "" {
+		l.label(150, 27, secondary, false, "No active destination")
+		return
+	}
+	if len(p.Sources) != 0 {
+		l.key(l.x+4, l.y+54, 168, "Playback device", "Playback device", violet)
+	}
 	if h.Art != nil {
 		l.cover(l.x+20, l.y+82, 120, h.Art)
 	}
 	l.label(82, 26, violet, true, p.Name+" / "+p.State)
 	l.label(139, 34, ink, true, fallback(p.Title, "No track reported"))
-	l.label(188, 23, secondary, false, p.Artist)
+	l.label(188, 23, secondary, false, fallback(p.Artist, p.Source))
 	l.label(222, 20, secondary, false, p.Album)
 	pos := p.Position
 	if p.State == "playing" && pos >= 0 {
@@ -657,16 +743,22 @@ func (l dayLayout) houseMusic(m Model) {
 		l.label(300, 20, secondary, false, duration(pos)+" / "+duration(p.Duration))
 	}
 	key := func(x, y, w int, label, op string, value int) {
-		if slices.Contains(p.Controls, op) {
+		if !p.Offline && !h.Busy && h.Reply.Problem == "" && !strings.HasPrefix(h.Status, "Update failed") && slices.Contains(p.Controls, op) {
 			l.key(x, l.y+y, w, label, "app/media-control/"+p.ID+"/"+op+"/"+strconv.Itoa(value), violet)
 		}
 	}
-	key(l.c-256, 339, 94, "-15 sec", "seek", max(pos-15, 0))
+	if pos >= 0 && p.Duration > 0 {
+		key(l.c-256, 339, 94, "-15 sec", "seek", max(pos-15, 0))
+		key(l.c+155, 339, 94, "+15 sec", "seek", min(pos+15, p.Duration))
+	}
 	key(l.c-155, 339, 116, "Previous", "previous_track", 0)
 	play := choose(p.State == "playing", "pause", "play")
 	key(l.c-33, 339, 92, choose(play == "play", "Play", "Pause"), play, 0)
 	key(l.c+65, 339, 84, "Next", "next_track", 0)
-	key(l.c+155, 339, 94, "+15 sec", "seek", min(pos+15, p.Duration))
+	if p.State == "idle" && len(p.Sources) > 0 && p.Source == "" {
+		l.label(280, 21, secondary, false, "Choose an active playback device")
+	}
+	key(l.c-45, 465, 90, "Stop", "stop", 0)
 	if p.Volume >= 0 {
 		key(l.c-205, 409, 112, "Volume -", "volume", max(p.Volume-5, 0))
 		l.label(433, 20, secondary, false, strconv.Itoa(p.Volume)+"%")
@@ -704,7 +796,10 @@ func (v *View) cover(x, y, size int, src *image.RGBA) {
 	if src.Bounds().Empty() {
 		return
 	}
-	dst := rect(x, y, size, size)
+	w, h := src.Bounds().Dx(), src.Bounds().Dy()
+	edge := max(w, h)
+	w, h = max(1, w*size/edge), max(1, h*size/edge)
+	dst := rect(x+(size-w)/2, y+(size-h)/2, w, h)
 	draw.ApproxBiLinear.Scale(v.RGBA, dst, src, src.Bounds(), draw.Over, nil)
 }
 

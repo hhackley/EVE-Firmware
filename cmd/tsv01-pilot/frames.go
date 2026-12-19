@@ -173,7 +173,13 @@ func (p *page) build(w *gg.Window) gg.View {
 				action = f.model.HouseSwipe(delta.Y)
 				same = true
 			}
-			if held && action != "" && !p.returning.Load() && f == p.current && same && p.accept(f, action) {
+			stableNavigation := same && p.current != nil && f.model.Page != "" &&
+				(action == "Home" || action == "Back") &&
+				f.model.Page == p.model.Page && f.model.Nav == p.model.Nav &&
+				f.model.Line == p.model.Line && f.model.Day == p.model.Day &&
+				f.model.Page == p.current.model.Page && p.current.view.Tap(pt.X, pt.Y) == action
+			if held && action != "" && !p.returning.Load() && same &&
+				(stableNavigation || f == p.current && p.accept(f, action)) {
 				if !p.flash {
 					p.feedback = time.Time{}
 				}

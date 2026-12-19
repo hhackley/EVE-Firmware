@@ -70,3 +70,27 @@ func TestKitchenAnnouncementsCanBeAcknowledged(t *testing.T) {
 		t.Fatalf("expected one actionable announcement: %+v", m.Tools.Inbox)
 	}
 }
+
+func TestKitchenLauncherAndCalendarRoutes(t *testing.T) {
+	m := Model{Page: "Apps", Prefs: Preferences{Native: true}}
+	names := map[string]bool{}
+	for _, tile := range m.tiles() {
+		if names[tile.name] {
+			t.Fatalf("duplicate application %q", tile.name)
+		}
+		names[tile.name] = true
+	}
+	for _, name := range []string{"Reader", "Calendar", "Agenda", "Reminders", "Music"} {
+		if !names[name] {
+			t.Errorf("missing %q", name)
+		}
+	}
+	m.Apply("calendar-view")
+	if m.Page != "calendar-view" || m.HouseAppLoad() != "app/agenda" {
+		t.Fatal("Calendar did not open with the shared events loader")
+	}
+	m.Apply("Later date")
+	if m.HouseApps.CalendarDay != 1 {
+		t.Fatal("Calendar did not advance to the next day")
+	}
+}

@@ -46,7 +46,15 @@ func keyFor(m glass.Model, w, h int, t time.Time) frameKey {
 		m.Media = glass.Playback{}
 	}
 	switch m.Page {
-	case "recipes", "browser", "calendar", "media", "intercom", "litter":
+	case "calendar", "calendar-view", "reminders", "media", "intercom":
+		if m.Prefs.Native && !m.Line.Enabled && !m.Media.Enabled {
+			m.House = glass.Household{}
+		}
+		m.HouseApps.Inbox = nil
+		if m.Page != "media" {
+			m.HouseApps.Player = ""
+		}
+	case "recipes", "browser", "litter":
 	default:
 		m.HouseApps = glass.HouseApps{}
 	}

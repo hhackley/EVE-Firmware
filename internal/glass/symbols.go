@@ -29,7 +29,7 @@ var symbols = [...]symbol{
 	{"diagnostics", "Diagnostics", iris}, {"everyday", "Everyday apps", blue}, {"house", "Smart home", mint}, {"media", "Media", pink},
 	{"clock", "Clock", orange}, {"alarms", "Alarms", orange}, {"litter", "Litter-Robot", iris}, {"lights", "Lighting", orange},
 	{"climate", "Climate", aqua}, {"laundry", "Laundry", blue}, {"delivery", "Deliveries", orange}, {"reminders", "Reminders", pink},
-	{"calendar", "Agenda", blue}, {"recipes", "Recipes", pink}, {"research", "Research", steel}, {"Notifications", "Notifications", iris}, {"YouTube", "YouTube", pink},
+	{"calendar", "Agenda", blue}, {"calendar-view", "Calendar", mint}, {"browser", "Reader", steel}, {"recipes", "Recipes", pink}, {"research", "Research", steel}, {"Notifications", "Notifications", iris}, {"YouTube", "YouTube", pink},
 	{"YouTube TV", "YouTube TV", blue}, {"Plex", "Plex", orange}, {"Jellyfin", "Jellyfin", iris}, {"Twitch", "Twitch", aqua},
 }
 
@@ -192,7 +192,12 @@ func (c canvas) symbolAt(s symbol, x, y, size int) {
 		path(16, 8, 12, 5, 4, 5, 4, 25, 12, 25, 16, 28, 20, 25, 28, 25, 28, 5, 20, 5, 16, 8, 16, 28)
 		path(8, 12, 12, 12)
 		path(20, 12, 24, 12)
-	case "calendar":
+	case "browser":
+		path(6, 3, 21, 3, 27, 9, 27, 29, 6, 29, 6, 3)
+		path(21, 3, 21, 9, 27, 9)
+		path(11, 15, 22, 15)
+		path(11, 21, 22, 21)
+	case "calendar", "calendar-view":
 		path(4, 7, 28, 7, 28, 28, 4, 28, 4, 7)
 		path(4, 13, 28, 13)
 		path(10, 3, 10, 9)
