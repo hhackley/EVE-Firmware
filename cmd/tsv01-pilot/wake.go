@@ -252,7 +252,7 @@ func (n *nativePanel) captureWake(ctx context.Context, run *wakeRun, dir string,
 	}
 	sp := speaker.Get()
 	return n.chat.captureWakeFrames(ctx, run, mic.Kitchen, n.permitted, func() bool {
-		return sp.Queued() > 0 || sp.Sounding() || n.chat.echoPending()
+		return n.captureSounding(sp)
 	}, spot.process, close)
 }
 

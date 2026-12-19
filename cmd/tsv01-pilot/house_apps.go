@@ -38,6 +38,7 @@ type kitchenApps struct {
 	artKey                string
 	music, directory      *glass.AppReply
 	client                houseItemClient
+	nativeMusic           *kitchenMusic
 	savePlayer            chan string
 	playerSaved           chan playerSave
 	player                string
@@ -118,7 +119,7 @@ func (a *kitchenApps) request(ctx context.Context, m *glass.Model, effect string
 	switch action {
 	case "task-add", "announce":
 		item = strings.TrimSpace(m.HouseApps.Draft)
-	case "media-control":
+	case "media-control", "music-control":
 		var raw string
 		item, raw, _ = strings.Cut(item, "/")
 		if item == "source" {
@@ -126,14 +127,18 @@ func (a *kitchenApps) request(ctx context.Context, m *glass.Model, effect string
 		} else {
 			value, _ = strconv.Atoi(raw)
 		}
+	case "music-enqueue":
+		var option string
+		option, item, _ = strings.Cut(item, "/")
+		value, _ = strconv.Atoi(option)
 	}
-	isArt := action == "media-art" || action == "pet-photo"
+	isArt := action == "media-art" || action == "music-art" || action == "pet-photo"
 	if action == "pet-photo" && id == a.petArtID && a.petArt != nil {
 		m.HouseApps.Art, m.HouseApps.Photo = a.petArt, id
 		return
 	}
 	if isArt && a.artwork != nil {
-		if action == "media-art" {
+		if action == "media-art" || action == "music-art" {
 			return
 		}
 		a.cancelArt()
@@ -155,7 +160,7 @@ func (a *kitchenApps) request(ctx context.Context, m *glass.Model, effect string
 	} else {
 		a.pending, a.cancel = result, cancel
 		switch action {
-		case "media-control", "task-add", "task-done", "task-remove", "save-content", "remove-content", "announce":
+		case "media-control", "music-control", "music-enqueue", "music-jump", "task-add", "task-done", "task-remove", "save-content", "remove-content", "announce":
 			a.mutating = true
 		default:
 			a.mutating = false
@@ -163,6 +168,9 @@ func (a *kitchenApps) request(ctx context.Context, m *glass.Model, effect string
 		m.HouseApps.Busy = a.mutating
 	}
 	h := &m.HouseApps
+	if action == "music-browse" || action == "music-search" || action == "music-queue" {
+		h.MusicList = nil
+	}
 	if !isArt && action != "media" && action != "agenda" && action != "directory" && !(action == "tasks" && id == "") {
 		h.Status = "Loading..."
 		if a.mutating {
@@ -170,7 +178,8 @@ func (a *kitchenApps) request(ctx context.Context, m *glass.Model, effect string
 		}
 	}
 	page, route, key := m.Page, m.HouseAppRoute(), a.artKey
-	client := a.client
+	client, native := a.client, a.nativeMusic
+	selected := h.Player
 	go func() {
 		r := appResult{request: action, id: id, page: page, route: route, artKey: key}
 		defer cancel()
@@ -186,6 +195,11 @@ func (a *kitchenApps) request(ctx context.Context, m *glass.Model, effect string
 			if err != nil {
 				return
 			}
+		}
+		if action == "media" && native != nil {
+			r.reply = mergedMusic(ctx, client, selected, native)
+			r.ok = r.reply != nil
+			return
 		}
 		body, err := client.HouseItem(ctx, action, id, "", 0, value, item)
 		if err != nil {
@@ -205,7 +219,7 @@ func (a *kitchenApps) request(ctx context.Context, m *glass.Model, effect string
 			r.art = appImage(reply.Image)
 		}
 		reply.Image = nil
-		if action == "media-control" || action == "announce" || action == "save-content" || action == "remove-content" || strings.HasPrefix(action, "task-") {
+		if action == "media-control" || action == "music-control" || action == "music-enqueue" || action == "music-jump" || action == "announce" || action == "save-content" || action == "remove-content" || strings.HasPrefix(action, "task-") {
 			r.ok = reply.Accepted
 		}
 		if r.ok && strings.HasPrefix(action, "task-") {
@@ -232,7 +246,7 @@ func (a *kitchenApps) open(ctx context.Context, m *glass.Model) {
 		a.artwork = nil
 	}
 	h.Status, h.Draft, h.Reply, h.Detail, h.Art, h.Photo = "", "", nil, nil, nil, ""
-	h.Busy, h.CalendarDay = a.pending != nil && a.mutating, 0
+	h.Busy, h.CalendarDay, h.MusicList = a.pending != nil && a.mutating, 0, nil
 	a.artKey = ""
 	a.lastMedia = time.Now()
 	switch m.Page {
@@ -285,7 +299,7 @@ func (a *kitchenApps) update(ctx context.Context, m *glass.Model, now time.Time,
 	case r := <-a.artwork:
 		a.artwork = nil
 		if connected && (r.request == "pet-photo" && r.id == m.PetProfile().ID ||
-			r.request == "media-art" && r.id == h.Player && r.artKey == a.artKey) {
+			(r.request == "media-art" || r.request == "music-art") && r.id == h.Player && r.artKey == a.artKey) {
 			a.apply(m, r)
 		}
 	default:
@@ -301,7 +315,7 @@ func (a *kitchenApps) update(ctx context.Context, m *glass.Model, now time.Time,
 			a.artwork = nil
 		}
 		h.Reply, h.Detail, h.Agenda, h.Lists, h.Art = nil, nil, nil, nil, nil
-		a.music, a.directory = nil, nil
+		a.music, a.directory, h.MusicList = nil, nil, nil
 		a.artKey = ""
 		a.musicArt, a.petArt = nil, nil
 		a.musicArtKey, a.petArtID = "", ""
@@ -328,7 +342,7 @@ func (a *kitchenApps) update(ctx context.Context, m *glass.Model, now time.Time,
 		if p.ID != h.Player {
 			continue
 		}
-		key := p.ID + "/" + p.Title + "/" + p.Album + "/" + p.Artist
+		key := p.ID + "/" + p.Title + "/" + p.Album + "/" + p.Artist + "/" + p.ArtKey
 		if p.Artwork && (key != a.artKey || h.Art == nil && !now.Before(a.artRetry)) {
 			a.artKey = key
 			h.Art = nil
@@ -336,7 +350,11 @@ func (a *kitchenApps) update(ctx context.Context, m *glass.Model, now time.Time,
 				h.Art = a.musicArt
 			} else {
 				a.artRetry = now.Add(30 * time.Second)
-				a.request(ctx, m, "app/media-art/"+p.ID)
+				if p.MusicAssistant {
+					a.request(ctx, m, "app/music-art/"+p.ID+"/"+p.ArtKey)
+				} else {
+					a.request(ctx, m, "app/media-art/"+p.ID)
+				}
 			}
 		}
 		if !p.Artwork {
@@ -350,6 +368,8 @@ func (a *kitchenApps) update(ctx context.Context, m *glass.Model, now time.Time,
 func (a *kitchenApps) reload(ctx context.Context, m *glass.Model) {
 	route := m.HouseAppRoute()
 	switch {
+	case m.MusicLoad() != "":
+		a.request(ctx, m, m.MusicLoad())
 	case strings.HasPrefix(route, "content/"):
 		a.request(ctx, m, "app/"+route)
 	case strings.HasPrefix(route, "list/"):
@@ -387,7 +407,7 @@ func (a *kitchenApps) apply(m *glass.Model, r appResult) {
 		}
 		return
 	}
-	if r.request == "media-art" {
+	if r.request == "media-art" || r.request == "music-art" {
 		h.Art = r.art
 		if r.ok {
 			a.musicArt, a.musicArtKey = r.art, r.artKey
@@ -446,6 +466,16 @@ func (a *kitchenApps) apply(m *glass.Model, r appResult) {
 		if m.HouseAppRoute() == "Playback device" {
 			m.PopHouseApp()
 		}
+	case "music-browse", "music-search", "music-queue":
+		h.MusicList = r.reply
+	case "music-control", "music-enqueue", "music-jump":
+		h.Status = "Music Assistant accepted the command"
+		a.lastMedia = time.Time{}
+		if r.request == "music-enqueue" || r.request == "music-jump" {
+			for m.HouseAppRoute() != "" {
+				m.PopHouseApp()
+			}
+		}
 	case "media":
 		if !reflect.DeepEqual(a.music, r.reply) {
 			a.music = r.reply
@@ -457,6 +487,9 @@ func (a *kitchenApps) apply(m *glass.Model, r appResult) {
 					h.Player = p.ID
 					break
 				}
+			}
+			if h.Player == "" && len(r.reply.Players) > 0 {
+				h.Player = r.reply.Players[0].ID
 			}
 		}
 	case "directory":

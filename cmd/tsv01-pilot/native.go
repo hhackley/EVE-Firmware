@@ -32,6 +32,7 @@ func init() { panel = &nativePanel{} }
 
 type nativePanel struct {
 	apps      kitchenApps
+	music     kitchenMusic
 	layout    glass.Layout
 	announced map[string]time.Time
 	commands  chan localCommand
@@ -111,6 +112,7 @@ func (n *nativePanel) start(ctx context.Context, w *gg.Window) {
 		})
 	}
 	n.apps.changed = n.chat.changed
+	n.apps.nativeMusic = &n.music
 	kitchen.Read(playerPath, &n.apps.player)
 	kitchen.Read(layoutPath, &n.layout)
 	n.clockFile = kitchen.Root + "/clock.json"
@@ -143,6 +145,7 @@ func (n *nativePanel) start(ctx context.Context, w *gg.Window) {
 		n.watchMic(ctx, buttons.Get(), buttons.ReadMicMute, tick.C)
 	}()
 	volume := n.settings.Volume
+	musicCore := n.apps.client
 	go func() {
 		sp := speaker.Get()
 		if sp.Start(ctx) != nil {
@@ -155,9 +158,18 @@ func (n *nativePanel) start(ctx context.Context, w *gg.Window) {
 		sp.SetLevel(schema.StreamMain, volume)
 		sp.SetLevel(schema.StreamMedia, 100)
 		sp.SetLevel(schema.StreamVoice, 100)
+		sp.SetLevel(schema.StreamFeedback, 100)
 		n.sound.Store(true)
 		defer n.sound.Store(false)
+		musicCtx, cancelMusic := context.WithCancel(ctx)
+		musicDone := make(chan struct{})
+		go func() {
+			defer close(musicDone)
+			n.music.run(musicCtx, sp, musicCore)
+		}()
 		_ = sp.Run(ctx)
+		cancelMusic()
+		<-musicDone
 	}()
 	go func() {
 		keys := buttons.Get()
@@ -220,7 +232,10 @@ func (n *nativePanel) chime(volume string) {
 		sample := int16(amp * math.Sin(880*x/speaker.Rate) * math.Sin(x/count))
 		samples[i*2], samples[i*2+1] = sample, sample
 	}
-	speaker.Get().Play(samples)
+	sp := speaker.Get()
+	release := speaker.Sound().Backgrounds().Duck()
+	sp.Overlay(schema.StreamFeedback, samples)
+	time.AfterFunc(220*time.Millisecond+max(0, sp.Delay()), release)
 }
 
 func (n *nativePanel) save(next kitchen.Settings) bool {
@@ -254,6 +269,11 @@ func (n *nativePanel) apply(p *page, action string) {
 	if player != m.HouseApps.Player {
 		n.apps.artKey = ""
 		n.apps.persistPlayer(m.HouseApps.Player)
+		n.apps.lastMedia = time.Time{}
+		if n.apps.pending != nil && !n.apps.mutating {
+			n.apps.cancel()
+			n.apps.pending = nil
+		}
 	}
 	if before != m.Page {
 		n.apps.open(n.home.ctx, m)

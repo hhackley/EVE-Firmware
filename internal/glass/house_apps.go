@@ -38,25 +38,31 @@ type AppContent struct {
 
 type AppPlayer struct {
 	AppSource
-	State, Title, Album, Artist, At string
-	Source                          string
-	Sources                         []string
-	Volume, Position, Duration      int
-	Artwork                         bool
-	Controls                        []string
+	State, Title, Album, Artist, At  string
+	Source, ArtKey, Repeat           string
+	Sources                          []string
+	Volume, Position, Duration       int
+	Artwork, MusicAssistant, Shuffle bool
+	Controls                         []string
+}
+
+type MusicItem struct {
+	ID, Name, Kind string
+	Current        bool
 }
 
 type AppReply struct {
-	Now, Problem string
-	Calendars    []AgendaCalendar
-	Lists        []AppSource
-	List         AppSource
-	Items        []TaskItem
-	Controls     []string
-	Terminals    []AppSource
-	Players      []AppPlayer
-	More         bool
-	Accepted     bool
+	Now, Problem, MusicProblem string
+	MusicItems                 []MusicItem
+	Calendars                  []AgendaCalendar
+	Lists                      []AppSource
+	List                       AppSource
+	Items                      []TaskItem
+	Controls                   []string
+	Terminals                  []AppSource
+	Players                    []AppPlayer
+	More                       bool
+	Accepted                   bool
 	AppContent
 }
 
@@ -68,6 +74,8 @@ type HouseApps struct {
 	Scale                        int
 	StepPage, CalendarDay        int
 	Shift, Busy                  bool
+	MusicList                    *AppReply
+	MusicPick                    MusicItem
 }
 
 func (m Model) HouseSwipe(dy int) string {
@@ -155,6 +163,9 @@ func (m *Model) houseAppAction(a string) string {
 		}
 		n.pop()
 		h.Draft, h.Status, h.Shift = "", "", false
+		if m.Page == "media" {
+			return m.MusicLoad()
+		}
 		return ""
 	}
 	if n.Sheet == "Remove shared page" {
@@ -242,6 +253,11 @@ func (m *Model) houseAppAction(a string) string {
 	case "Shift":
 		h.Shift = !h.Shift
 		return ""
+	}
+	if m.Page == "media" {
+		if effect, handled := m.musicAction(a); handled {
+			return effect
+		}
 	}
 	if route := n.route(); route == "New item" || route == "Announcement" {
 		if c, ok := strings.CutPrefix(a, "key/"); ok && len(c) == 1 && len(h.Draft) < 128 {
@@ -554,7 +570,11 @@ func (l dayLayout) houseTasks(m Model) {
 
 func (l dayLayout) appKeyboard(h HouseApps, title string) {
 	l.label(67, 27, ink, true, title)
-	l.label(117, 24, ink, false, fallback(h.Draft, "Type a message"))
+	placeholder, submit := "Type a message", "Send"
+	if title == "Search Music Assistant" {
+		placeholder, submit = "Track, album, playlist or station", "Search"
+	}
+	l.label(117, 24, ink, false, fallback(h.Draft, placeholder))
 	rows := []string{"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm,."}
 	size := min(66, (l.w-15)/10)
 	for i, row := range rows {
@@ -568,7 +588,7 @@ func (l dayLayout) appKeyboard(h HouseApps, title string) {
 	l.key(l.c-235, y, 105, "Shift", choose(h.Busy, "", "Shift"), violet)
 	l.key(l.c-125, y, 120, "Space", choose(h.Busy, "", "key/ "), violet)
 	l.key(l.c, y, 116, "Erase", choose(h.Busy || h.Draft == "", "", "Erase"), violet)
-	l.key(l.c+122, y, 114, "Send", choose(!h.Busy && strings.TrimSpace(h.Draft) != "", "Send", ""), violet)
+	l.key(l.c+122, y, 114, submit, choose(!h.Busy && strings.TrimSpace(h.Draft) != "", "Send", ""), violet)
 }
 
 var ingredientQuantity = regexp.MustCompile(`^([0-9]+ [0-9]+/[0-9]+|[0-9]+/[0-9]+|[0-9]+\.[0-9]+|[0-9]+)( +[[:alpha:]].*)$`)
@@ -820,6 +840,9 @@ func (m Model) houseAppCount() int {
 			return len(h.Detail.Ingredients)
 		}
 	case "media":
+		if m.MusicLoad() != "" && h.MusicList != nil {
+			return len(h.MusicList.MusicItems)
+		}
 		if h.Reply != nil {
 			if n.route() == "Playback device" {
 				for _, player := range h.Reply.Players {
@@ -864,6 +887,9 @@ func (l dayLayout) houseMusic(m Model) {
 		remoteRows(l, m, rows, "player/", 130, "No shared destinations")
 		return
 	}
+	if p.MusicAssistant && l.musicPages(m, p) {
+		return
+	}
 	if m.Nav.route() == "Playback device" {
 		start, end := everydayRows(len(p.Sources), m.Nav.Offset)
 		for i, source := range p.Sources[start:end] {
@@ -876,6 +902,20 @@ func (l dayLayout) houseMusic(m Model) {
 	if p.ID == "" {
 		l.label(150, 27, secondary, false, "No active destination")
 		return
+	}
+	if p.MusicAssistant && p.Offline {
+		l.text(l.c, l.y+174, 28, ink, l.w-30, true, p.Name)
+		message := "Destination disconnected"
+		if p.ID == "kitchen" {
+			message = fallback(h.Reply.MusicProblem, message)
+		}
+		l.text(l.c, l.y+228, 23, secondary, l.w-44, false, message)
+		return
+	}
+	if p.MusicAssistant && slices.Contains(p.Controls, "browse") {
+		l.key(l.x+4, l.y+54, 106, "Library", "Music library", violet)
+		l.key(l.x+115, l.y+54, 104, "Search", "Music search", violet)
+		l.key(l.x+224, l.y+54, 92, "Radio", "Music radio", violet)
 	}
 	if len(p.Sources) != 0 && !p.Offline && slices.Contains(p.Controls, "source") {
 		l.key(l.x+4, l.y+54, 168, "Playback device", "Playback device", violet)
@@ -901,8 +941,12 @@ func (l dayLayout) houseMusic(m Model) {
 		l.label(313, 20, secondary, false, duration(pos)+" / "+duration(p.Duration))
 	}
 	key := func(x, y, w int, label, op string, value int) {
-		if !p.Offline && !h.Busy && h.Reply.Problem == "" && !strings.HasPrefix(h.Status, "Update failed") && slices.Contains(p.Controls, op) {
-			l.key(x, l.y+y, w, label, "app/media-control/"+p.ID+"/"+op+"/"+strconv.Itoa(value), violet)
+		if !p.Offline && !h.Busy && (p.MusicAssistant || h.Reply.Problem == "") && !strings.HasPrefix(h.Status, "Update failed") && slices.Contains(p.Controls, op) {
+			action := "media-control"
+			if p.MusicAssistant {
+				action = "music-control"
+			}
+			l.key(x, l.y+y, w, label, "app/"+action+"/"+p.ID+"/"+op+"/"+strconv.Itoa(value), violet)
 		}
 	}
 	if pos >= 0 && p.Duration > 0 {
@@ -916,7 +960,16 @@ func (l dayLayout) houseMusic(m Model) {
 	if p.State == "idle" && len(p.Sources) > 0 && p.Source == "" && p.Duration == 0 {
 		l.label(300, 21, secondary, false, "Choose an active playback device")
 	}
-	key(l.c-45, 465, 90, "Stop", "stop", 0)
+	key(l.c-48, 465, 96, "Stop", "stop", 0)
+	if p.MusicAssistant {
+		if slices.Contains(p.Controls, "queue") {
+			l.key(l.c-245, l.y+465, 95, "Queue", "Music queue", violet)
+		}
+		key(l.c-145, 465, 92, choose(p.Shuffle, "Shuffle on", "Shuffle"), "shuffle", choose(p.Shuffle, 0, 1))
+		repeat := map[string]int{"off": 1, "all": 2, "one": 0}
+		labels := map[string]string{"all": "Repeat all", "one": "Repeat one"}
+		key(l.c+53, 465, 150, fallback(labels[p.Repeat], "Repeat off"), "repeat", repeat[p.Repeat])
+	}
 	if p.Volume >= 0 {
 		key(l.c-205, 409, 112, "Volume -", "volume", max(p.Volume-5, 0))
 		l.label(433, 20, secondary, false, strconv.Itoa(p.Volume)+"%")

@@ -185,6 +185,7 @@ func (n *nativePanel) dialog(ctx context.Context, notice string, wake *wakeTurn)
 		return err
 	}
 	sp := speaker.Get()
+	defer holdMusic()()
 	lane := sp.Lane(schema.StreamVoice)
 	for turn, window := 0, 8; window > 0 && turn < 16; turn++ {
 		var u utterance
@@ -347,7 +348,7 @@ func (n *nativePanel) captureTurn(ctx context.Context, sp *speaker.Speaker, foll
 	deadline := time.Now().Add(window)
 	announced := false
 	err := mic.Kitchen(ctx, n.permitted, func(frame []int16) bool {
-		if sp.Queued() > 0 || sp.Sounding() || v.echoPending() {
+		if n.captureSounding(sp) {
 			u = utterance{}
 			return time.Now().Before(deadline)
 		}

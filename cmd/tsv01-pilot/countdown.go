@@ -176,7 +176,7 @@ func (n *nativePanel) tickClocks(now time.Time, d *glass.Daily, m *glass.Model) 
 			t.item.Seconds = max(0, int((t.end.Sub(now)+time.Second-1)/time.Second))
 		}
 		if t.item.Seconds == 0 {
-			if !audible && !n.chat.running.Load() && now.Sub(t.last) > 3*time.Second && now.Sub(t.end) < time.Minute && t.alarm.Volume != "silent" {
+			if !audible && now.Sub(t.last) > 3*time.Second && now.Sub(t.end) < time.Minute && t.alarm.Volume != "silent" {
 				t.last = now
 				audible = true
 				n.chime(t.alarm.Volume)

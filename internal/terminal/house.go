@@ -21,7 +21,7 @@ func (c *Client) HouseItem(ctx context.Context, action, id, since string, revisi
 	}
 	defer res.Body.Close()
 	limit := int64(256 << 10)
-	if action == "agenda" || action == "content" || action == "media-art" || action == "pet-photo" || action == "snapshot" || action == "frame" || action == "last-event" || action == "capture" || action == "radar" {
+	if action == "agenda" || action == "content" || action == "media-art" || action == "music-art" || action == "pet-photo" || action == "snapshot" || action == "frame" || action == "last-event" || action == "capture" || action == "radar" {
 		limit = 2500000
 	}
 	if action == "content" {
