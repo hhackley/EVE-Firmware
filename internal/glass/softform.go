@@ -348,15 +348,37 @@ func (s *softScene) navigation(w, h int) {
 func (s *softScene) header(w int) {
 	m := s.m
 	_, count := m.Tools.Inbox.pending("")
-	s.cachedLayer(&sharedHeader[choose(m.Portrait, 1, 0)], rect(0, 0, w, 86), [3]int{count, choose(m.Muted, 1, 0), choose(m.Phase != "" && m.Voice && !m.Muted && m.Known, 1, 0)}, func(v *View) {
+	voiceStop := !m.SoftformApp() && m.Phase != "" && m.Voice && !m.Muted && m.Known
+	page := ""
+	if m.SoftformApp() {
+		page = m.Page
+	}
+	key := struct {
+		count       int
+		muted, stop bool
+		page        string
+	}{count, m.Muted, voiceStop, page}
+	entry := &sharedHeader[choose(m.Portrait, 1, 0)]
+	if page != "" {
+		entry = &s.cache[s.slot]
+		s.slot++
+	}
+	s.cachedLayer(entry, rect(0, 0, w, 86), key, func(v *View) {
 		v.ring(59, 50, 29, 3, violet)
 		v.box(57, 18, 100, 64, 0, softCanvas, 1, false)
 		label(v, 48, 49, 32, 100, true, false, softInk, "E V E")
-		if m.Phase != "" && m.Voice && !m.Muted && m.Known {
+		if voiceStop {
 			softChip(v, rect(w-512, 23, 154, 55), "Stop voice", "Cancel voice", 20, true)
+		}
+		if page != "" {
+			softChip(v, rect(147, 23, 80, 54), "‹ Back", "Back", 19, false)
+			label(v, 240, 49, choose(m.Portrait, 29, 32), w-598, true, false, softInk, page)
 		}
 		for i, id := range []string{"System", "Conversation", "Notifications", "Microphone", "Settings"} {
 			x := w - 324 + i*68
+			if id == page {
+				v.box(x-26, 23, 52, 54, 18, softLavender, 1, false)
+			}
 			softArt(v, id, x, 50, 48)
 			v.hit(x-30, 19, 60, 62, id)
 			if id == "Notifications" && count > 0 {

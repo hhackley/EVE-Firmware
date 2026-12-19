@@ -24,6 +24,15 @@ var settingsCategories = [...]settingsCategory{
 	{"More preferences", "More preferences", "Settings", "Existing native options and handoffs"},
 }
 
+var kitchenSettingsCategories = [...]settingsCategory{
+	{"Display", "Display", "lights", "Brightness, rotation and idle display"},
+	{"Audio", "Sound", "media", "Master volume and speaker test"},
+	{"Privacy", "Voice & privacy", "Microphone", "Microphone access and wake settings"},
+	{"Connectivity", "Connectivity", "System", "Wi-Fi and EVE Core status"},
+	{"Interface", "Clock & interface", "clock", "Clock format and motion"},
+	{"Device status", "Diagnostics", "diagnostics", "Device info and status"},
+}
+
 func findSettingsCategory(route string) (settingsCategory, bool) {
 	for _, category := range settingsCategories {
 		if category.route == route {

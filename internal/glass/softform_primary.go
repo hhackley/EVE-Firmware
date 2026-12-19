@@ -13,7 +13,7 @@ import (
 	xd "golang.org/x/image/draw"
 )
 
-var primaryLayers [2][2]softLayerCache // orientation, then Home or Apps
+var primaryLayers [2][4]softLayerCache // orientation, then Home, Apps, Conversation or Settings
 
 var softAtlas [2]*image.RGBA
 var launcherLoading [2]*ViewportTile
@@ -92,33 +92,11 @@ func (s *softScene) home(v *View, w, h int, now time.Time) {
 	if p {
 		orb = rect(460, 102, 290, 278)
 	}
-	v.SoftOrbBounds = orb
 	status := m.Status()
 	if m.Muted && m.Prefs.SwitchMuted {
 		status = "Muted by switch"
 	}
-	s.layer(orb, struct {
-		Status              string
-		Voice, Muted, Known bool
-	}{status, m.Voice, m.Muted, m.Known}, func(dst *View) {
-		r := AnimationBounds(p)
-		tmp := viewportTile(r, func(a *View) {
-			draw.Draw(a.RGBA, r, image.NewUniform(softColor(softCanvas)), image.Point{}, draw.Src)
-			sky := image.NewRGBA(r)
-			copy(sky.Pix, a.Pix)
-			cx, cy := orbCenter(p)
-			a.orb(cx, cy, 194)
-			if softAtlas[choose(p, 1, 0)] == nil && !interrupted() {
-				softAtlas[choose(p, 1, 0)] = pilotAtlas(sky, p)
-			}
-			a.drawAssistant(m, m.Status(), now, 0)
-		})
-		xd.ApproxBiLinear.Scale(dst.RGBA, orb, tmp, r, draw.Src, nil)
-		if m.Known && m.Voice && !m.Muted {
-			dst.hit(orb.Min.X, orb.Min.Y, orb.Dx(), orb.Dy(), "Talk")
-		}
-	})
-	v.SoftAtlas = softAtlas[choose(p, 1, 0)]
+	s.livingOrb(v, orb, now)
 	greet := "Hello"
 	if m.Day != nil && m.Day.ClockValid {
 		switch {
@@ -234,6 +212,38 @@ func (s *softScene) home(v *View, w, h int, now time.Time) {
 			v.hit(x, y, r.Dx(), r.Dy(), l.action)
 		}
 	})
+}
+
+func (s *softScene) livingOrb(v *View, orb image.Rectangle, now time.Time) {
+	m := s.m
+	index := choose(m.Portrait, 1, 0)
+	v.SoftOrbBounds = orb
+	if m.Page == "Conversation" {
+		// The exchange panel owns phase feedback, including in reduced motion.
+		m.Phase = ""
+	}
+	s.layer(orb, struct {
+		status              string
+		voice, muted, known bool
+	}{m.Status(), m.Voice, m.Muted, m.Known}, func(dst *View) {
+		r := AnimationBounds(m.Portrait)
+		tmp := viewportTile(r, func(a *View) {
+			draw.Draw(a.RGBA, r, image.NewUniform(softColor(softCanvas)), image.Point{}, draw.Src)
+			sky := image.NewRGBA(r)
+			copy(sky.Pix, a.Pix)
+			cx, cy := orbCenter(m.Portrait)
+			a.orb(cx, cy, 194)
+			if softAtlas[index] == nil && !interrupted() {
+				softAtlas[index] = pilotAtlas(sky, m.Portrait)
+			}
+			a.drawAssistant(m, m.Status(), now, 0)
+		})
+		xd.ApproxBiLinear.Scale(dst.RGBA, orb, tmp, r, draw.Src, nil)
+		if m.Known && m.Voice && !m.Muted {
+			dst.hit(orb.Min.X, orb.Min.Y, orb.Dx(), orb.Dy(), "Talk")
+		}
+	})
+	v.SoftAtlas = softAtlas[index]
 }
 
 var categories = []string{"All apps", "Favorites", "Household", "Media"}
@@ -414,12 +424,26 @@ func (v *View) softPrimary(m Model, now time.Time) {
 	v.viewport = vp
 	v.Soft = true
 	v.lastDraw = now
-	scene := softScene{m: m, vp: vp, cache: &primaryLayers[choose(m.Portrait, 1, 0)][choose(m.Page == "Apps", 1, 0)]}
+	page := 0
+	switch m.Page {
+	case "Apps":
+		page = 1
+	case "Conversation":
+		page = 2
+	case "Settings":
+		page = 3
+	}
+	scene := softScene{m: m, vp: vp, cache: &primaryLayers[choose(m.Portrait, 1, 0)][page]}
 	scene.header(w)
 	scene.navigation(w, h)
-	if m.Page == "Apps" {
+	switch m.Page {
+	case "Apps":
 		scene.launcher(w, h)
-	} else {
+	case "Conversation":
+		scene.conversation(v, now)
+	case "Settings":
+		scene.settings(v)
+	default:
 		scene.home(v, w, h, now)
 	}
 }

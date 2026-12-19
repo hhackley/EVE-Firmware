@@ -95,7 +95,7 @@ func TestNativeBootAndTouch(t *testing.T) {
 	sh := shell.New()
 	var settings schema.Screen
 	gg.SetTheme(appearance.Look("", "", "medium", settings.Font, settings.Custom))
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	w := gg.SimpleWindow("EVE", 1280, 800, sh, func(w *gg.Window) { w.SetView(home(sh, cancel)) })
 	sink := new(nativeSink)
 	r, e := newRenderer(&submission{Sink: sink, sh: sh}, w)
@@ -129,7 +129,7 @@ func TestNativeBootAndTouch(t *testing.T) {
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
-		t.Fatal("launcher touch or submission timed out")
+		t.Fatal("native touch or submission timed out")
 	}
 	waitFor(func(p *page) bool { return p.navReady && p.current.route() == "Apps" && p.viewport.next() < 0 })
 	r.Touch(backend.Began, 2, 440, 500)
@@ -149,6 +149,39 @@ func TestNativeBootAndTouch(t *testing.T) {
 	r.Touch(backend.Ended, 2, 440, 444)
 	waitFor(func(p *page) bool { return !p.holding && p.model.Page == "Apps" })
 
+	tap := func(id uint64, x, y float32) {
+		r.Touch(backend.Began, id, x, y)
+		r.Touch(backend.Ended, id, x, y)
+	}
+	tap(3, 1228, 50)
+	waitFor(func(p *page) bool { return p.navReady && p.current.route() == "Settings" && p.viewport.next() < 0 })
+	tap(4, 1049, 207)
+	waitFor(func(p *page) bool {
+		return p.navReady && p.current.model.Nav.Stack[0] == "Privacy" && p.viewport.next() < 0
+	})
+	r.Touch(backend.Began, 5, 600, 480)
+	waitFor(func(p *page) bool { return p.holding })
+	r.Touch(backend.Moved, 5, 600, 436)
+	waitFor(func(p *page) bool { return p.viewport.displayed == 44 && p.viewport.next() < 0 })
+	waitFor(func(*page) bool { bytes = sink.uploaded; return true })
+	r.Touch(backend.Moved, 5, 600, 424)
+	waitFor(func(p *page) bool { return p.viewport.displayed == 56 })
+	waitFor(func(*page) bool {
+		if bytes != sink.uploaded {
+			t.Error("warm Settings movement uploaded texture data")
+		}
+		return true
+	})
+	r.Touch(backend.Ended, 5, 600, 424)
+	waitFor(func(p *page) bool { return !p.holding && p.model.Nav.Stack[0] == "Privacy" })
+	w.QueueCommand(func(w *gg.Window) {
+		sh.Top().(*page).resetScroll()
+		r.SetRotation(1)
+		w.EventFn(&gg.Event{Type: gg.EventResized, WindowWidth: 800, WindowHeight: 1280})
+	})
+	waitFor(func(p *page) bool {
+		return p.navReady && p.current.model.Portrait && p.model.Nav.Stack[0] == "Privacy" && p.viewport.displayed == 0
+	})
 }
 
 func TestPanelSettings(t *testing.T) {
@@ -156,11 +189,16 @@ func TestPanelSettings(t *testing.T) {
 	n.path = t.TempDir() + "/panel.json"
 	p := new(page)
 	n.refresh(p, time.Now())
-	for _, action := range []string{"Settings", "category/Privacy", "pref/allow", "Apply", "pref/wakeEnabled", "Apply", "pref/wakeSensitivity", "value/2", "Apply", "category/Appearance", "quality/high", "category/Display", "pref/after", "value/1", "Apply"} {
+	for _, action := range []string{
+		"Settings", "category/Privacy", "pref/allow", "Apply", "pref/wakeEnabled", "Apply", "pref/wakeSensitivity", "value/2", "Apply",
+		"category/Interface", "pref/Appearance", "quality/high", "Back", "pref/motion", "Apply", "pref/hours", "Apply",
+		"category/Display", "pref/after", "value/1", "Apply",
+	} {
 		n.apply(p, action)
 	}
 	var saved kitchen.Settings
-	if !kitchen.Read(n.path, &saved) || !saved.AllowMic || !saved.WakeEnabled || saved.WakeSensitivity != 2 || saved.FPS != 30 || idleDuration(saved.Timeout, 60) != 30*time.Second {
+	if !kitchen.Read(n.path, &saved) || !saved.AllowMic || !saved.WakeEnabled || saved.WakeSensitivity != 2 || saved.FPS != 30 ||
+		!saved.Reduced || !saved.Hours24 || idleDuration(saved.Timeout, 60) != 30*time.Second {
 		t.Fatalf("settings %+v", saved)
 	}
 	n.locked = true

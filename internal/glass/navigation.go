@@ -70,6 +70,10 @@ var applications = []application{
 	{"alarms", "Alarms", dayEnabled, (*View).daily, (*Model).dailyAction},
 }
 
+func (m Model) SoftformApp() bool {
+	return m.Prefs.Native && (m.Page == "Conversation" || m.Page == "Settings" && m.Prefs.Enabled)
+}
+
 func (m *Model) applicationAction(a string) (string, bool) {
 	if m.Line.busy() || m.Nav.Result != "" {
 		return m.intercomAction(a), true
@@ -91,10 +95,13 @@ func (m *Model) applicationAction(a string) (string, bool) {
 			return m.dailyAction(a), true
 		}
 	}
-	if m.Prefs.Native && (m.Page == "" || m.Page == "Apps") {
+	if m.Prefs.Native && (m.Page == "" || m.Page == "Apps" || m.SoftformApp()) {
 		if id, ok := strings.CutPrefix(a, "soft/open/"); ok {
 			for _, t := range m.tiles() {
 				if t.id == id && t.enabled {
+					if m.SoftformApp() {
+						m.Nav, m.UI = Navigation{}, SettingsUI{}
+					}
 					m.Page = "Apps"
 					return m.Apply(id), true
 				}
@@ -113,6 +120,13 @@ func (m *Model) applicationAction(a string) (string, bool) {
 
 	if m.Prefs.Enabled {
 		if m.Page == "Settings" {
+			if m.SoftformApp() {
+				switch a {
+				case "Conversation", "System", "Microphone":
+					m.Page, m.Nav, m.UI = a, Navigation{}, SettingsUI{}
+					return "", true
+				}
+			}
 			return m.prefAction(a), true
 		}
 		if a == "Settings" && (m.Page == "" || m.Page == "Apps" || m.Page == "System" || m.Page == "Conversation" || m.Page == "Enrollment" || m.Page == "Recovery" || m.Page == "Microphone") {

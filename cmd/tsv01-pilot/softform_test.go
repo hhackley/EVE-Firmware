@@ -98,3 +98,65 @@ func TestSoftformLayers(t *testing.T) {
 		}
 	}
 }
+
+func TestSoftformConversationLayers(t *testing.T) {
+	now := time.Date(2026, 12, 19, 14, 35, 0, 0, time.UTC)
+	for _, portrait := range []bool{false, true} {
+		m := glass.Model{Portrait: portrait, Day: &glass.Daily{ClockValid: true}, Known: true, Voice: true}
+		m.Prefs.Native, m.Prefs.Enabled = true, true
+		m.Apply("Conversation")
+		paint := func() *glass.View { return glass.PilotDrawLayered(m, now, nil, new(atomic.Bool), nil) }
+		idle := paint()
+		viewport := nativeViewport{source: idle.Viewport()}
+		center := idle.SoftOrbBounds.Min.Add(idle.SoftOrbBounds.Size().Div(2))
+		talk, _ := viewport.hit(center)
+		if talk != "Talk" || m.Apply(talk) != "Talk" {
+			t.Fatal("idle Orb did not enter voice flow")
+		}
+		var previous *glass.View
+		for _, phase := range []string{"Listening", "Thinking", "Speaking", "Follow-up listening", "Error"} {
+			m.Phase = phase
+			v := paint()
+			if v.SoftAtlas == nil || v.SoftAtlas != idle.SoftAtlas || len(v.Pix) != 0 {
+				t.Fatalf("%s did not reuse the GPU Orb", phase)
+			}
+			if previous != nil {
+				changed := 0
+				for i, layer := range v.Viewport().Overlays {
+					if layer.ViewportTile != previous.Viewport().Overlays[i].ViewportTile {
+						changed++
+					}
+				}
+				if changed < 1 || changed > 2 {
+					t.Fatalf("%s changed %d GPU layers", phase, changed)
+				}
+			}
+			effect := "Stop"
+			if phase == "Error" {
+				effect = "Talk"
+			}
+			if copy := m; copy.Apply("Talk") != effect {
+				t.Fatalf("%s did not preserve %s action", phase, effect)
+			}
+			previous = v
+		}
+		m.Reduced = true
+		if m.PilotOrbVisible(now) || paint().SoftOrbBounds.Empty() {
+			t.Fatal("reduced motion removed the static Orb or allowed animation")
+		}
+		m.Connect(true, true, true)
+		viewport.source = paint().Viewport()
+		if action, _ := viewport.hit(center); action != "" || m.Apply("Talk") != "" {
+			t.Fatal("muted microphone allowed touch-to-talk")
+		}
+		m.Apply("Settings")
+		m.Apply("Back")
+		if m.Page != "Conversation" {
+			t.Fatal("Settings Back did not return to Conversation")
+		}
+		m.Apply("soft/open/timers")
+		if m.Page != "timers" {
+			t.Fatal("Conversation shortcut did not open local timers")
+		}
+	}
+}

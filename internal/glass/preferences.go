@@ -124,9 +124,22 @@ func (m Model) options() []Option {
 				flagRow("wakeEnabled", "Hey EVE", p.WakeEnabled),
 				row("", "Wake status", fallback(p.Wake, "Off")),
 				sensitivity,
+				row("Assistant", "Assistant availability", assistantAvailability(m)),
 			}
 		case "Connectivity":
-			return []Option{row("", "Wi-Fi", choose(p.Wireless, "Connected", "Disconnected")), row("", "Core management", string(m.Management.State))}
+			return []Option{row("", "Wi-Fi", choose(p.Wireless, "Connected", "Disconnected")), row("", "Core management", fallback(string(m.Management.State), "Unavailable"))}
+		case "Interface":
+			return []Option{
+				flagRow("hours", "24-hour clock", p.Hours24),
+				flagRow("motion", "Reduced motion", m.Reduced),
+				row("Appearance", "Rendering quality", choose(p.Locked, "Locked", "Motion cadence")),
+			}
+		case "Device status":
+			return []Option{
+				row("Terminal", "Terminal information", "Firmware, clock and recovery"),
+				link(m.Admin.Enabled, "diagnostics", "Diagnostics summary", "Public terminal status"),
+				link(m.Admin.Enabled, "admin", "Administration guide", "Updates and recovery guidance"),
+			}
 		case "Accessibility":
 			return []Option{flagRow("motion", "Reduced motion", m.Reduced)}
 		case "More preferences":
@@ -136,7 +149,7 @@ func (m Model) options() []Option {
 			if !p.Board {
 				light = row("", "Brightness", "Unavailable")
 			}
-			return []Option{light, pickRow("after", "Idle timeout", p.Timeout, "Core|30s|1m|2m|5m|15m|never"), row("", "Orientation", choose(m.Portrait, "Portrait", "Landscape")+choose(p.Motion, " / sensor", " / fixed")), flagRow("hours", "24-hour clock", p.Hours24)}
+			return []Option{light, row("", "Orientation", choose(m.Portrait, "Portrait", "Landscape")+choose(p.Motion, " / sensor", " / fixed")), pickRow("after", "Idle timeout", p.Timeout, "Core|30s|1m|2m|5m|15m|never"), flagRow("hours", "24-hour clock", p.Hours24)}
 		}
 	}
 	switch m.Nav.route() {
@@ -463,16 +476,15 @@ func (m *Model) prefAction(a string) string {
 		return ""
 	}
 	if route, ok := strings.CutPrefix(a, "category/"); ok {
-		if category, found := findSettingsCategory(route); found {
+		_, found := findSettingsCategory(route)
+		if found || m.Prefs.Native && (route == "Interface" || route == "Device status") {
 			if route == "admin" || route == "diagnostics" {
 				if m.Admin.Enabled {
-					m.Page, m.Nav, m.UI = "Apps", Navigation{}, SettingsUI{}
-					m.applicationAction(route)
-					m.OperationsReturn = "Settings"
+					m.openSettingsOperation(route)
 				}
-			} else if m.Nav.route() != category.route {
+			} else if m.Nav.route() != route {
 				m.Nav = Navigation{}
-				m.Nav.push(category.route)
+				m.Nav.push(route)
 				m.FinishSetting("")
 			}
 		}
@@ -492,6 +504,17 @@ func (m *Model) prefAction(a string) string {
 			continue
 		}
 		u.Hint = ""
+		if m.Prefs.Native {
+			switch o.Key {
+			case "Appearance", "Terminal", "Assistant":
+				m.Nav.push(o.Key)
+				m.FinishSetting("")
+				return ""
+			case "diagnostics", "admin":
+				m.openSettingsOperation(o.Key)
+				return ""
+			}
+		}
 		if o.Key == "recovery-guide" {
 			m.Page = "Recovery"
 			return ""
@@ -511,6 +534,12 @@ func (m *Model) prefAction(a string) string {
 		return "protected-setting"
 	}
 	return ""
+}
+
+func (m *Model) openSettingsOperation(route string) {
+	m.Page, m.Nav, m.UI = "Apps", Navigation{}, SettingsUI{}
+	m.applicationAction(route)
+	m.OperationsReturn = "Settings"
 }
 func (m Model) VoicePanel() bool {
 	return m.Page == "Settings" && m.Nav.Depth > 0 && m.Nav.Stack[0] == "Voice"

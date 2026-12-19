@@ -7,6 +7,7 @@ import (
 	"time"
 
 	gg "github.com/go-gui-org/go-gui/gui"
+	"github.com/ygelfand/LANovo/internal/glass"
 )
 
 const coastStep = time.Second / 30
@@ -71,6 +72,9 @@ func (p *page) updateViewport(f *screen) {
 	}
 	if f.view.Soft {
 		reset := p.viewportScreen == nil || p.viewportScreen.model.Page != f.model.Page || p.viewportScreen.model.AppCategory != f.model.AppCategory || p.viewportScreen.model.Portrait != f.model.Portrait
+		if !reset && f.model.Page == "Settings" {
+			reset = !sameSettingsPane(p.viewportScreen.model, f.model)
+		}
 		p.viewport.setSource(f.view.Viewport())
 		p.viewport.offset = min(p.viewport.offset, p.viewport.source.MaxOffset)
 		if reset {
@@ -96,9 +100,25 @@ func (p *page) updateViewport(f *screen) {
 	}
 }
 
+func sameSettingsPane(a, b glass.Model) bool {
+	return a.Nav == b.Nav && a.UI.Editing.Key == b.UI.Editing.Key &&
+		a.UI.Loading == b.UI.Loading && a.UI.Pending == b.UI.Pending
+}
+
 func (p *page) canScrollViewport() bool {
 	if p.current != nil && p.current.view.Soft {
-		return !p.returning.Load() && p.viewport.source != nil && p.current.model.Portrait == p.model.Portrait && p.current.model.Page == "Apps" && p.model.Page == "Apps" && p.current.model.AppCategory == p.model.AppCategory
+		shown, live := p.current.model, p.model
+		if p.returning.Load() || p.viewport.source == nil || p.viewport.source.MaxOffset == 0 ||
+			shown.Portrait != live.Portrait || shown.Page != live.Page {
+			return false
+		}
+		switch live.Page {
+		case "Apps":
+			return shown.AppCategory == live.AppCategory
+		case "Settings":
+			return sameSettingsPane(shown, live)
+		}
+		return false
 	}
 
 	return !p.returning.Load() && p.current != nil && p.viewport.source != nil &&
