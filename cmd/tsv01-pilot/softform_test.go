@@ -16,6 +16,7 @@ func TestSoftformLayers(t *testing.T) {
 		now := time.Date(2026, 12, 19, 14, 35, 0, 0, time.UTC)
 		m := glass.Model{Portrait: portrait, Day: &glass.Daily{ClockValid: true}}
 		m.Prefs.Native = true
+		m.Viewer.Enabled = true
 		paint := func(at time.Time) *glass.View { return glass.PilotDrawLayered(m, at, nil, new(atomic.Bool), nil) }
 		home := paint(now)
 		next := paint(now.Add(time.Minute))
@@ -43,9 +44,26 @@ func TestSoftformLayers(t *testing.T) {
 		if src.MaxOffset == 0 || len(v.Pix) > 0 {
 			t.Fatal("expected tiled Apps")
 		}
+		rows, cols := 2, 4
+		if portrait {
+			rows, cols = 4, 2
+		}
+		if first, end := src.VisibleBands(0); first != 0 || end != rows || src.Bounds.Dy() != rows*src.BandHeight-16 {
+			t.Fatalf("initial grid bounds %v show bands [%d,%d), want %d complete rows", src.Bounds, first, end, rows)
+		}
 		view := nativeViewport{source: src}
 		for i := 0; i < min(src.Bands, 5); i++ {
 			view.slots[i] = viewportBand{tile: glass.PilotViewportBand(src, i), index: i, key: src.BandKey(i)}
+		}
+		// The last complete row and the trailing edge of its last card are actionable.
+		last := view.slots[rows-1].tile
+		pt := src.Bounds.Max.Sub(image.Pt(24, (src.BandHeight-16)/2))
+		if got, _ := last.Hit(pt, src.Bounds, 0); got != "cameras" {
+			t.Fatalf("%d-column grid, final card at %v selected %q", cols, pt, got)
+		}
+		nav := v.Viewport().Overlays[1]
+		if nav.Rect.Min.X < 20 || v.Rect.Max.Y-nav.Rect.Max.Y != 20 || nav.Rect.Min.Y < src.Bounds.Max.Y {
+			t.Fatalf("navigation reaches the grid or display edge: %v", nav.Rect)
 		}
 		sink := new(nativeSink)
 		s := submission{Sink: sink}

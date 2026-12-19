@@ -36,35 +36,62 @@ func (s *softScene) home(v *View, w, h int, now time.Time) {
 			condition = fallback(m.Day.Weather.State, condition)
 		}
 	}
-	x, y := 32, 202
-	s.layer(rect(x, 126, choose(p, 378, 275), 154), struct {
+	margin := choose(p, 28, 36)
+	clockRect := rect(margin, choose(p, 100, 115), choose(p, 397, 307), choose(p, 168, 191))
+	s.layer(clockRect, struct {
 		clock, date string
 		enabled     bool
 	}{clock, date, m.Day != nil}, func(v *View) {
 		digits, period, _ := strings.Cut(clock, " ")
-		label(v, x, y-12, choose(p, 89, 80), 260, true, false, softInk, digits)
-		label(v, x, y+63, 22, 260, true, false, softInk, strings.TrimSpace(period+"  "+date))
+		label(v, margin, choose(p, 162, 186), choose(p, 119, 106), clockRect.Dx(), true, false, softInk, digits)
+		label(v, margin+3, choose(p, 244, 270), 28, clockRect.Dx()-3, false, false, softInk, date+choose(period == "", "", " · "+period))
 		if m.Day != nil {
-			v.hit(x, 126, 265, 154, "clock")
+			v.hit(clockRect.Min.X, clockRect.Min.Y, clockRect.Dx(), clockRect.Dy(), "clock")
 		}
 	})
-	wx, wy := choose(p, 34, 310), choose(p, 356, 201)
-	s.layer(rect(wx, wy-65, 184, 145), struct {
+	weather := rect(347, 120, 168, 199)
+	if p {
+		weather = rect(28, 281, 369, 84)
+	}
+	s.layer(weather, struct {
 		temp, condition, sky string
 		enabled              bool
 	}{temp, condition, sky, m.Day != nil}, func(v *View) {
-		if sky == "" {
-			softArt(v, "weather-offline", wx+35, wy-29, 66)
+		ix, iy := 391, 169
+		if p {
+			v.box(29, 285, 364, 75, 37, 0xd6bfe6, 1, false)
+			v.box(28, 281, 364, 75, 37, 0x655078, 1, false)
+			v.box(30, 283, 360, 71, 35, 0xfff9f0, 1, false)
+			ix, iy = 72, 318
 		} else {
-			v.weatherArt(wx+35, wy-29, 36, sky)
+			v.box(347, 144, 3, 148, 1, 0xd5c4e0, 1, false)
 		}
-		label(v, wx, wy+27, 41, 180, true, false, softInk, temp)
-		label(v, wx, wy+66, 19, 182, false, false, softInk, condition)
+		if sky == "partlycloudy" || sky == "partly cloudy" {
+			softArt(v, "weather", ix, iy, choose(p, 59, 85))
+		} else if sky == "" {
+			softArt(v, "weather-offline", ix, iy, choose(p, 56, 83))
+		} else {
+			v.weatherArt(ix, iy, choose(p, 29, 44), sky)
+		}
+		if p {
+			if temp == "—" {
+				label(v, 113, 317, 24, 258, false, false, softInk, condition)
+			} else {
+				label(v, 110, 317, 40, 118, true, false, softInk, temp)
+				label(v, 226, 317, 21, 154, false, false, softInk, condition)
+			}
+		} else {
+			label(v, 365, 240, 54, 159, true, false, softInk, temp)
+			label(v, 365, 291, 22, 159, false, false, softInk, condition)
+		}
 		if m.Day != nil {
-			v.hit(wx, wy-65, 184, 145, "weather")
+			v.hit(weather.Min.X, weather.Min.Y, weather.Dx(), weather.Dy(), "weather")
 		}
 	})
-	orb := rect(choose(p, 417, 504), choose(p, 111, 103), choose(p, 345, 294), choose(p, 323, 275))
+	orb := rect(520, 96, 250, 250)
+	if p {
+		orb = rect(460, 102, 290, 278)
+	}
 	v.SoftOrbBounds = orb
 	status := m.Status()
 	if m.Muted && m.Prefs.SwitchMuted {
@@ -103,26 +130,43 @@ func (s *softScene) home(v *View, w, h int, now time.Time) {
 			greet = "Good evening"
 		}
 	}
-	gx, gy := choose(p, 36, 828), choose(p, 477, 192)
-	s.layer(rect(gx, gy-47, w-gx-25, 108), [2]string{greet, status}, func(v *View) {
-		label(v, gx, gy-7, choose(p, 47, 43), w-gx-27, true, false, softInk, greet+".")
-		label(v, gx, gy+43, 24, w-gx-27, false, false, softNav, status)
-	})
-	value := fallback(string(m.Management.State), "Unavailable")
-	act := "System"
-	if m.House.Catalog != nil {
-		value = m.House.Catalog.Status
-		act = "house"
-	}
-	household := "Smart home"
-	if act == "System" {
-		household = "EVE Core"
-	}
-	if k := m.House.Widgets[0]; k != "" {
-		if c := m.widget(k); c.title != "" {
-			household, value, act = c.title, c.value, "house"
+	household, value, icon := "Smart home", "Unavailable", "house"
+	action := "house"
+	summary := "Household status unavailable."
+	if c := m.House.Catalog; c != nil {
+
+		value = choose(m.House.Restricted, "Restricted", fallback(c.Status, "Unavailable"))
+		if c.Status == "Connected" && !m.House.Restricted {
+			summary = "Smart home is connected."
+			for _, k := range m.House.Widgets {
+				if k == "" {
+					continue
+				}
+				card := m.widget(k)
+				if card.title == "" || card.title == "Unavailable" {
+					continue
+				}
+				household, value = card.title, card.value
+				switch card.icon {
+				case "bulb":
+					icon = "lights"
+				case "sun":
+					icon = "climate"
+				}
+				summary = household + " · " + value
+				break
+			}
 		}
+	} else if m.Management.State != "" {
+		household, value, action, icon = "EVE Core", string(m.Management.State), "System", "System"
 	}
+	gx, gy := choose(p, 28, 790), choose(p, 385, 121)
+	s.layer(rect(gx, gy, w-gx-margin, choose(p, 135, 198)), [3]string{greet, summary, status}, func(v *View) {
+		label(v, gx, gy+36, choose(p, 48, 52), w-gx-margin, true, false, softInk, greet+".")
+		v.box(gx+2, gy+78, 5, 50, 2, 0xc1a0e8, 1, false)
+		label(v, gx+19, gy+88, 24, w-gx-margin-19, false, false, softInk, summary)
+		label(v, gx+19, gy+118, 22, w-gx-margin-19, false, false, softNav, status)
+	})
 	timer := "View timers"
 	if m.Day != nil && m.Day.Count > 0 {
 		timer = duration(m.Day.Times[0].Seconds)
@@ -131,19 +175,31 @@ func (s *softScene) home(v *View, w, h int, now time.Time) {
 	if m.Day != nil && m.Day.Upcoming != "" {
 		alarm = m.Day.Upcoming
 	}
-	cards := []softLink{{"house", household, value, act}, {"Microphone", "Microphone", choose(m.Known, choose(m.Muted, "Muted", "Unmuted"), "Unknown"), "Microphone"}, {"timers", "Timers", timer, "timers"}, {"alarms", "Alarms", alarm, "alarms"}}
-	top := choose(p, 565, 402)
+	cards := []softLink{{icon, household, value, action}, {"Microphone", "Microphone", choose(m.Muted, "Muted", choose(m.Known, "Unmuted", "Unknown")), "Microphone"}, {"timers", "Timers", timer, "timers"}, {"alarms", "Alarms", alarm, "alarms"}}
+	top := choose(p, 540, 358)
 	cols := choose(p, 2, 4)
-	step := (w - 48) / cols
-	s.layer(rect(24, top, w-48, choose(p, 210, 110)), linkKey(cards), func(v *View) {
+	inset := choose(p, 28, 32)
+	cell := (w - 2*inset + 16) / cols
+	cardHeight := choose(p, 133, 136)
+	s.layer(rect(inset, top, w-2*inset, choose(p, 282, 136)), linkKey(cards), func(v *View) {
 		for i, l := range cards {
-			x, y := 24+i%cols*step, top+i/cols*104
-			r := rect(x, y, step-10, 98)
+			x, y := inset+i%cols*cell, top+i/cols*(cardHeight+16)
+			r := rect(x, y, cell-16, cardHeight)
 			softCard(v, r, []int{softLavender, softSkyBlue, softPeach, softMint}[i])
-			softArt(v, l.id, x+48, y+47, 76)
-			label(v, x+90, y+33, 25, r.Dx()-100, true, false, softInk, l.name)
-			label(v, x+90, y+66, 19, r.Dx()-100, false, false, softInk, l.detail)
-			v.hit(x, y, r.Dx(), 94, l.action)
+			softArt(v, l.id, x+54, y+cardHeight/2-3, 85)
+			width := r.Dx() - 114
+			first, second := softWrap(l.name, 29, width, true)
+			titleY := y + cardHeight/2 - 23
+			if second != "" {
+				titleY -= 13
+			}
+			label(v, x+101, titleY, 29, width, true, false, softInk, first)
+			if second != "" {
+				titleY += 31
+				label(v, x+101, titleY, 29, width, true, false, softInk, second)
+			}
+			label(v, x+101, titleY+36, 22, width, false, false, softInk, l.detail)
+			v.hit(x, y, r.Dx(), r.Dy(), l.action)
 		}
 	})
 	var ids []string
@@ -159,21 +215,66 @@ func (s *softScene) home(v *View, w, h int, now time.Time) {
 	}
 	links := softLinks(m, ids)
 	links = links[:min(4, len(links))]
-	top = choose(p, 800, 538)
-	s.layer(rect(24, top, w-48, choose(p, 298, 137)), linkKey(links), func(v *View) {
-		label(v, 30, top+18, 32, 450, true, false, softInk, "At home today")
+	top = choose(p, 842, 516)
+	quickHeight := choose(p, 119, 104)
+	s.layer(rect(inset, top, w-2*inset, choose(p, 306, 154)), linkKey(links), func(v *View) {
+		label(v, inset, top+17, 36, w-2*inset, true, false, softInk, "At home today")
 		for i, l := range links {
-			x, y := 24+i%cols*step, top+49+i/cols*110
-			r := rect(x, y, step-10, choose(p, 98, 79))
-			softCard(v, r, []int{softRose, softSkyBlue, softPeach, softLavender}[i])
-			softArt(v, l.id, x+46, y+r.Dy()/2-2, 58)
-			label(v, x+86, y+r.Dy()/2-3, 24, r.Dx()-95, true, false, softInk, l.name)
+			x, y := inset+i%cols*cell, top+choose(p, 52, 50)+i/cols*(quickHeight+16)
+			r := rect(x, y, cell-16, quickHeight)
+			softCard(v, r, []int{softPeach, softRose, softSkyBlue, softLavender}[i])
+			softArt(v, l.id, x+52, y+quickHeight/2-3, 76)
+			tx, ty := x+98, y+quickHeight/2-3
+			if p {
+				label(v, tx, ty-23, 30, r.Dx()-120, true, false, softInk, l.name)
+				softLines(v, tx, ty+9, 20, r.Dx()-120, softInk, appDescription(l.id))
+			} else {
+				label(v, tx, ty, 29, r.Dx()-112, true, false, softInk, l.name)
+			}
 			v.hit(x, y, r.Dx(), r.Dy(), l.action)
 		}
 	})
 }
 
 var categories = []string{"All apps", "Favorites", "Household", "Media"}
+
+func appDescription(id string) string {
+	switch id {
+	case "media":
+		return "Play, browse and discover"
+	case "browser":
+		return "Books and articles"
+	case "recipes":
+		return "Find, cook and save"
+	case "litter":
+		return "Pets and home care"
+	case "calendar-view", "calendar":
+		return "Schedule and events"
+	case "weather":
+		return "Conditions and forecast"
+	case "cameras":
+		return "Views around home"
+	case "house":
+		return "Rooms and devices"
+	case "intercom":
+		return "Call another room"
+	case "timers":
+		return "Set a countdown"
+	case "reminders":
+		return "Lists and reminders"
+	case "alarms":
+		return "Set a wake-up time"
+	case "clock":
+		return "Time and date"
+	case "Settings":
+		return "Display and preferences"
+	case "lights":
+		return "Room lighting"
+	case "climate":
+		return "Temperature controls"
+	}
+	return ""
+}
 
 func softItems(m Model) []tile {
 	items := m.tiles()
@@ -184,8 +285,15 @@ func softItems(m Model) []tile {
 		if t.id == "house" && m.House.Catalog != nil && m.House.Catalog.Status != "Connected" {
 			items[i].status = fallback(m.House.Catalog.Status, "Unavailable")
 		}
-		if (t.id == "media" || t.id == "recipes" || t.id == "browser" || t.id == "calendar-view" || t.id == "calendar" || t.id == "intercom" || t.id == "reminders") && m.Management.State != "Connected" {
-			items[i].status = "Offline"
+		// Local timers remain usable without a Core connection.
+		if m.Management.State == "Offline" {
+			switch t.id {
+			case "media", "calendar-view", "calendar", "intercom", "reminders", "recipes", "browser":
+				items[i].status = "Offline"
+			}
+		}
+		if t.id == "timers" && t.status == "Offline" {
+			items[i].status = "Available"
 		}
 	}
 	order := []string{"media", "recipes", "browser", "house", "litter", "weather", "calendar-view", "cameras"}
@@ -213,11 +321,12 @@ func (s *softScene) launcher(w, h int) {
 	items := softItems(m)
 	p := m.Portrait
 	cols := choose(p, 2, 4)
-	step := (w - 44) / cols
-	top := 230
-	row := choose(p, 206, 216)
+	inset, top := choose(p, 28, 36), choose(p, 264, 250)
+	gridWidth := w - 2*inset
+	step := (gridWidth + 16) / cols
+	row := choose(p, 225, 221)
 	vp := s.vp
-	vp.Bounds = rect(22, top, w-44, h-106-top)
+	vp.Bounds = rect(inset, top, gridWidth, choose(p, 884, 426))
 	if len(items) > 0 {
 		loading := &launcherLoading[choose(p, 1, 0)]
 		if *loading == nil {
@@ -232,7 +341,7 @@ func (s *softScene) launcher(w, h int) {
 	}
 	vp.BandHeight = row
 	vp.Bands = (len(items) + cols - 1) / cols
-	vp.MaxOffset = max(0, vp.Bands*row-vp.Bounds.Dy())
+	vp.MaxOffset = max(0, vp.Bands*row-16-vp.Bounds.Dy())
 	vp.key = func(index int) any {
 		var band [4]tile
 		copy(band[:], items[index*cols:min(len(items), (index+1)*cols)])
@@ -241,31 +350,56 @@ func (s *softScene) launcher(w, h int) {
 	vp.identity = vp.key
 	vp.paint = func(v *View, index int) {
 		for j, t := range items[index*cols : min(len(items), (index+1)*cols)] {
-			x, y := 26+j*step, v.Rect.Min.Y+4
-			r := rect(x, y, step-13, row-13)
+			x, y := inset+j*step, v.Rect.Min.Y
+			r := rect(x, y, step-16, row-16)
 			softCard(v, r, swatch(t.id))
-			cx := x + r.Dx()/2
-			softArt(v, t.id, cx, y+71, 122)
 			name := t.name
 			if t.id == "litter" {
 				name = "Pets"
 			}
-			label(v, cx, y+147, 32, r.Dx()-20, true, true, softInk, name)
-			if t.status != "Available" && t.status != "" {
-				label(v, cx, y+178, 18, r.Dx()-20, false, true, softNav, t.status)
+			state := ""
+			if t.status != "Available" && t.status != "Home Assistant" && t.status != "Device" && t.status != "Native app" {
+				state = t.status
+			}
+			if p {
+				cy := y + r.Dy()/2 - 4
+				softArt(v, t.id, x+66, cy, 113)
+				tx := x + 130
+				width := r.Dx() - 160
+				label(v, tx, cy-29, 32, width, true, false, softInk, name)
+				detail := appDescription(t.id)
+				switch state {
+				case "Unavailable", "Offline", "Restricted", "Stale", "Disconnected":
+					detail = state
+				}
+				if detail == "" {
+					detail = fallback(state, t.status)
+				}
+				softLines(v, tx, cy+13, 22, width, softInk, detail)
+				if t.enabled {
+					cx := r.Max.X - 22
+					v.line(cx-5, cy-9, cx+3, cy, 4, softInk)
+					v.line(cx+3, cy, cx-5, cy+9, 4, softInk)
+				}
+			} else {
+				cx := x + (r.Dx()-5)/2
+				softArt(v, t.id, cx, y+70, 130)
+				label(v, cx, y+145, 35, r.Dx()-28, true, true, softInk, name)
+				if state != "" {
+					label(v, cx, y+177, 21, r.Dx()-32, false, true, softInk, state)
+				}
 			}
 			if t.enabled {
 				v.hit(x, y, r.Dx(), r.Dy(), t.id)
 			}
 		}
 	}
-	s.layer(rect(22, 88, w-44, 138), m.AppCategory, func(v *View) {
-		label(v, 30, 113, 46, 300, true, false, softInk, "Apps")
+	s.layer(rect(inset, 90, gridWidth, top-98), m.AppCategory, func(v *View) {
+		label(v, inset, choose(p, 133, 119), 62, gridWidth, true, false, softInk, "Apps")
+		step := (gridWidth + 12) / 4
 		for i, name := range categories {
-			x := 26 + i*min(226, (w-48)/4)
-			ww := min(210, (w-48)/4-12)
-			on := i == m.AppCategory
-			softChip(v, rect(x, 159, ww, 52), name, "soft/filter/"+strconv.Itoa(i), 23, on)
+			x := inset + i*step
+			softChip(v, rect(x, choose(p, 184, 166), step-12, choose(p, 60, 62)), name, "soft/filter/"+strconv.Itoa(i), choose(p, 22, 25), i == m.AppCategory)
 		}
 	})
 	if len(items) == 0 {

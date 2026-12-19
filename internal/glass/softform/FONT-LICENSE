@@ -2,7 +2,10 @@ Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: fonts-quicksand
 Source: https://fonts.google.com/specimen/Quicksand/
 
-Files: *
+Files: DejaVuSansCondensed-Bold.ttf
+License: see ../FONT-LICENSE for DejaVu fonts.
+
+Files: Quicksand-*.ttf
 Copyright: 2011 The Quicksand Project Authors
 License: OFL-1.1
  PREAMBLE

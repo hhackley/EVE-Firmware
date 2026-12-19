@@ -39,10 +39,13 @@ var artPNG []byte
 //go:embed softform/icons.txt
 var artNames string
 
-//go:embed softform/Quicksand-Bold.ttf
+//go:embed softform/DejaVuSansCondensed-Bold.ttf
 var boldFont []byte
 
-//go:embed softform/Quicksand-Regular.ttf
+//go:embed softform/Quicksand-Bold.ttf
+var uiBold []byte
+
+//go:embed softform/Quicksand-Medium.ttf
 var bodyFont []byte
 
 var sprite = sync.OnceValue(func() image.Image {
@@ -63,15 +66,50 @@ func softArt(dst *View, id string, x, y, size int) {
 	xd.ApproxBiLinear.Scale(dst.RGBA, rect(x-size/2, y-size/2, size, size), sprite(), src, draw.Over, nil)
 }
 
+// Navigation uses the same silhouettes at small sizes. Lift dark contours off
+// the violet surface, or tint them violet on the light selection pill.
+type navSpriteKey struct {
+	id       string
+	selected bool
+}
+
+var navSprites = map[navSpriteKey]*image.RGBA{}
+
+func softNavArt(v *View, id string, x, y, size int, selected bool) {
+	key := navSpriteKey{id, selected}
+	icon := navSprites[key]
+	if icon == nil {
+		icon = image.NewRGBA(rect(0, 0, 48, 48))
+		dst := View{canvas: canvas{icon}}
+		softArt(&dst, id, 24, 24, 48)
+		for i := 0; i < len(icon.Pix); i += 4 {
+			px := icon.Pix[i : i+4]
+			if px[3] == 0 {
+				continue
+			}
+			if int(px[0])*255 < 115*int(px[3]) {
+				tone := softColor(choose(selected, 0x5334c7, 0xfff6ff))
+				for j, c := range []uint8{tone.R, tone.G, tone.B} {
+					px[j] = uint8(int(c) * int(px[3]) / 255)
+				}
+			} else if !selected {
+				px[0], px[1], px[2] = uint8(int(px[3])*164/255), uint8(int(px[3])*145/255), uint8(int(px[3])*204/255)
+			}
+		}
+		navSprites[key] = icon
+	}
+	xd.ApproxBiLinear.Scale(v.RGBA, rect(x-size/2, y-size/2, size, size), icon, icon.Rect, draw.Over, nil)
+}
+
 type faceKey struct {
 	size int
 	bold bool
 }
 
 var faces = map[faceKey]xfont.Face{} // accessed under the pilot painter lock
-var softFonts = sync.OnceValue(func() [2]*opentype.Font {
-	var fs [2]*opentype.Font
-	for i, b := range [][]byte{bodyFont, boldFont} {
+var softFonts = sync.OnceValue(func() [3]*opentype.Font {
+	var fs [3]*opentype.Font
+	for i, b := range [][]byte{bodyFont, boldFont, uiBold} {
 		f, e := opentype.Parse(b)
 		if e != nil {
 			panic(e)
@@ -82,17 +120,47 @@ var softFonts = sync.OnceValue(func() [2]*opentype.Font {
 })
 
 func softColor(n int) color.RGBA { return color.RGBA{uint8(n >> 16), uint8(n >> 8), uint8(n), 255} }
-func label(v *View, x, y, size, width int, bold, center bool, tone int, s string) {
+func softFace(size int, bold bool) xfont.Face {
 	k := faceKey{size, bold}
 	f := faces[k]
 	if f == nil {
 		var err error
-		f, err = opentype.NewFace(softFonts()[choose(bold, 1, 0)], &opentype.FaceOptions{Size: float64(size), DPI: 72, Hinting: xfont.HintingFull})
+		fonts := softFonts()
+		face := fonts[0]
+		if bold {
+			// Condensed display type leaves room for long titles. Small controls
+			// use the wider, more open counters of the UI bold.
+			face = choose(size <= 25, fonts[2], fonts[1])
+		}
+		f, err = opentype.NewFace(face, &opentype.FaceOptions{Size: float64(size), DPI: 72, Hinting: xfont.HintingFull})
 		if err != nil {
 			panic(err)
 		}
 		faces[k] = f
 	}
+	return f
+}
+
+// Split short card text using the same glyph advances used to paint it.
+func softWrap(text string, size, width int, bold bool) (string, string) {
+	words := strings.Fields(text)
+	d := xfont.Drawer{Face: softFace(size, bold)}
+	for i := 1; i < len(words); i++ {
+		if d.MeasureString(strings.Join(words[:i+1], " ")).Ceil() > width {
+			return strings.Join(words[:i], " "), strings.Join(words[i:], " ")
+		}
+	}
+	return text, ""
+}
+func softLines(v *View, x, y, size, width, tone int, text string) {
+	first, rest := softWrap(text, size, width, false)
+	label(v, x, y, size, width, false, false, tone, first)
+	if rest != "" {
+		label(v, x, y+size+5, size, width, false, false, tone, rest)
+	}
+}
+func label(v *View, x, y, size, width int, bold, center bool, tone int, s string) {
+	f := softFace(size, bold)
 	d := xfont.Drawer{Dst: v.RGBA, Face: f, Src: image.NewUniform(softColor(tone))}
 	if d.MeasureString(s).Ceil() > width {
 		rs := []rune(s)
@@ -125,16 +193,51 @@ func swatch(id string) int {
 	return softLavender
 }
 func softChip(v *View, r image.Rectangle, text, action string, size int, selected bool) {
-	v.box(r.Min.X, r.Min.Y, r.Dx(), r.Dy(), r.Dy()/2, choose(selected, violet, 0xefe8f4), 1, false)
+	v.box(r.Min.X, r.Min.Y, r.Dx(), r.Dy(), r.Dy()/2, choose(selected, 0x4932c7, 0xd5c4e3), 1, false)
+	v.box(r.Min.X+2, r.Min.Y+2, r.Dx()-4, r.Dy()-5, r.Dy()/2-2, choose(selected, violet, 0xf2eaf6), 1, false)
 	label(v, r.Min.X+r.Dx()/2, r.Min.Y+r.Dy()/2-1, size, r.Dx()-12, true, true, choose(selected, white, softInk), text)
 	v.hit(r.Min.X, r.Min.Y, r.Dx(), r.Dy(), action)
 }
 
 func softCard(v *View, r image.Rectangle, tone int) {
 	x, y, w, h := r.Min.X, r.Min.Y, r.Dx(), r.Dy()
-	v.box(x+2, y+4, w-2, h-4, 20, 0xbcaace, 1, false)
-	v.box(x, y, w-2, h-5, 20, softNav, 1, false)
-	v.box(x+1, y+1, w-4, h-7, 19, tone, 1, false)
+	accent := 0x976ac9
+	switch tone {
+	case softPeach:
+		accent = 0xce8548
+	case softRose:
+		accent = 0xcb6596
+	case softSkyBlue, softAqua:
+		accent = 0x6489c4
+	case softMint:
+		accent = 0x5d9e83
+	}
+	v.box(x+5, y+6, w-5, h-6, 26, accent, 1, false)
+	v.box(x, y, w-5, h-6, 26, 0x4b3859, 1, false)
+	// The worker bakes the rounded gradient into the existing tile texture.
+	face := rect(x+2, y+2, w-9, h-10)
+	top := col(tone).mix(col(white), .28)
+	bottom := col(tone).mix(col(accent), .15)
+	radius := min(24., float64(min(face.Dx(), face.Dy()))/2)
+	clip := face.Intersect(v.Rect)
+	for y := clip.Min.Y; y < clip.Max.Y; y++ {
+		row := y - face.Min.Y
+		dy := max(0., radius-float64(min(row, face.Dy()-1-row))-.5)
+		inset := radius - math.Sqrt(radius*radius-dy*dy)
+		whole := int(math.Ceil(inset))
+		shade := top.mix(bottom, float64(row)/float64(max(1, face.Dy()-1)))
+		left, right := face.Min.X+whole, face.Max.X-whole
+		start, end := max(left, clip.Min.X), min(right, clip.Max.X)
+		pixel := [4]byte{byte(shade.r), byte(shade.g), byte(shade.b), 255}
+		for i, last := v.PixOffset(start, y), v.PixOffset(end, y); i < last; i += 4 {
+			copy(v.Pix[i:i+4], pixel[:])
+		}
+		if whole > 0 {
+			coverage := float64(whole) - inset
+			v.blend(left-1, y, shade, coverage)
+			v.blend(right, y, shade, coverage)
+		}
+	}
 }
 
 type softCacheEntry struct {
@@ -218,21 +321,27 @@ func linkKey(links []softLink) string {
 func (s *softScene) navigation(w, h int) {
 	links := softLinks(s.m, []string{"Home", "Apps", "media", "house", "litter", "calendar-view", "weather"})
 	selected := fallback(s.m.Page, "Home")
-	s.layer(rect(0, h-100, w, 100), [2]string{selected, linkKey(links)}, func(v *View) {
-		v.box(0, h-100, w, 132, 32, softNav, 1, false)
+	p := s.m.Portrait
+	inset, height := choose(p, 20, 24), choose(p, 90, 76)
+	bar := rect(inset, h-20-height, w-2*inset, height)
+	s.layer(bar, [2]string{selected, linkKey(links)}, func(v *View) {
+		v.box(bar.Min.X, bar.Min.Y, bar.Dx(), height, 28, 0x443563, 1, false)
 		for i, l := range links {
-			step := (w - 28) / len(links)
-			x := 14 + i*step
-			c := x + step/2
-			on := l.id == selected
+			x := bar.Min.X + 8 + i*(bar.Dx()-16)/len(links)
+			right := bar.Min.X + 8 + (i+1)*(bar.Dx()-16)/len(links)
+			c, cy := (x+right)/2, bar.Min.Y+height/2
 			fg := white
-			if on {
-				v.box(x+3, h-89, step-6, 80, 22, softCanvas, 1, false)
-				fg = softInk
+			if l.id == selected {
+				v.box(x+4, bar.Min.Y+5, right-x-8, height-10, 22, 0xfffbf6, 1, false)
+				fg = 0x5133c9
 			}
-			softArt(v, l.id, c, h-61, 42)
-			label(v, c, h-25, choose(s.m.Portrait, 16, 20), step-7, true, true, fg, l.name)
-			v.hit(x, h-98, step, 96, l.action)
+			softNavArt(v, l.id, c, cy-13, choose(p, 40, 44), l.id == selected)
+			size := choose(p, 18, 20)
+			if p && l.id == "house" {
+				size = 17
+			}
+			label(v, c, cy+20, size, right-x-2, true, true, fg, l.name)
+			v.hit(x, bar.Min.Y, right-x, height, l.action)
 		}
 	})
 }
@@ -240,21 +349,21 @@ func (s *softScene) header(w int) {
 	m := s.m
 	_, count := m.Tools.Inbox.pending("")
 	s.cachedLayer(&sharedHeader[choose(m.Portrait, 1, 0)], rect(0, 0, w, 86), [3]int{count, choose(m.Muted, 1, 0), choose(m.Phase != "" && m.Voice && !m.Muted && m.Known, 1, 0)}, func(v *View) {
-		v.ring(51, 43, 25, 2, violet)
-		v.box(48, 14, 82, 58, 0, softCanvas, 1, false)
-		label(v, 44, 43, 29, 100, true, false, softInk, "E V E")
+		v.ring(59, 50, 29, 3, violet)
+		v.box(57, 18, 100, 64, 0, softCanvas, 1, false)
+		label(v, 48, 49, 32, 100, true, false, softInk, "E V E")
 		if m.Phase != "" && m.Voice && !m.Muted && m.Known {
-			softChip(v, rect(w-472, 16, 134, 54), "Stop voice", "Cancel voice", 20, true)
+			softChip(v, rect(w-512, 23, 154, 55), "Stop voice", "Cancel voice", 20, true)
 		}
 		for i, id := range []string{"System", "Conversation", "Notifications", "Microphone", "Settings"} {
-			x := w - 292 + i*60
-			softArt(v, id, x, 43, 38)
-			v.hit(x-28, 12, 56, 62, id)
+			x := w - 324 + i*68
+			softArt(v, id, x, 50, 48)
+			v.hit(x-30, 19, 60, 62, id)
 			if id == "Notifications" && count > 0 {
-				v.box(x+10, 16, 12, 12, 6, violet, 1, false)
+				v.box(x+12, 24, 13, 13, 7, violet, 1, false)
 			}
 			if id == "Microphone" && m.Muted {
-				v.line(x-15, 59, x+15, 28, 4, red)
+				v.line(x-17, 68, x+17, 32, 4, red)
 			}
 		}
 	})
