@@ -54,6 +54,7 @@ type page struct {
 	viewport           nativeViewport
 	viewportScreen     *screen
 	viewportList       *glass.AppReply
+	contentOffsets     [8]contentOffset
 	scrollGesture      scrollGesture
 	scrollFromViewport bool
 	dragSlider         image.Rectangle

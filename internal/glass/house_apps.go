@@ -36,6 +36,12 @@ type AppContent struct {
 	Image                                     []byte
 }
 
+type ContentPreview struct {
+	ID, URL string
+	At      int64
+	Image   *image.RGBA
+}
+
 type AppPlayer struct {
 	AppSource
 	State, Title, Album, Artist, At           string
@@ -74,6 +80,7 @@ type AppReply struct {
 type HouseApps struct {
 	Reply, Detail, Agenda, Lists *AppReply
 	Inbox                        *[]AppContent
+	Preview                      *ContentPreview
 	Art                          *image.RGBA
 	Status, Draft, Player, Photo string
 	Scale                        int
@@ -270,6 +277,13 @@ func (m *Model) houseAppAction(a string) string {
 		return ""
 	case "Shift":
 		h.Shift = !h.Shift
+		return ""
+	}
+	if raw, ok := strings.CutPrefix(a, "reader-page/"); ok && m.KitchenContent() {
+		page, err := strconv.Atoi(raw)
+		if err == nil && page >= 0 && strings.HasPrefix(n.route(), "content/") && h.Detail != nil && h.Detail.Status != "Recipe" {
+			h.StepPage = page
+		}
 		return ""
 	}
 	if m.Page == "media" {
@@ -652,11 +666,44 @@ func scaleIngredient(line string, halves int) string {
 	return strings.TrimRight(strings.TrimRight(value, "0"), ".") + match[2]
 }
 
+func (m Model) showsInboxEntry(r AppContent) bool {
+	return r.Status != "Announcement" && r.Status != "Device notification" && (m.Page == "browser" || r.Status == "Recipe")
+}
+
+func (m Model) FeaturedContent() (AppContent, bool) {
+	if m.KitchenContent() && m.Nav.Depth == 0 && m.HouseApps.Inbox != nil {
+		for _, row := range *m.HouseApps.Inbox {
+			if m.showsInboxEntry(row) {
+				return row, true
+			}
+		}
+	}
+	return AppContent{}, false
+}
+
+func (m Model) SameContentTarget(old Model, action string) bool {
+	if !m.KitchenContent() || m.Portrait != old.Portrait || m.Page != old.Page || m.Nav != old.Nav ||
+		m.alerting() || m.Line.busy() || old.alerting() || old.Line.busy() {
+		return false
+	}
+	if id, ok := strings.CutPrefix(action, "content/"); ok && m.Nav.Depth == 0 && m.HouseApps.Inbox != nil {
+		return slices.ContainsFunc(*m.HouseApps.Inbox, func(row AppContent) bool {
+			return row.ID == id && m.showsInboxEntry(row)
+		})
+	}
+	h, prev := m.HouseApps, old.HouseApps
+	// An unrelated inbox refresh or late library image must not interrupt
+	// controls in the open document.
+	return h.Detail != nil && h.Detail == prev.Detail && h.StepPage == prev.StepPage &&
+		h.Scale == prev.Scale && h.Busy == prev.Busy && h.Status == prev.Status &&
+		(action != "Recipe voice" || m.Phase == old.Phase && m.Known && m.Voice && !m.Muted)
+}
+
 func (m Model) inboxRows() []AppContent {
 	var rows []AppContent
 	if m.HouseApps.Inbox != nil {
 		for _, r := range *m.HouseApps.Inbox {
-			if r.Status != "Announcement" && r.Status != "Device notification" && (m.Page == "browser" || r.Status == "Recipe") {
+			if m.showsInboxEntry(r) {
 				rows = append(rows, r)
 			}
 		}

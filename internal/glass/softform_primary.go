@@ -13,7 +13,7 @@ import (
 	xd "golang.org/x/image/draw"
 )
 
-var primaryLayers [2][6]softLayerCache // orientation, then Home, Apps, Conversation, Settings, Music or Smart Home
+var primaryLayers [2][8]softLayerCache // orientation, then Home, Launcher and migrated apps
 
 var softAtlas [2]*image.RGBA
 var launcherLoading [2]*ViewportTile
@@ -455,8 +455,16 @@ func (v *View) softPrimary(m Model, now time.Time) {
 		page = 4
 	case "house":
 		page = 5
+	case "browser":
+		page = 6
+	case "recipes":
+		page = 7
 	}
 	scene := softScene{m: m, vp: vp, cache: &primaryLayers[choose(m.Portrait, 1, 0)][page]}
+	if m.KitchenContent() && m.Nav.Sheet == "Remove shared page" {
+		scene.contentRemoval(w, h)
+		return
+	}
 	scene.header(w)
 	scene.navigation(w, h)
 	switch m.Page {
@@ -470,6 +478,8 @@ func (v *View) softPrimary(m Model, now time.Time) {
 		scene.music(v, now)
 	case "house":
 		scene.smartHome(v)
+	case "browser", "recipes":
+		scene.sharedContent(v)
 	default:
 		scene.home(v, w, h, now)
 	}

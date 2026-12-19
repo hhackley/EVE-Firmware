@@ -59,8 +59,12 @@ type kitchenApps struct {
 		key  string
 		list *glass.AppReply
 	}
-	nextCatalog int
-	noticeUntil time.Time
+	nextCatalog   int
+	noticeUntil   time.Time
+	preview       chan glass.ContentPreview
+	previewKey    glass.ContentPreview
+	cancelPreview context.CancelFunc
+	previewRetry  time.Time
 }
 
 const playerPath = kitchen.Root + "/music-destination.json"
@@ -97,9 +101,6 @@ func (a *kitchenApps) persistPlayer(id string) {
 	a.savePlayer <- id
 }
 
-func appImage(b []byte) *image.RGBA {
-	return scaledImage(b, 240)
-}
 func scaledImage(b []byte, size int) *image.RGBA {
 	config, _, err := image.DecodeConfig(bytes.NewReader(b))
 	if err != nil || config.Width < 1 || config.Height < 1 || int64(config.Width)*int64(config.Height) > 4_000_000 {
@@ -260,8 +261,8 @@ func (a *kitchenApps) request(ctx context.Context, m *glass.Model, effect string
 			return
 		}
 		r.ok, r.reply = true, &reply
-		if action == "content" && reply.Status == "Recipe" && len(reply.Image) > 0 {
-			r.art = appImage(reply.Image)
+		if action == "content" && len(reply.Image) > 0 {
+			r.art = scaledImage(reply.Image, 704)
 		}
 		reply.Image = nil
 		if action == "media-control" || action == "music-control" || action == "music-enqueue" || action == "music-jump" || action == "music-remove" || action == "announce" || action == "save-content" || action == "remove-content" || strings.HasPrefix(action, "task-") {
@@ -354,6 +355,8 @@ func (a *kitchenApps) update(ctx context.Context, m *glass.Model, now time.Time,
 	default:
 	}
 	if !connected {
+		a.updateContentPreview(nil, m, now)
+		h.Preview = nil
 		if a.pending != nil {
 			a.cancel()
 			a.pending = nil
@@ -379,6 +382,7 @@ func (a *kitchenApps) update(ctx context.Context, m *glass.Model, now time.Time,
 		h.Status = ""
 		a.reload(ctx, m)
 	}
+	a.updateContentPreview(ctx, m, now)
 	if m.Page != "media" {
 		return
 	}
@@ -432,6 +436,66 @@ func (a *kitchenApps) update(ctx context.Context, m *glass.Model, now time.Time,
 		return
 	}
 	h.Art = nil
+}
+
+// The inbox carries metadata only. Load the featured recipe with the existing
+// content endpoint, keeping one preview and at most one background job.
+func (a *kitchenApps) updateContentPreview(ctx context.Context, m *glass.Model, now time.Time) {
+	entry, ok := m.FeaturedContent()
+	want := ctx != nil && ok && entry.Status == "Recipe"
+	key := glass.ContentPreview{ID: entry.ID, At: entry.At}
+	if a.preview != nil && (!want || key != a.previewKey) && a.cancelPreview != nil {
+		a.cancelPreview()
+		a.cancelPreview = nil
+	}
+	select {
+	case result := <-a.preview:
+		valid := a.cancelPreview != nil
+		a.preview, a.cancelPreview = nil, nil
+		if want && valid && key == a.previewKey {
+			if result.ID != "" {
+				m.HouseApps.Preview = &result
+			} else {
+				a.previewRetry = now.Add(30 * time.Second)
+			}
+		}
+	default:
+	}
+	if !want || a.preview != nil ||
+		m.HouseApps.Preview != nil && m.HouseApps.Preview.ID == key.ID && m.HouseApps.Preview.At == key.At ||
+		key == a.previewKey && now.Before(a.previewRetry) {
+		return
+	}
+	ctx, a.cancelPreview = context.WithCancel(ctx)
+	a.preview = make(chan glass.ContentPreview, 1)
+	a.previewKey, a.previewRetry = key, time.Time{}
+	result, client, notify := a.preview, a.client, a.changed
+	go func() {
+		var photo glass.ContentPreview
+		defer func() {
+			result <- photo
+			if notify != nil {
+				notify()
+			}
+		}()
+		if client == nil {
+			var err error
+			client, err = terminal.OpenHousehold(kitchen.Root, "0.0.13")
+			if err != nil {
+				return
+			}
+		}
+		body, err := client.HouseItem(ctx, "content", key.ID, "", 0, 0, "")
+		var reply glass.AppContent
+		if err != nil || ctx.Err() != nil || json.Unmarshal(body, &reply) != nil || reply.ID != key.ID {
+			return
+		}
+		photo = key
+		photo.URL = reply.URL
+		if len(reply.Image) > 0 {
+			photo.Image = scaledImage(reply.Image, 704)
+		}
+	}()
 }
 
 // Publish an immutable replacement so the frame cache observes each cover.

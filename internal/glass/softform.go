@@ -345,7 +345,7 @@ func softLinks(m Model, ids []string) []softLink {
 		default:
 			// Music's frame omits daily data, while the live model still
 			// verifies that Weather is available when the dock is tapped.
-			if id == "weather" && m.KitchenMusic() && m.Day == nil {
+			if id == "weather" && (m.KitchenMusic() || m.KitchenContent()) && m.Day == nil {
 				list = append(list, softLink{id, "Weather", "", "soft/open/weather"})
 				continue
 			}
@@ -409,7 +409,7 @@ func (s *softScene) navigation(w, h int) {
 func (s *softScene) header(w int) {
 	m := s.m
 	_, count := m.Tools.Inbox.pending("")
-	voiceStop := !m.SoftformApp() && !m.KitchenMusic() && !m.KitchenHouse() && m.Phase != "" && m.Voice && !m.Muted && m.Known
+	voiceStop := !m.SoftformApp() && !m.KitchenMusic() && !m.KitchenHouse() && !m.KitchenContent() && m.Phase != "" && m.Voice && !m.Muted && m.Known
 	page := ""
 	if m.SoftformApp() {
 		page = m.Page
@@ -417,6 +417,8 @@ func (s *softScene) header(w int) {
 		page = "media"
 	} else if m.KitchenHouse() {
 		page = "house"
+	} else if m.KitchenContent() {
+		page = m.Page
 	}
 	key := struct {
 		count       int
@@ -437,7 +439,7 @@ func (s *softScene) header(w int) {
 		}
 		if page != "" {
 			softChip(v, rect(147, 23, 80, 54), "‹ Back", "Back", 19, false)
-			if page != "media" && page != "house" {
+			if page != "media" && page != "house" && !m.KitchenContent() {
 				label(v, 240, 49, choose(m.Portrait, 29, 32), w-598, true, false, softInk, page)
 			}
 		}

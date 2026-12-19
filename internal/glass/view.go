@@ -110,6 +110,7 @@ type View struct {
 	SoftAtlas               *image.RGBA
 	layered                 bool
 	viewport                *Viewport
+	contentSwipes           [2]string
 	motion                  orbMotion
 	shellDrive, circulation orbMotion
 	clockBase               *image.RGBA
@@ -126,6 +127,8 @@ type View struct {
 	zone             string
 	location         *time.Location
 }
+
+func (v *View) ContentSwipe(dy int) string { return v.contentSwipes[choose(dy < 0, 1, 0)] }
 
 func (v *View) hit(x, y, w, h int, a string) {
 	r := v.Rect.Intersect(image.Rect(x, y, x+w, y+h))

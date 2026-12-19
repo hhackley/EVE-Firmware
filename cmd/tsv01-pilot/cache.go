@@ -83,9 +83,15 @@ func keyFor(m glass.Model, w, h int, t time.Time) frameKey {
 				}
 			case "intercom":
 				m.HouseApps = glass.HouseApps{Reply: apps.Reply, Draft: apps.Draft, Shift: apps.Shift, Status: apps.Status, Busy: apps.Busy}
-			default:
-				m.HouseApps.Agenda, m.HouseApps.Lists, m.HouseApps.Reply = nil, nil, nil
-				m.HouseApps.Player = ""
+			case "recipes", "browser":
+				m.HouseApps = glass.HouseApps{Status: apps.Status, Busy: apps.Busy}
+				if m.Nav.Depth == 0 {
+					m.HouseApps.Inbox, m.HouseApps.Preview = apps.Inbox, apps.Preview
+				} else {
+					m.HouseApps.Detail, m.HouseApps.Art = apps.Detail, apps.Art
+					m.HouseApps.Scale, m.HouseApps.StepPage = apps.Scale, apps.StepPage
+				}
+				minute = 0
 			}
 			if m.Page != "litter" {
 				m.House = glass.Household{}

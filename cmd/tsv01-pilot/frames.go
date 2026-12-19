@@ -280,6 +280,9 @@ func resolveRelease(f *screen, pressed string, start, end image.Point, hit func(
 	}
 	delta := end.Sub(start)
 	if start.Y > 120 && delta.Y*delta.Y > delta.X*delta.X && (delta.Y > 70 || delta.Y < -70) {
+		if f.view.Soft && f.model.KitchenContent() {
+			return f.view.ContentSwipe(delta.Y)
+		}
 		return f.model.HouseSwipe(delta.Y)
 	}
 	if hit(end) == pressed {
@@ -405,6 +408,9 @@ func (p *page) accept(f *screen, action string) bool {
 		return true
 	}
 	if f.model.KitchenHouse() && p.model.SameHouseTarget(f.model, action) {
+		return true
+	}
+	if f.view.Soft && f.model.KitchenContent() && p.model.SameContentTarget(f.model, action) {
 		return true
 	}
 	k := keyFor(p.model, f.width, f.height, time.Now())

@@ -76,6 +76,10 @@ func (m Model) SoftformApp() bool {
 
 func (m Model) KitchenHouse() bool { return m.Prefs.Native && m.Page == "house" }
 
+func (m Model) KitchenContent() bool {
+	return m.Prefs.Native && (m.Page == "browser" || m.Page == "recipes")
+}
+
 func (m *Model) applicationAction(a string) (string, bool) {
 	if m.Line.busy() || m.Nav.Result != "" {
 		return m.intercomAction(a), true
@@ -97,7 +101,7 @@ func (m *Model) applicationAction(a string) (string, bool) {
 			return m.dailyAction(a), true
 		}
 	}
-	if m.Prefs.Native && (m.Page == "" || m.Page == "Apps" || m.SoftformApp() || m.KitchenMusic() || m.KitchenHouse()) {
+	if m.Prefs.Native && (m.Page == "" || m.Page == "Apps" || m.SoftformApp() || m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent()) {
 		if id, ok := strings.CutPrefix(a, "soft/open/"); ok {
 			for _, t := range m.tiles() {
 				if t.id == id && t.enabled {
@@ -107,7 +111,7 @@ func (m *Model) applicationAction(a string) (string, bool) {
 					if m.KitchenHouse() && id == "house" {
 						return m.houseAction("Overview"), true
 					}
-					if m.SoftformApp() || m.KitchenMusic() || m.KitchenHouse() {
+					if m.SoftformApp() || m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent() {
 						m.Nav, m.UI = Navigation{}, SettingsUI{}
 					}
 					m.Page = "Apps"
@@ -125,7 +129,7 @@ func (m *Model) applicationAction(a string) (string, bool) {
 			return "", true
 		}
 	}
-	if m.KitchenMusic() || m.KitchenHouse() {
+	if m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent() {
 		switch a {
 		case "Conversation", "System", "Microphone":
 			m.Page, m.Nav = a, Navigation{}
@@ -144,7 +148,7 @@ func (m *Model) applicationAction(a string) (string, bool) {
 			}
 			return m.prefAction(a), true
 		}
-		if a == "Settings" && (m.Page == "" || m.Page == "Apps" || m.Page == "System" || m.Page == "Conversation" || m.Page == "Enrollment" || m.Page == "Recovery" || m.Page == "Microphone" || m.KitchenMusic() || m.KitchenHouse()) {
+		if a == "Settings" && (m.Page == "" || m.Page == "Apps" || m.Page == "System" || m.Page == "Conversation" || m.Page == "Enrollment" || m.Page == "Recovery" || m.Page == "Microphone" || m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent()) {
 			m.SettingsReturn = m.Page
 			m.Page = "Settings"
 			m.Nav = Navigation{}

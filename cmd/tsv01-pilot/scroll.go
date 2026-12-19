@@ -65,6 +65,37 @@ func (p *page) hitAt(f *screen, pt image.Point) (string, image.Rectangle) {
 	return f.view.Tap(pt.X, pt.Y), f.view.ButtonBounds(pt)
 }
 
+type contentOffset struct {
+	pane glass.Navigation
+	y    int
+}
+
+// Preserve the parent's scroll on return from a recipe, an ingredient,
+// guided cooking or the removal sheet. Each new child starts at its top.
+func (p *page) contentViewportOffset(f *screen) int {
+	old := p.viewportScreen
+	if old == nil || old.model.Page != f.model.Page {
+		clear(p.contentOffsets[:])
+		return 0
+	}
+	prior, next := old.model.Nav, f.model.Nav
+	if prior.Sheet == "" {
+		p.contentOffsets[prior.Depth] = contentOffset{prior, p.viewport.offset}
+	}
+	if next.Sheet != "" {
+		return 0
+	}
+	prior.Sheet = ""
+	if next.Depth > prior.Depth || next.Depth == prior.Depth && prior != next {
+		clear(p.contentOffsets[next.Depth:])
+		return 0
+	}
+	if saved := p.contentOffsets[next.Depth]; saved.pane == next {
+		return saved.y
+	}
+	return 0
+}
+
 func (p *page) updateViewport(f *screen) {
 	if f == nil || f.view.Viewport() == nil {
 		p.viewport.setSource(nil)
@@ -83,11 +114,18 @@ func (p *page) updateViewport(f *screen) {
 		if !reset && f.model.KitchenHouse() {
 			reset = p.viewportScreen.model.Nav != f.model.Nav
 		}
-		p.viewport.setSource(f.view.Viewport())
-		p.viewport.offset = min(p.viewport.offset, p.viewport.source.MaxOffset)
-		if reset {
-			p.viewport.offset = 0
+		if !reset && f.model.KitchenContent() {
+			reset = p.viewportScreen.model.Nav != f.model.Nav
 		}
+		offset := p.viewport.offset
+		if reset {
+			offset = 0
+			if f.model.KitchenContent() {
+				offset = p.contentViewportOffset(f)
+			}
+		}
+		p.viewport.setSource(f.view.Viewport())
+		p.viewport.offset = min(offset, p.viewport.source.MaxOffset)
 		p.viewportScreen, p.viewportList = f, nil
 		return
 	}
@@ -129,6 +167,8 @@ func (p *page) canScrollViewport() bool {
 			return live.HouseAppRoute() == shown.HouseAppRoute() && live.HouseApps.Player == shown.HouseApps.Player
 		case "house":
 			return shown.Nav == live.Nav && !live.House.Restricted
+		case "browser", "recipes":
+			return shown.Nav == live.Nav && live.Nav.Sheet == ""
 		}
 		return false
 	}
@@ -161,7 +201,7 @@ func (p *page) moveViewport(w *gg.Window, delta int, touch time.Time) bool {
 
 func (p *page) coastViewport(w *gg.Window) {
 	motion := p.scrollGesture.motion
-	route := p.model.MusicLoad()
+	route, contentPane := p.model.MusicLoad(), p.model.Nav
 	page, category := p.model.Page, p.model.AppCategory
 	var tick func(int)
 	tick = func(speed int) {
@@ -171,6 +211,7 @@ func (p *page) coastViewport(w *gg.Window) {
 		time.AfterFunc(coastStep, func() {
 			w.QueueCommand(func(w *gg.Window) {
 				if p.scrollGesture.motion == motion && !p.model.Reduced && p.model.Page == page && p.model.AppCategory == category && p.model.MusicLoad() == route &&
+					(!p.model.KitchenContent() || p.model.Nav == contentPane) &&
 					p.moveViewport(w, speed, time.Time{}) {
 					tick(speed * 4 / 5)
 				}
