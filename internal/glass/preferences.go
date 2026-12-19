@@ -111,7 +111,8 @@ func (m Model) options() []Option {
 			}
 			return []Option{rangeRow("volume", "Master volume", p.Volume, 0, 100, 1, "%"), row("tone", "Test speaker", "Play a short tone"), row("", "Voice queue / finish", fallback(p.VoiceTiming, "No turn yet")),
 				row("", "Voice startup", fallback(p.VoiceStart, "No turn yet")),
-				row("", "Queued / free · packet gap", fallback(p.VoiceBuffer, "No turn yet"))}
+				row("", "Queued / free · packet gap", fallback(p.VoiceBuffer, "No turn yet")),
+				row("", "Speaker", "Available")}
 		case "Privacy":
 			sensitivity := rangeRow("wakeSensitivity", "Wake sensitivity", p.WakeSensitivity, 0, 2, 1, "")
 			sensitivity.Choices = "Low|Normal|High"
@@ -139,6 +140,7 @@ func (m Model) options() []Option {
 				row("Terminal", "Terminal information", "Firmware, clock and recovery"),
 				link(m.Admin.Enabled, "diagnostics", "Diagnostics summary", "Public terminal status"),
 				link(m.Admin.Enabled, "admin", "Administration guide", "Updates and recovery guidance"),
+				row("More preferences", "More preferences", "Additional settings availability"),
 			}
 		case "Accessibility":
 			return []Option{flagRow("motion", "Reduced motion", m.Reduced)}
@@ -506,7 +508,7 @@ func (m *Model) prefAction(a string) string {
 		u.Hint = ""
 		if m.Prefs.Native {
 			switch o.Key {
-			case "Appearance", "Terminal", "Assistant":
+			case "Appearance", "Terminal", "Assistant", "More preferences":
 				m.Nav.push(o.Key)
 				m.FinishSetting("")
 				return ""

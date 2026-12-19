@@ -160,3 +160,52 @@ func TestSoftformConversationLayers(t *testing.T) {
 		}
 	}
 }
+
+func TestSoftformSettingsRestoredControls(t *testing.T) {
+	for _, portrait := range []bool{false, true} {
+		m := glass.Model{Portrait: portrait, Admin: glass.Administration{Enabled: true}}
+		m.Prefs = glass.Preferences{Native: true, Enabled: true, Speaker: true, Board: true, Timeout: "2m"}
+		m.Apply("Settings")
+		m.Apply("category/Display")
+		m.Apply("pref/after")
+		paint := func() *glass.View { return glass.PilotDrawLayered(m, time.Time{}, nil, new(atomic.Bool), nil) }
+		for _, action := range []string{"Less", "More", "Cancel"} {
+			v := nativeViewport{source: paint().Viewport()}
+			x, y := 356, 228
+			if portrait {
+				x, y = 28, 272
+			}
+			points := map[string]image.Point{
+				"Less": image.Pt(x+56, y+216), "More": image.Pt(x+126, y+216), "Cancel": image.Pt(x+96, y+270),
+			}
+			hit, _ := v.hit(points[action])
+			if hit != action {
+				t.Fatalf("portrait=%t wanted idle editor action %s, got %q", portrait, action, hit)
+			}
+			m.Apply(hit)
+		}
+		if m.UI.Editing.Key != "" || m.Prefs.Timeout != "2m" {
+			t.Fatal("Cancel changed the configured timeout")
+		}
+		m.Apply("category/Device status")
+		source := paint().Viewport()
+		tile := glass.PilotViewportBand(source, 3)
+		hit, _ := tile.Hit(tile.Rect.Min.Add(image.Pt(40, 30)), source.Bounds, 0)
+		if hit != "pref/More preferences" {
+			t.Fatalf("additional settings destination missing: %q", hit)
+		}
+		m.Apply(hit)
+		if m.Nav.Stack[1] != "More preferences" || paint().Viewport().Bands != 1 {
+			t.Fatal("additional settings availability page missing")
+		}
+		m.Apply("Back")
+		if m.Nav.Depth != 1 || m.Nav.Stack[0] != "Device status" {
+			t.Fatal("Back did not restore Diagnostics")
+		}
+		m.Apply("category/Audio")
+		source = paint().Viewport()
+		if source.Bands != 6 || source.MaxOffset == 0 {
+			t.Fatal("Sound readouts must include scrollable speaker status")
+		}
+	}
+}

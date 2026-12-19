@@ -383,6 +383,9 @@ func preferenceDisplay(o Option, n int) string {
 	value := o.Display(n)
 	switch o.Key {
 	case "after":
+		if value == "Core" {
+			return value
+		}
 		if value == "never" {
 			return "Never"
 		}

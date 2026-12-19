@@ -32,6 +32,8 @@ func (s *softScene) settings(v *View) {
 	if route == "Appearance" {
 		category.label = "Rendering quality"
 		category.description = choose(m.Prefs.Locked, "Locked by the device PIN policy.", "Choose the motion cadence. Reduced motion takes precedence.")
+	} else if route == "More preferences" {
+		category.description = "Additional native settings availability"
 	}
 	editor := m.UI.Editing.Key != "" || m.UI.Loading || m.UI.Pending != ""
 	if !p {
@@ -284,6 +286,10 @@ func (s *softScene) settingsEditor(root *View, heading, body image.Rectangle) {
 			step := controls.Dx() / len(choices)
 			for i := range choices {
 				softChip(v, rect(x+i*step, y+103, step-6, 58), preferenceDisplay(o, i), "value/"+strconv.Itoa(i), 21, i == n)
+			}
+			if len(choices) > 6 {
+				softChip(v, rect(x, y+167, 60, 48), "−", choose(n > o.Min, "Less", ""), 25, false)
+				softChip(v, rect(x+70, y+167, 60, 48), "+", choose(n < o.Max, "More", ""), 25, false)
 			}
 		default:
 			v.softSlider(track, o, n)
