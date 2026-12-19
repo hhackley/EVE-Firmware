@@ -52,7 +52,7 @@ func (p *page) clearScrollPress() {
 
 func (p *page) resetScroll() {
 	p.scrollFromViewport = false
-	p.musicSlider = image.Rectangle{}
+	p.dragSlider = image.Rectangle{}
 	p.scrollGesture.begin(0, time.Time{})
 }
 
@@ -79,6 +79,9 @@ func (p *page) updateViewport(f *screen) {
 		if !reset && f.model.Page == "media" {
 			reset = p.viewportScreen.layeredMusic || p.viewportScreen.model.HouseAppRoute() != f.model.HouseAppRoute() ||
 				p.viewportScreen.model.HouseApps.Player != f.model.HouseApps.Player
+		}
+		if !reset && f.model.KitchenHouse() {
+			reset = p.viewportScreen.model.Nav != f.model.Nav
 		}
 		p.viewport.setSource(f.view.Viewport())
 		p.viewport.offset = min(p.viewport.offset, p.viewport.source.MaxOffset)
@@ -124,6 +127,8 @@ func (p *page) canScrollViewport() bool {
 			return sameSettingsPane(shown, live)
 		case "media":
 			return live.HouseAppRoute() == shown.HouseAppRoute() && live.HouseApps.Player == shown.HouseApps.Player
+		case "house":
+			return shown.Nav == live.Nav && !live.House.Restricted
 		}
 		return false
 	}

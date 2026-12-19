@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ygelfand/LANovo/internal/glass"
+	"github.com/ygelfand/LANovo/internal/house"
 )
 
 func TestSoftformLayers(t *testing.T) {
@@ -206,6 +207,91 @@ func TestSoftformSettingsRestoredControls(t *testing.T) {
 		source = paint().Viewport()
 		if source.Bands != 6 || source.MaxOffset == 0 {
 			t.Fatal("Sound readouts must include scrollable speaker status")
+		}
+	}
+}
+
+func TestSoftformHouseControlsAndCachedScroll(t *testing.T) {
+	for _, portrait := range []bool{false, true} {
+		m := glass.Model{Portrait: portrait}
+		m.Prefs.Native = true
+		lab := house.Fixture()
+		m.ObserveHouse(lab.Discover(), false)
+		m.Apply("house")
+		m.Apply("All devices")
+		paint := func() *glass.View { return glass.PilotDrawLayered(m, time.Now(), nil, new(atomic.Bool), nil) }
+		grid := paint()
+		if !grid.Soft || len(grid.Pix) != 0 || grid.Viewport().MaxOffset == 0 {
+			t.Fatal("expected a scrollable device list over cached chrome")
+		}
+		v := nativeViewport{source: grid.Viewport()}
+		first, end := v.source.VisibleBands(0)
+		sink := new(nativeSink)
+		sub := submission{Sink: sink}
+		for i := first; i < min(v.source.Bands, end+2); i++ {
+			v.ready = viewportBand{tile: glass.PilotViewportBand(v.source, i), index: i, key: v.source.BandKey(i)}
+			_, _, err := sub.composeViewport(&v, grid.Rect.Dx(), grid.Rect.Dy(), grid.Rect.Size(), nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := sink.uploaded
+		v.move(30, time.Time{})
+		_, _, err := sub.composeViewport(&v, grid.Rect.Dx(), grid.Rect.Dy(), grid.Rect.Size(), nil, nil)
+		if err != nil || sink.uploaded != before {
+			t.Fatal("cached household movement uploaded textures", err)
+		}
+		v.displayed = v.offset
+		pt := v.source.Bounds.Min.Add(image.Pt(110, 15))
+		if action, bounds := v.hit(pt); action != "device/light.desk" || !bounds.In(v.source.Bounds) {
+			t.Fatalf("clipped viewport hit %q at %v", action, bounds)
+		}
+		m.Apply("Lighting")
+		m.Apply("device/light.desk")
+		light := paint()
+		x, y := 440, 456
+		if portrait {
+			x, y = 72, 688
+		}
+		track := light.HouseSliderAt(image.Pt(x+20, y))
+		if track.Empty() {
+			t.Fatal("light has no brightness track")
+		}
+		action := light.SliderRelease(track.Min, image.Pt(track.Max.X-1, y))
+		if action != "set/1/100" {
+			t.Fatalf("brightness release = %q", action)
+		}
+		m.Apply(action)
+		if m.House.Result != house.Requested {
+			t.Fatal("brightness command bypassed its draft")
+		}
+		drafted := paint()
+		draftView := nativeViewport{source: drafted.Viewport()}
+		cx, cy := 1170, 316
+		if portrait {
+			cx, cy = 680, 499
+		}
+		if hit, _ := draftView.hit(image.Pt(cx, cy)); hit != "submit" {
+			t.Fatalf("confirm target = %q", hit)
+		}
+		m.Apply("submit")
+		m.Advance(lab)
+		d, _ := m.House.Catalog.Find("light.desk")
+		if m.House.Result != house.Accepted || d.Controls[house.Brightness].Current != 60 {
+			t.Fatal("acceptance was presented as a confirmed observation")
+		}
+		lab.Observe(m.House.Request)
+		m.ObserveHouse(lab.Discover(), false)
+		m.Advance(lab)
+		if m.House.Result != house.Confirmed {
+			t.Fatal("observed change did not confirm the action")
+		}
+		m.Apply("Overview")
+		m.Apply("Sensors")
+		m.Apply("device/binary_sensor.window")
+		sensor := paint()
+		if sensor.SliderRelease(track.Min, track.Min) != "" {
+			t.Fatal("sensor retained a control")
 		}
 	}
 }

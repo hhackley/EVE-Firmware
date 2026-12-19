@@ -20,7 +20,7 @@ func (p *page) acceptMusicControl(f *screen, action string) bool {
 	}
 
 	// Drafts, polling and cover updates cannot change these stationary targets.
-	if strings.HasPrefix(action, "key/") || action == "Shift" || action == "Erase" || action == "Send" || action == "Music dismiss" {
+	if strings.HasPrefix(action, "key/") || action == "Shift" || action == "Erase" || action == "Send" || action == "Music dismiss" || action == "Music clear" {
 		return shown.MusicKeyboard() && live.MusicKeyboard()
 	}
 	switch action {
@@ -49,7 +49,7 @@ func (p *page) acceptMusicControl(f *screen, action string) bool {
 
 // The drag indicator uses solid toolkit quads. The confirmed track remains
 // in the prepared screen, and the native command is sent once, on release.
-func musicSliderPreview(track image.Rectangle, x int, sx, sy float32) []gg.View {
+func sliderPreview(track image.Rectangle, x int, sx, sy float32, house bool) []gg.View {
 	x = max(track.Min.X, min(track.Max.X-1, x))
 	y := track.Min.Y + track.Dy()/2
 	bar := func(left, top, w, h, radius int, color gg.Color) gg.View {
@@ -61,8 +61,12 @@ func musicSliderPreview(track image.Rectangle, x int, sx, sy float32) []gg.View 
 		})
 	}
 	violet := gg.Color{R: 98, G: 70, B: 234, A: 255}
+	background := gg.Color{R: 223, G: 209, B: 250, A: 255}
+	if house {
+		background = gg.Color{R: 210, G: 233, B: 250, A: 255}
+	}
 	return []gg.View{
-		bar(track.Min.X-12, y-12, track.Dx()+24, 24, 0, gg.Color{R: 250, G: 245, B: 238, A: 255}),
+		bar(track.Min.X-12, y-12, track.Dx()+24, 24, 0, background),
 		bar(track.Min.X, y-4, track.Dx(), 8, 4, gg.Color{R: 218, G: 208, B: 229, A: 255}),
 		bar(track.Min.X, y-4, max(1, x-track.Min.X), 8, 4, violet),
 		bar(x-10, y-10, 20, 20, 10, violet),

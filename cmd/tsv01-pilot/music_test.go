@@ -543,6 +543,11 @@ func TestMusicKeyboardAndControlsSurviveUpdates(t *testing.T) {
 	if effect := m.Apply("Send"); effect != "" || m.MusicKeyboard() || m.HouseApps.MusicList != list {
 		t.Fatal("submitting the same search restarted it")
 	}
+	m.Apply("Music edit")
+	m.Apply("Music clear")
+	if m.HouseApps.Draft != "" || !m.MusicKeyboard() || m.HouseApps.MusicList != list {
+		t.Fatal("Clear did not reset the draft while retaining the last submitted results")
+	}
 	m.Apply("Music playing")
 	p := &updated.Players[0]
 	p.State, p.Title, p.Duration, p.Volume = "playing", "Fixture track", 200, 30

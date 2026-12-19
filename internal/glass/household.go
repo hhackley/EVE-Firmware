@@ -180,6 +180,28 @@ func deviceIcon(d house.Device) string {
 	}
 	return "box"
 }
+
+// Catalog refreshes can replace unrelated readings during a press. Preserve
+// navigation and a control on the same observed revision through that update.
+func (m Model) SameHouseTarget(old Model, action string) bool {
+	h, prior := m.House, old.House
+	if !m.KitchenHouse() || old.Portrait != m.Portrait || m.Nav != old.Nav ||
+		m.Line.busy() || m.Nav.Result != "" || m.alerting() ||
+		h.Restricted || h.Catalog == nil || prior.Catalog == nil ||
+		h.Catalog.Status != "Connected" || h.Catalog.Epoch != prior.Catalog.Epoch {
+		return false
+	}
+	id, device := strings.CutPrefix(m.Nav.route(), "device/")
+	if device && (strings.HasPrefix(action, "set/") || action == "submit" || action == "Cancel request") {
+		d, ok := h.Catalog.Find(id)
+		was, existed := prior.Catalog.Find(id)
+		return ok && existed && d == was && h.Command == prior.Command
+	}
+	// The route action still re-resolves the selected room, device or
+	// customization row against the current authorized catalog.
+	return h.Layout == prior.Layout
+}
+
 func (m *Model) houseAction(a string) string {
 	h := &m.House
 	if h.Restricted || h.Catalog == nil || h.Catalog.Status != "Connected" {
@@ -202,6 +224,12 @@ func (m *Model) houseAction(a string) string {
 	}
 	if id, ok := strings.CutPrefix(m.Nav.route(), "device/"); ok {
 		d, _ := h.Catalog.Find(id)
+		if nextID, switchDevice := strings.CutPrefix(a, "house-device/"); m.KitchenHouse() && switchDevice {
+			if next, allowed := h.Catalog.Find(nextID); allowed && next.Kind == d.Kind {
+				m.Nav.Stack[m.Nav.Depth-1] = "device/" + nextID
+			}
+			return ""
+		}
 		switch a {
 		case "submit":
 			if h.Result == house.Requested && h.Request.Epoch == h.Catalog.Epoch && d.Allows(h.Request) {
@@ -233,7 +261,7 @@ func (m *Model) houseAction(a string) string {
 		return ""
 	}
 	if m.Nav.Depth == 0 {
-		if id, ok := strings.CutPrefix(a, "area/"); ok && id != "" {
+		if id, ok := strings.CutPrefix(a, "area/"); ok && (id != "" || m.KitchenHouse()) {
 			for _, d := range h.Catalog.Devices[:h.Catalog.Count] {
 				if d.AreaID == id {
 					m.Nav.push(a)

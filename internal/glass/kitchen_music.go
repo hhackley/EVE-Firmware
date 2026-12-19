@@ -144,6 +144,10 @@ func (m *Model) musicAction(a string) (string, bool) {
 	}
 	if m.MusicSearch() {
 		switch a {
+		case "Music clear":
+			h.Draft = ""
+			h.MusicEditing = true
+			return "", true
 		case "Music edit":
 			if h.Draft == "" {
 				_, h.Draft, _ = strings.Cut(n.route(), "/")
@@ -832,6 +836,9 @@ func (l musicLayout) count() int {
 
 func (l musicLayout) limit(items int) int {
 	rows := (items + l.columns - 1) / l.columns
+	if l.columns > 1 {
+		return max(0, rows*l.row-l.list.Dy())
+	}
 	return max(0, (rows-l.count()/l.columns)*l.row)
 }
 
@@ -872,7 +879,7 @@ func (m Model) musicLayout() musicLayout {
 			l.list.Max.Y = choose(p, 552, 322)
 		}
 	case route == "Music library" || strings.HasPrefix(route, "Music folder/shelf://") && !strings.HasSuffix(route, "tracks"):
-		l.columns, l.row = choose(p, 2, 4), choose(p, 207, 188)
+		l.columns, l.row = choose(p, 2, 4), choose(p, 231, 204)
 	}
 	return l
 }

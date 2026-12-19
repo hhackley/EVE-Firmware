@@ -409,12 +409,14 @@ func (s *softScene) navigation(w, h int) {
 func (s *softScene) header(w int) {
 	m := s.m
 	_, count := m.Tools.Inbox.pending("")
-	voiceStop := !m.SoftformApp() && !m.KitchenMusic() && m.Phase != "" && m.Voice && !m.Muted && m.Known
+	voiceStop := !m.SoftformApp() && !m.KitchenMusic() && !m.KitchenHouse() && m.Phase != "" && m.Voice && !m.Muted && m.Known
 	page := ""
 	if m.SoftformApp() {
 		page = m.Page
 	} else if m.KitchenMusic() {
 		page = "media"
+	} else if m.KitchenHouse() {
+		page = "house"
 	}
 	key := struct {
 		count       int
@@ -435,7 +437,7 @@ func (s *softScene) header(w int) {
 		}
 		if page != "" {
 			softChip(v, rect(147, 23, 80, 54), "‹ Back", "Back", 19, false)
-			if page != "media" {
+			if page != "media" && page != "house" {
 				label(v, 240, 49, choose(m.Portrait, 29, 32), w-598, true, false, softInk, page)
 			}
 		}
@@ -454,4 +456,34 @@ func (s *softScene) header(w int) {
 			}
 		}
 	})
+}
+
+func softSolidCard(v *View, r image.Rectangle, tone int) {
+	x, y, w, h := r.Min.X, r.Min.Y, r.Dx(), r.Dy()
+	v.solidRounded(rect(x+3, y+4, w-3, h-4), 22, 0xc4b4cc)
+	v.solidRounded(rect(x, y, w-3, h-4), 22, 0x594467)
+	v.solidRounded(rect(x+2, y+2, w-7, h-8), 20, tone)
+}
+
+// Softform tiles use offset RGBA rectangles, where the legacy box painter
+// evaluates the rounded distance per pixel. Fill the large straight span
+// at once and calculate one inset for each pair of curved scanlines.
+func (v *View) solidRounded(r image.Rectangle, radius, tone int) {
+	d := min(radius, min(r.Dx(), r.Dy())/2)
+	if r.Empty() {
+		return
+	}
+	fill := image.NewUniform(softColor(tone))
+	middle := image.Rect(r.Min.X, r.Min.Y+d, r.Max.X, r.Max.Y-d)
+	draw.Draw(v.RGBA, middle, fill, image.Point{}, draw.Src)
+	for i := 0; i < d; i++ {
+		dy := float64(d-i) - .5
+		edge := float64(d) - math.Sqrt(float64(d*d)-dy*dy)
+		inset := int(math.Ceil(edge))
+		for _, y := range []int{r.Min.Y + i, r.Max.Y - 1 - i} {
+			draw.Draw(v.RGBA, rect(r.Min.X+inset, y, r.Dx()-2*inset, 1), fill, image.Point{}, draw.Src)
+			v.blend(r.Min.X+inset-1, y, col(tone), float64(inset)-edge)
+			v.blend(r.Max.X-inset, y, col(tone), float64(inset)-edge)
+		}
+	}
 }

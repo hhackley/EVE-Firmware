@@ -56,8 +56,8 @@ type page struct {
 	viewportList       *glass.AppReply
 	scrollGesture      scrollGesture
 	scrollFromViewport bool
-	musicSlider        image.Rectangle
-	musicSliderX       int
+	dragSlider         image.Rectangle
+	dragSliderX        int
 	wall               func() time.Time
 	model              glass.Model
 	lab                *house.Lab

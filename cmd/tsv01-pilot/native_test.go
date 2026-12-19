@@ -13,6 +13,7 @@ import (
 	gg "github.com/go-gui-org/go-gui/gui"
 	"github.com/ygelfand/LANovo/internal/glass"
 	"github.com/ygelfand/LANovo/internal/hardware/buttons"
+	"github.com/ygelfand/LANovo/internal/house"
 	"github.com/ygelfand/LANovo/internal/kitchen"
 	"github.com/ygelfand/LANovo/internal/terminal"
 	"github.com/ygelfand/libcountertop/pkg/display/appearance"
@@ -493,9 +494,9 @@ func TestMusicSeekPreviewsUntilRelease(t *testing.T) {
 	}
 	wait(func() bool { return p.navReady })
 	r.Touch(backend.Began, 1, 725, 337)
-	wait(func() bool { return p.holding && !p.musicSlider.Empty() })
+	wait(func() bool { return p.holding && !p.dragSlider.Empty() })
 	r.Touch(backend.Moved, 1, 950, 337)
-	wait(func() bool { return p.musicSliderX == 950 && p.model.MusicOutput().Position == 10 })
+	wait(func() bool { return p.dragSliderX == 950 && p.model.MusicOutput().Position == 10 })
 	select {
 	case <-seeks:
 		t.Fatal("drag sent a request before release")
@@ -510,5 +511,73 @@ func TestMusicSeekPreviewsUntilRelease(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("release did not send a seek")
 	}
-	wait(func() bool { return !p.holding && p.musicSlider.Empty() })
+	wait(func() bool { return !p.holding && p.dragSlider.Empty() })
+}
+
+func TestNativeSmartHomeSliderAndRotation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	previous := panel
+	n := projection()
+	panel = n
+	defer func() { panel = previous }()
+	p := &page{wall: time.Now}
+	p.model.Prefs.Native = true
+	p.model.FPS = n.settings.FPS
+	p.model.ObserveHouse(house.Fixture().Discover(), false)
+	p.model.Apply("house")
+	p.model.Apply("Lighting")
+	p.model.Apply("device/light.desk")
+	sh := shell.New()
+	sh.Push(p)
+	var settings schema.Screen
+	gg.SetTheme(appearance.Look("", "", "medium", settings.Font, settings.Custom))
+	w := gg.SimpleWindow("Smart Home", 1280, 800, sh, func(w *gg.Window) { w.SetView(home(sh, cancel)) })
+	sink := new(nativeSink)
+	renderer, err := newRenderer(&submission{Sink: sink, sh: sh}, w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- renderer.Run(ctx, w) }()
+	defer func() { cancel(); <-done; p.close() }()
+	wait := func(check func() bool) {
+		t.Helper()
+		for ctx.Err() == nil {
+			result := make(chan bool, 1)
+			w.QueueCommand(func(*gg.Window) { result <- check() })
+			select {
+			case ok := <-result:
+				if ok {
+					return
+				}
+			case <-ctx.Done():
+			}
+			time.Sleep(time.Millisecond)
+		}
+		t.Fatal("Smart Home touch or rotation timed out")
+	}
+	wait(func() bool { return p.navReady && p.viewport.next() < 0 })
+	renderer.Touch(backend.Began, 1, 620, 456)
+	wait(func() bool { return p.holding && !p.dragSlider.Empty() })
+	var bytes uint64
+	wait(func() bool { bytes = sink.uploaded; return true })
+	renderer.Touch(backend.Moved, 1, 1170, 456)
+	wait(func() bool { return p.dragSliderX == 1170 })
+	wait(func() bool {
+		if sink.uploaded != bytes || p.model.House.Result != "" {
+			t.Error("slider preview uploaded a texture or changed confirmed state")
+		}
+		return true
+	})
+	renderer.Touch(backend.Ended, 1, 1170, 456)
+	wait(func() bool { return p.navReady && p.model.House.Result == house.Requested && p.dragSlider.Empty() })
+	w.QueueCommand(func(w *gg.Window) {
+		renderer.SetRotation(1)
+		w.EventFn(&gg.Event{Type: gg.EventResized, WindowWidth: 800, WindowHeight: 1280})
+	})
+	wait(func() bool { return p.navReady && p.current.model.Portrait && sink.rotation == 1 })
+	if p.model.House.Result != house.Requested {
+		t.Fatal("rotation discarded the draft")
+	}
 }

@@ -13,7 +13,7 @@ import (
 	xd "golang.org/x/image/draw"
 )
 
-var primaryLayers [2][5]softLayerCache // orientation, then Home, Apps, Conversation, Settings or Music
+var primaryLayers [2][6]softLayerCache // orientation, then Home, Apps, Conversation, Settings, Music or Smart Home
 
 var softAtlas [2]*image.RGBA
 var launcherLoading [2]*ViewportTile
@@ -453,6 +453,8 @@ func (v *View) softPrimary(m Model, now time.Time) {
 		page = 3
 	case "media":
 		page = 4
+	case "house":
+		page = 5
 	}
 	scene := softScene{m: m, vp: vp, cache: &primaryLayers[choose(m.Portrait, 1, 0)][page]}
 	scene.header(w)
@@ -466,6 +468,8 @@ func (v *View) softPrimary(m Model, now time.Time) {
 		scene.settings(v)
 	case "media":
 		scene.music(v, now)
+	case "house":
+		scene.smartHome(v)
 	default:
 		scene.home(v, w, h, now)
 	}

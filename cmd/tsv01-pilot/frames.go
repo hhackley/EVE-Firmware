@@ -134,23 +134,27 @@ func (p *page) build(w *gg.Window) gg.View {
 	p.scheduleOrb(w, now)
 	if r := p.pressed; (p.action != "" || p.flash || !p.navReady) && !r.Empty() {
 		radius := float32(18)
+		highlight := gg.Color{R: 98, G: 70, B: 234, A: 38}
+		if f.model.MusicKeyboard() {
+			highlight.A = 83
+		}
 		if f.model.Page == "" || f.model.Page == "Apps" {
 			radius = min(36, float32(min(r.Dx(), r.Dy()))/2) * min(sx, sy)
 		}
 		content = append(content, gg.Column(gg.ContainerCfg{Float: true, FloatZIndex: 2, FloatOffsetX: float32(r.Min.X) * sx, FloatOffsetY: float32(r.Min.Y) * sy,
-			Sizing: gg.FixedFixed, Width: float32(r.Dx()) * sx, Height: float32(r.Dy()) * sy, Radius: gg.RadiusPx(radius), Color: gg.Color{R: 98, G: 70, B: 234, A: 38}}))
+			Sizing: gg.FixedFixed, Width: float32(r.Dx()) * sx, Height: float32(r.Dy()) * sy, Radius: gg.RadiusPx(radius), Color: highlight}))
 	}
-	if r := p.musicSlider; p.holding && !r.Empty() && f.model.KitchenMusic() {
-		content = append(content, musicSliderPreview(r, p.musicSliderX, sx, sy)...)
+	if r := p.dragSlider; p.holding && !r.Empty() && (f.model.KitchenMusic() || f.model.KitchenHouse()) {
+		content = append(content, sliderPreview(r, p.dragSliderX, sx, sy, f.model.KitchenHouse())...)
 	}
 	point := func(e gg.EventCtx, x, y float32) image.Point {
 		return image.Pt(int((x-e.Layout.Shape.X)/sx), int((y-e.Layout.Shape.Y)/sy))
 	}
 	drag := func(e gg.EventCtx, x, y float32) {
-		if p.holding && !p.musicSlider.Empty() {
+		if p.holding && !p.dragSlider.Empty() {
 			next := point(e, x, y).X
-			if next != p.musicSliderX {
-				p.musicSliderX = next
+			if next != p.dragSliderX {
+				p.dragSliderX = next
 				w.InvalidateLayout()
 			}
 			e.Consume()
@@ -187,7 +191,9 @@ func (p *page) build(w *gg.Window) gg.View {
 			pt := point(e, e.Event.MouseX, e.Event.MouseY)
 			p.origin = pt
 			if f.view.Soft && f.model.KitchenMusic() {
-				p.musicSlider, p.musicSliderX = v.MusicSliderAt(pt), pt.X
+				p.dragSlider, p.dragSliderX = v.MusicSliderAt(pt), pt.X
+			} else if f.view.Soft && f.model.KitchenHouse() {
+				p.dragSlider, p.dragSliderX = v.HouseSliderAt(pt), pt.X
 			}
 			p.scrollGesture.begin(pt.Y, p.lastInput)
 			p.scrollFromViewport = p.canScrollViewport() && pt.In(p.viewport.source.Bounds)
@@ -226,7 +232,7 @@ func (p *page) build(w *gg.Window) gg.View {
 			}
 			held := p.holding
 			p.holding = false
-			p.musicSlider = image.Rectangle{}
+			p.dragSlider = image.Rectangle{}
 			p.lastInput = time.Now()
 			action := p.action
 			p.action = ""
@@ -396,6 +402,9 @@ func (p *page) transitionStep() time.Duration {
 // navigation choice from the visible rail. Never replay a stale control.
 func (p *page) accept(f *screen, action string) bool {
 	if p.acceptMusicControl(f, action) {
+		return true
+	}
+	if f.model.KitchenHouse() && p.model.SameHouseTarget(f.model, action) {
 		return true
 	}
 	k := keyFor(p.model, f.width, f.height, time.Now())

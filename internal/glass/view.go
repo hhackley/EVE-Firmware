@@ -323,6 +323,15 @@ func (c canvas) icon(x, y, n int, kind string) {
 	}
 }
 
+func (v *View) HouseSliderAt(pt image.Point) image.Rectangle {
+	for i, track := range v.sliders[:v.sliderCount] {
+		if v.musicSliders[i] == "" && pt.In(track.Rectangle) {
+			return track.Rectangle
+		}
+	}
+	return image.Rectangle{}
+}
+
 func Render(m Model, now time.Time) *View {
 	return new(View).Draw(m, now)
 }
