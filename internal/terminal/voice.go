@@ -20,10 +20,11 @@ type ClockAction struct {
 }
 
 type VoiceAction struct {
-	Ack    string
-	Clock  *ClockAction
-	Timer  int
-	Camera string
+	Ack     string
+	Clock   *ClockAction
+	Timer   int
+	Camera  string
+	Display string
 }
 
 // Voice exchanges one bounded PCM utterance over the enrolled pinned transport.
@@ -58,7 +59,7 @@ func (c *Client) Voice(ctx context.Context, session, notice, clocks string, audi
 	}
 	return consumeSpeech(res.Body, play, func(cmd VoiceAction) error {
 		err := action(cmd)
-		if (cmd.Clock == nil && cmd.Camera == "") || cmd.Ack == "" || ctx.Err() != nil {
+		if (cmd.Clock == nil && cmd.Camera == "" && cmd.Display == "") || cmd.Ack == "" || ctx.Err() != nil {
 			return err
 		}
 		status := "saved"
@@ -106,7 +107,7 @@ func consumeSpeech(r io.Reader, play func([]byte, int) error, action func(VoiceA
 		}
 		if packet.Clock != nil {
 			changes++
-			if changes > 6 || audio || acted || packet.Done || packet.Camera != "" || packet.Timer != 0 || len(packet.Audio) > 0 {
+			if changes > 6 || audio || acted || packet.Done || packet.Camera != "" || packet.Display != "" || packet.Timer != 0 || len(packet.Audio) > 0 {
 				return 0, Invalid
 			}
 			if err := action(packet.VoiceAction); err != nil {
@@ -114,7 +115,10 @@ func consumeSpeech(r io.Reader, play func([]byte, int) error, action func(VoiceA
 			}
 			continue
 		}
-		if packet.Timer != 0 || packet.Camera != "" {
+		if packet.Timer != 0 || packet.Camera != "" || packet.Display != "" {
+			if packet.Display != "" && (packet.Timer != 0 || packet.Camera != "" || len(packet.Display) > 32) {
+				return 0, Invalid
+			}
 			if audio || acted || packet.Done || len(packet.Audio) > 0 || packet.Timer < 0 || packet.Timer > 86400 || packet.Timer > 0 && packet.Camera != "" {
 				return 0, Invalid
 			}

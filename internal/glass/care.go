@@ -3,6 +3,7 @@ package glass
 import (
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/ygelfand/LANovo/internal/house"
 )
@@ -16,6 +17,9 @@ func (m *Model) careAction(d house.LitterObservation, a string) string {
 					m.Nav.Offset = i
 				}
 			}
+		}
+		if pet := m.PetProfile(); pet.Reference && a == "Pet photo" {
+			return "app/pet-photo/" + pet.ID
 		}
 		return ""
 	}
@@ -40,6 +44,16 @@ func (m *Model) careAction(d house.LitterObservation, a string) string {
 	}
 	h.Message = ""
 	return ""
+}
+
+func (m Model) PetProfile() house.Pet {
+	if m.Page == "litter" && m.Nav.route() == "Profiles" && m.House.Catalog != nil && m.House.Catalog.Pets != nil {
+		rows := m.House.Catalog.Pets.Rows
+		if len(rows) > 0 {
+			return rows[min(m.Nav.Offset, len(rows)-1)]
+		}
+	}
+	return house.Pet{}
 }
 
 func (v *View) carePanel(m Model, d house.LitterObservation) {
@@ -67,7 +81,21 @@ func (v *View) carePanel(m Model, d house.LitterObservation) {
 			v.cameraKey(w-340, 30, 144, "More pets", "pet/"+list.Rows[next].ID, false)
 		}
 		v.mark(88, 274, "cat", litterInk)
-		v.aligned(126, 274, 29, ink, w-190, true, pet.Name+"   /   Last 7 days", true)
+		v.aligned(126, 253, 29, ink, w-338, true, pet.Name+"   /   "+fallback(pet.Breed, "Last 7 days"), true)
+		last := "No timestamped camera sighting"
+		if stamp, err := time.Parse(time.RFC3339, pet.LastSeen); err == nil {
+			last = "Last observed " + stamp.Format("Jan 2 15:04") + " / " + pet.LastRoom
+		}
+		v.aligned(126, 283, 18, secondary, w-340, false, last, true)
+		v.aligned(126, 305, 16, secondary, w-340, false, pet.Observation, true)
+		if pet.Reference {
+			if m.HouseApps.Art != nil && m.HouseApps.Photo == pet.ID {
+				v.cover(w-187, 216, 88, m.HouseApps.Art)
+				v.aligned(w-192, 310, 15, secondary, 135, false, "Reference photo", true)
+			} else {
+				v.cameraKey(w-214, 226, 158, "Reference photo", "Pet photo", false)
+			}
+		}
 		for i := range 2 {
 			x, y, width := 60+i*(w-100)/2, 320, (w-140)/2
 			if p {

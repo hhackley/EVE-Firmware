@@ -56,7 +56,18 @@ func (m *Model) litterAction(action string) string {
 	count, _ := m.House.Catalog.LitterCount()
 	h := &m.House
 	if m.Prefs.Native && !h.Restricted {
-		if m.Nav.route() == "Profiles" || m.Nav.route() == "Controls" {
+		if action == "Profiles" && h.Catalog != nil && h.Catalog.Pets != nil {
+			m.Nav.push(action)
+			return ""
+		}
+		if m.Nav.route() == "Profiles" {
+			if action == "Back" {
+				m.Nav.pop()
+				return ""
+			}
+			return m.careAction(house.LitterObservation{}, action)
+		}
+		if m.Nav.route() == "Controls" {
 			if action == "Back" {
 				m.Nav.pop()
 				h.Message = ""
@@ -165,6 +176,13 @@ func (v *View) litterApp(m Model) {
 	v.cameraKey(w-98, 30, 62, "Apps", "Apps", false)
 	v.aligned(154, 52, choose(m.Portrait, 25, 34), ink, choose(m.Portrait, 166, w-650), true, "Litter-Robot", true)
 	v.aligned(161, 87, 18, litterInk, w-350, false, choose(c.LitterSynthetic(), "Synthetic appliance data", "Appliance status"), true)
+	if m.Prefs.Native && c != nil && c.Pets != nil && !m.House.Restricted {
+		if m.Nav.route() == "Profiles" {
+			v.carePanel(m, d)
+			return
+		}
+		v.cameraKey(w-458, 30, 128, "Pet profiles", "Profiles", false)
+	}
 	if d.ID == "" {
 		r := litterCollection(m.Portrait)
 		if status == "" {
@@ -187,9 +205,6 @@ func (v *View) litterApp(m Model) {
 		return
 	}
 	if m.Prefs.Native {
-		if c.Pets != nil {
-			v.cameraKey(w-458, 30, 128, "Pet profiles", "Profiles", false)
-		}
 		v.cameraKey(w-322, 30, 135, "Settings", "Controls", true)
 	}
 	v.litterHero(l.hero, d)

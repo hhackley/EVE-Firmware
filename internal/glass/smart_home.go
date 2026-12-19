@@ -102,22 +102,28 @@ func (v *View) smartHome(m Model) {
 		return
 	}
 	title, list := m.cards()
+	if m.Prefs.Native && len(list) > 8 {
+		v.aligned(l.x+l.w-190, l.y+41, 16, secondary, 169, false, "Swipe to scroll", true)
+	}
 	v.aligned(l.x+30, l.y+41, 30, ink, l.w-60, true, title, true)
 	if len(list) == 0 {
 		v.text(l.x+l.w/2, l.y+193, 23, secondary, l.w-64, false, "No matching shared devices")
 	}
 	start := min(m.Nav.Offset, len(list))
 	end := min(start+9, len(list))
+	if m.Prefs.Native {
+		end = min(start+8, len(list))
+	}
 	cols := choose(l.portrait, 1, 2)
 	span := (l.w - 60) / cols
 	for i, item := range list[start:end] {
 		x, y := l.x+30+(i%cols)*span, l.y+82+(i/cols)*choose(l.portrait, 86, 81)
 		v.houseRow(x, y, span-10, item)
 	}
-	if start > 0 {
+	if start > 0 && !m.Prefs.Native {
 		v.houseKey(l.x+30, h-68, 134, "Previous", "Previous", false)
 	}
-	if end < len(list) {
+	if end < len(list) && !m.Prefs.Native {
 		v.houseKey(l.x+178, h-68, 134, "Next", "Next", false)
 	}
 }

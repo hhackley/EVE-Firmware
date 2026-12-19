@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -29,6 +31,7 @@ var version = "development"
 func init() { panel = &nativePanel{} }
 
 type nativePanel struct {
+	apps      kitchenApps
 	announced map[string]time.Time
 	commands  chan localCommand
 	clocks    []countdown
@@ -239,14 +242,25 @@ func (n *nativePanel) apply(p *page, action string) {
 		n.talk()
 		return
 	}
+	before := m.Page
 	effect := m.Apply(action)
+	if before != m.Page {
+		n.apps.open(n.home.ctx, m)
+	}
+	if strings.HasPrefix(effect, "app/") {
+		if effect == "app/media" {
+			n.apps.artKey = ""
+		}
+		n.apps.request(n.home.ctx, m, effect)
+		return
+	}
 	if effect == "" && (m.Page == "timers" || m.Page == "clock" || m.Page == "weather" || m.Page == "alarms") {
 		n.refresh(p, time.Now())
 	}
 	if m.House.Result == house.Pending && n.home.result == nil {
 		m.Advance(&n.home)
 	}
-	if m.Page != "" && m.Page != "Conversation" && m.Page != "cameras" {
+	if m.Page != "" && m.Page != "Conversation" && m.Page != "cameras" && !m.CookingRecipe() {
 		n.chat.stop()
 	}
 	switch effect {
@@ -284,6 +298,19 @@ func (n *nativePanel) apply(p *page, action string) {
 			m.Tools.Hint = "Could not save time format"
 		}
 		n.refresh(p, time.Now())
+		return
+	case "Recipe timer":
+		before := slices.Clone(n.clocks)
+		if n.saving || !n.addTimer(time.Now(), 300, "Cooking") {
+			m.HouseApps.Status = "Timer unavailable"
+		} else if !n.commitClock(before, nil, nil) {
+			n.clocks = before
+			m.HouseApps.Status = "Could not save the timer"
+		} else if n.saving {
+			m.HouseApps.Status = "Saving 5 minute timer..."
+		} else {
+			m.HouseApps.Status = "5 minute timer started"
+		}
 		return
 	case "Talk":
 		n.talk()
@@ -434,7 +461,7 @@ func (n *nativePanel) refresh(p *page, now time.Time) bool {
 	m.Connect(n.sound.Load() && s.Core == terminal.Connected && n.home.view.Status == "Connected", !known || switchMuted || s.Blocked || !pref.AllowMic, known)
 	voiceAllowed := m.Voice && !m.Muted
 	if n.home.ctx != nil && n.wakeTick(now, m.Day == nil || !m.Day.TimerRinging && !m.Day.AlarmRinging, voiceAllowed) {
-		if m.Page != "" && m.Page != "Conversation" && m.Page != "cameras" {
+		if m.Page != "" && m.Page != "Conversation" && m.Page != "cameras" && !m.CookingRecipe() {
 			m.Apply("Conversation")
 		}
 	}
@@ -494,6 +521,7 @@ func (n *nativePanel) refresh(p *page, now time.Time) bool {
 		m.Prefs.VoiceTiming, m.Prefs.VoiceStart, m.Prefs.VoiceBuffer = t.turn, t.startup, t.buffer
 	}
 	n.home.update(m, now.In(n.location), s.Core == terminal.Connected, !n.asleep.Load())
+	n.apps.update(n.home.ctx, m, now, s.Core == terminal.Connected)
 	day := glass.Daily{ClockValid: s.Clock && s.Zone != "", Zone: s.Zone, Hours24: pref.Hours24, Weather: glass.Conditions{State: "Disconnected"}}
 	if n.home.view.Status == "Connected" {
 		day.Weather = n.home.view.Weather

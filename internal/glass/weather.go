@@ -225,7 +225,7 @@ func (v *View) weatherMetrics(r image.Rectangle, a Conditions) {
 		v.cardGlass(rect(cx-step/2+6, top, step-12, height), 25)
 		v.metricMark(cx-choose(w > 600, 62, 53), top+height/2, i)
 		v.weatherText(cx+20, top+height/2-21, 19, mutedInk, step-67, false, item[0])
-		if i == 0 {
+		if i == 0 && item[1] != "" {
 			v.temperature(cx+20, top+height/2+17, 33, step-70, homeInk, item[1], false)
 		} else {
 			v.weatherText(cx+20, top+height/2+17, 29, homeInk, step-68, false, fallback(item[1], "--"))

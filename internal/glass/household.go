@@ -134,7 +134,7 @@ func (m Model) cards() (string, []homeCard) {
 	}
 	areas := map[string]int{}
 	for _, d := range c.Devices[:c.Count] {
-		if d.AreaID != "" {
+		if d.AreaID != "" || m.Prefs.Native {
 			areas[d.AreaID]++
 		}
 	}
@@ -149,7 +149,7 @@ func (m Model) cards() (string, []homeCard) {
 		d := c.Devices[i]
 		if r == "Rooms" {
 			if areas[d.AreaID] > 0 {
-				add(d.Area, fmt.Sprintf("%d devices", areas[d.AreaID]), "area/"+d.AreaID, "room")
+				add(fallback(d.Area, "Unassigned"), fmt.Sprintf("%d devices", areas[d.AreaID]), "area/"+d.AreaID, "room")
 				delete(areas, d.AreaID)
 			}
 			continue
@@ -162,7 +162,7 @@ func (m Model) cards() (string, []homeCard) {
 	if id, ok := strings.CutPrefix(r, "area/"); ok {
 		for _, d := range c.Devices[:c.Count] {
 			if d.AreaID == id {
-				return d.Area, list
+				return fallback(d.Area, "Unassigned"), list
 			}
 		}
 		return "Access unavailable", nil
@@ -257,6 +257,9 @@ func (m *Model) houseAction(a string) string {
 	switch a {
 	case "Back":
 		m.Nav.pop()
+	case "Scroll up", "Scroll down":
+		delta := choose(a == "Scroll up", -2, 2)
+		m.Nav.Offset = min(max(0, len(list)-8), max(0, m.Nav.Offset+delta))
 	case "Next":
 		if m.Nav.Offset+9 < len(list) {
 			m.Nav.Offset += 9

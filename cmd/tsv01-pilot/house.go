@@ -29,6 +29,7 @@ type observation struct {
 	Robots                  []house.LitterObservation
 	Pets                    []house.Pet
 	Cameras                 []cameraRow
+	Content                 []glass.AppContent
 }
 
 type household struct {
@@ -41,6 +42,7 @@ type household struct {
 	cameraSource *snapshots
 	deadline     time.Time
 	view         observation
+	seenContent  map[string]int64
 	video        *snapshots
 }
 
@@ -144,6 +146,26 @@ func (h *household) update(m *glass.Model, now time.Time, connected, awake bool)
 	}
 	v := h.view
 	if changed {
+		if !connected || v.Version == "" {
+			m.HouseApps.Inbox = nil
+		} else {
+			m.HouseApps.Inbox = &h.view.Content
+			if h.seenContent == nil {
+				h.seenContent = make(map[string]int64)
+			}
+			for id, at := range h.seenContent {
+				if now.Unix()-at > 7*86400 {
+					delete(h.seenContent, id)
+				}
+			}
+			for i := len(v.Content) - 1; i >= 0; i-- {
+				item := v.Content[i]
+				if (item.Status == "Announcement" || item.Status == "Device notification") && h.seenContent[item.ID] == 0 && now.Unix()-item.At <= 7*86400 {
+					h.seenContent[item.ID] = item.At
+					m.ObserveAppNotice(time.Unix(item.At, 0).In(now.Location()), item)
+				}
+			}
+		}
 		catalog := &house.Catalog{Title: "Household", Status: v.Status, Epoch: 1}
 		if len(v.Pets) > 0 {
 			catalog.Pets = &house.PetList{Rows: v.Pets}

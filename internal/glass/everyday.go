@@ -9,7 +9,9 @@ import (
 	"github.com/ygelfand/libcountertop/pkg/homeassistant/calendar"
 )
 
-func everydayPage(page string) bool { return page == "calendar" || page == "recipes" }
+func everydayPage(page string) bool {
+	return page == "calendar" || page == "recipes" || page == "browser"
+}
 
 // Only the renderer preview command installs this immutable snapshot. The
 // terminal sampler has no calendar or recipe projection.
@@ -81,6 +83,9 @@ func everydayIndex(action, prefix string, start, end int) (int, bool) {
 }
 
 func (m *Model) everydayAction(action string) string {
+	if m.Prefs.Native {
+		return m.houseAppAction(action)
+	}
 	n, r := &m.Nav, m.everyday
 	if action == "Back" {
 		n.pop()

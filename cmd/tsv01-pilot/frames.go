@@ -170,7 +170,7 @@ func (p *page) build(w *gg.Window) gg.View {
 			p.action = ""
 			same := v.Tap(pt.X, pt.Y) == action
 			if delta := pt.Sub(p.origin); held && p.origin.Y > 120 && delta.Y*delta.Y > delta.X*delta.X && (delta.Y > 70 || delta.Y < -70) {
-				action = f.model.DailySwipe(delta.Y)
+				action = f.model.HouseSwipe(delta.Y)
 				same = true
 			}
 			if held && action != "" && !p.returning.Load() && f == p.current && same && p.accept(f, action) {

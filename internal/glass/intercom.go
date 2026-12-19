@@ -50,6 +50,10 @@ func (v *View) wave(x, y, n int) {
 	}
 }
 func (v *View) intercom(m Model) {
+	if m.Prefs.Native && !m.Line.Enabled {
+		v.houseApp(m, "Intercom")
+		return
+	}
 	w, h := v.Rect.Dx(), v.Rect.Dy()
 	c := w / 2
 	left := max(44, c-478)

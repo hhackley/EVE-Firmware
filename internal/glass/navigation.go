@@ -45,6 +45,7 @@ type application struct {
 }
 
 var applications = []application{
+	{"browser", "Reader", func(m Model) bool { return m.Prefs.Native }, (*View).everydayApp, (*Model).everydayAction},
 	{"litter", "Litter-Robot", alwaysAvailable, (*View).litterApp, (*Model).litterAction},
 	{"calendar", "Agenda", alwaysAvailable, (*View).everydayApp, (*Model).everydayAction},
 	{"recipes", "Recipes", alwaysAvailable, (*View).everydayApp, (*Model).everydayAction},
@@ -53,9 +54,9 @@ var applications = []application{
 	{"admin", "Administration", adminEnabled, (*View).household, (*Model).adminAction},
 	{"cameras", "Cameras", func(m Model) bool { return m.Viewer.Enabled }, (*View).household, (*Model).cameraAction},
 	{"house", "Smart home", func(m Model) bool { return m.Prefs.Native || houseEnabled(m) }, (*View).household, (*Model).houseAction},
-	{"media", "Music", func(m Model) bool { return m.Media.Enabled }, (*View).media, (*Model).mediaAction},
+	{"media", "Music", func(m Model) bool { return m.Prefs.Native || m.Media.Enabled }, (*View).media, (*Model).mediaAction},
 
-	{"intercom", "Intercom", func(m Model) bool { return m.Line.Enabled }, (*View).intercom, (*Model).intercomAction},
+	{"intercom", "Intercom", func(m Model) bool { return m.Prefs.Native || m.Line.Enabled }, (*View).intercom, (*Model).intercomAction},
 	{"weather", "Weather", dayEnabled, (*View).daily, (*Model).dailyAction},
 	{"clock", "Clock", dayEnabled, (*View).daily, (*Model).dailyAction},
 	{"timers", "Timers", dayEnabled, (*View).daily, (*Model).dailyAction},
@@ -206,6 +207,9 @@ func (m *Model) Observe(l Line) {
 	m.Line = l
 }
 func (m *Model) intercomAction(a string) string {
+	if m.Prefs.Native && !m.Line.Enabled {
+		return m.houseAppAction(a)
+	}
 	n := &m.Nav
 	if n.Result != "" {
 		if a == "Done" {
@@ -328,7 +332,7 @@ func (m Model) tiles() []tile {
 			if a.id == "house" || a.id == "cameras" || a.id == "everyday" {
 				status = choose(m.Prefs.Native, "Home Assistant", "Simulation")
 			}
-			if everydayPage(a.id) && m.everyday == nil {
+			if everydayPage(a.id) && m.everyday == nil && !m.Prefs.Native {
 				status = "Unavailable"
 			}
 			if a.id == "weather" {

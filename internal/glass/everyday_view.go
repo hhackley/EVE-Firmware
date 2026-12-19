@@ -9,7 +9,11 @@ func (v *View) everydayApp(m Model) {
 	w, h := v.Rect.Dx(), v.Rect.Dy()
 	agenda := m.Page == "calendar"
 	field := choose(agenda, dawn, dusk)
-	title := choose(agenda, "Agenda", "Recipes")
+	title := choose(agenda, "Agenda", choose(m.Page == "browser", "Reader", "Recipes"))
+	if m.Prefs.Native {
+		v.houseApp(m, title)
+		return
+	}
 	layers.Lock()
 	copy(v.Pix, layers.load(layerKey{layout: everydayShell, field: field, portrait: m.Portrait}).Pix)
 	layers.Unlock()

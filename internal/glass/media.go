@@ -78,6 +78,9 @@ func (b Playback) Allows(a string) bool {
 	return strings.HasPrefix(a, "Track ") && e == nil && i >= 0 && i < b.Count && b.Selectable[i]
 }
 func (m *Model) mediaAction(a string) string {
+	if m.Prefs.Native && !m.Media.Enabled {
+		return m.houseAppAction(a)
+	}
 	n := &m.Nav
 	switch a {
 	case "Back":
@@ -98,6 +101,10 @@ func (m *Model) mediaAction(a string) string {
 	return ""
 }
 func (v *View) media(m Model) {
+	if m.Prefs.Native && !m.Media.Enabled {
+		v.houseApp(m, "Music")
+		return
+	}
 	b := m.Media
 	c := v.Rect.Dx() / 2
 	x := c - 342

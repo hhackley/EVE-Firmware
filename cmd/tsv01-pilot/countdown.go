@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ygelfand/LANovo/internal/glass"
@@ -113,6 +114,13 @@ func (n *nativePanel) tickClocks(now time.Time, d *glass.Daily, m *glass.Model) 
 					if accepted && !n.commitClock(before, slices.Clone(n.seen), q.ack) {
 						n.clocks = n.clocks[:len(n.clocks)-1]
 						accepted = false
+					}
+				} else if q.cmd.Display != "" {
+					if m.ApplyDisplayVoice(q.cmd.Display) {
+						accepted = true
+						if !strings.HasPrefix(q.cmd.Display, "recipe-") {
+							n.apps.open(n.home.ctx, m)
+						}
 					}
 				} else if n.home.video != nil && (m.Page == "" || m.Page == "Conversation" || m.Page == "cameras") {
 					for i, c := range n.home.video.rows {
@@ -244,6 +252,12 @@ func (n *nativePanel) commitClock(before []countdown, seen []string, ack chan er
 					n.snapshot()
 					if m.Tools.Hint == "Saving clock changes" {
 						m.Tools.Hint = ""
+					}
+				}
+				if m.CookingRecipe() && m.HouseApps.Status == "Saving 5 minute timer..." {
+					m.HouseApps.Status = "5 minute timer started"
+					if err != nil {
+						m.HouseApps.Status = "Timer storage could not be confirmed"
 					}
 				}
 				if ack != nil {

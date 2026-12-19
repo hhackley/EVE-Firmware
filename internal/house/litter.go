@@ -115,8 +115,10 @@ func LitterFixture() *Lab {
 
 type PetDay struct{ Date, Weight, Visits string }
 type Pet struct {
-	ID, Name, Weight, Unit, Visits string
-	History                        []PetDay
+	ID, Name, Weight, Unit, Visits         string
+	Breed, LastSeen, LastRoom, Observation string
+	Reference                              bool
+	History                                []PetDay
 }
 type PetList struct{ Rows []Pet }
 type Setting struct {

@@ -1,0 +1,727 @@
+package glass
+
+import (
+	"image"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"golang.org/x/image/draw"
+)
+
+type AppSource struct {
+	ID, Name, Area string
+	Offline        bool
+}
+
+type AgendaEvent struct{ Start, End, Name, Location, Description string }
+type AgendaCalendar struct {
+	AppSource
+	Events []AgendaEvent
+	More   bool
+}
+type TaskItem struct {
+	Name, UID string
+	Done      bool
+}
+type AppContent struct {
+	ID, Name, Status, Description, Yield, URL string
+	At                                        int64
+	Saved                                     bool
+	Ingredients, Steps, Paragraphs            []string
+	Image                                     []byte
+}
+
+type AppPlayer struct {
+	AppSource
+	State, Title, Album, Artist, At string
+	Volume, Position, Duration      int
+	Artwork                         bool
+	Controls                        []string
+}
+
+type AppReply struct {
+	Now       string
+	Calendars []AgendaCalendar
+	Lists     []AppSource
+	List      AppSource
+	Items     []TaskItem
+	Controls  []string
+	Terminals []AppSource
+	Players   []AppPlayer
+	More      bool
+	Accepted  bool
+	AppContent
+}
+
+type HouseApps struct {
+	Reply, Detail, Agenda, Lists *AppReply
+	Inbox                        *[]AppContent
+	Art                          *image.RGBA
+	Status, Draft, Player, Photo string
+	Scale                        int
+	StepPage                     int
+	Shift, Busy                  bool
+}
+
+func (m Model) HouseSwipe(dy int) string {
+	switch m.Page {
+	case "house":
+		if m.Prefs.Native && m.House.Catalog != nil && m.Nav.route() != "" && !strings.HasPrefix(m.Nav.route(), "device/") {
+			return choose(dy < 0, "Scroll down", "Scroll up")
+		}
+	case "calendar", "recipes", "browser", "intercom", "media":
+		if m.Prefs.Native {
+			return choose(dy < 0, "More", "Earlier")
+		}
+	}
+	return m.DailySwipe(dy)
+}
+
+func (m Model) HouseAppRoute() string { return m.Nav.route() }
+
+func (m *Model) PopHouseApp() { m.Nav.pop() }
+
+func (m Model) CookingRecipe() bool {
+	return (m.Page == "recipes" || m.Page == "browser") && m.Nav.route() == "Cooking" && m.HouseApps.Detail != nil
+}
+
+func (m *Model) ApplyDisplayVoice(action string) bool {
+	switch action {
+	case "recipe-next", "recipe-previous":
+		if !m.CookingRecipe() {
+			return false
+		}
+		before := m.Nav.Offset
+		m.houseAppAction(choose(action == "recipe-next", "Next step", "Previous step"))
+		return before != m.Nav.Offset
+	case "calendar", "recipes", "browser", "media", "house", "weather", "clock", "timers", "litter", "Notifications", "intercom":
+		if m.alerting() || m.Line.busy() {
+			return false
+		}
+		m.OpenHouseApp(action)
+		return true
+	}
+	return false
+}
+
+func (m *Model) OpenHouseApp(app string) {
+	if m.Page == "cameras" {
+		m.StopVideo()
+		m.Viewer.Selected = 0
+	}
+	if dailyPage(app) {
+		m.showDay(app)
+	} else {
+		m.Page, m.Nav = app, Navigation{}
+	}
+	m.HouseApps.Status, m.HouseApps.Draft = "", ""
+	if app == "recipes" {
+		m.HouseApps.Scale = 2
+	}
+}
+
+func (m *Model) houseAppAction(a string) string {
+	h, n := &m.HouseApps, &m.Nav
+	switch a {
+	case "Back":
+		n.pop()
+		h.Draft, h.Status = "", ""
+		return ""
+	}
+	if h.Busy {
+		return ""
+	}
+	switch a {
+	case "Upcoming", "Tasks", "New item", "Announcement", "Destinations":
+		n.push(a)
+		h.Draft, h.Status = "", ""
+		if a == "Tasks" {
+			return "app/tasks"
+		}
+		return ""
+	case "Calendars":
+		n = &m.Nav
+		*n = Navigation{}
+		return "app/agenda"
+	case "Today":
+		n.pop()
+		return ""
+	case "Reload":
+		return map[string]string{"calendar": "app/agenda", "intercom": "app/directory", "media": "app/media"}[m.Page]
+	case "Scale less":
+		h.Scale = max(1, h.Scale-1)
+		return ""
+	case "Scale more":
+		h.Scale = min(12, h.Scale+1)
+		return ""
+	case "Cooking":
+		if h.Detail != nil && len(h.Detail.Steps) > 0 {
+			n.push(a)
+			h.StepPage = 0
+		}
+		return ""
+	case "Next step", "Previous step":
+		if n.route() == "Cooking" && h.Detail != nil && len(h.Detail.Steps) > 0 {
+			n.Offset = min(len(h.Detail.Steps)-1, max(0, n.Offset+choose(a == "Next step", 1, -1)))
+			h.StepPage = 0
+		}
+		return ""
+	case "Recipe timer":
+		if m.CookingRecipe() {
+			return a
+		}
+		return ""
+	case "Recipe voice":
+		if m.CookingRecipe() && m.Known && m.Voice && !m.Muted {
+			return "Talk"
+		}
+		return ""
+	case "Step more", "Step earlier":
+		h.StepPage = max(0, h.StepPage+choose(a == "Step more", 1, -1))
+		return ""
+	case "Erase":
+		_, size := utf8.DecodeLastRuneInString(h.Draft)
+		h.Draft = h.Draft[:len(h.Draft)-size]
+		return ""
+	case "Shift":
+		h.Shift = !h.Shift
+		return ""
+	}
+	if route := n.route(); route == "New item" || route == "Announcement" {
+		if c, ok := strings.CutPrefix(a, "key/"); ok && len(c) == 1 && len(h.Draft) < 128 {
+			h.Draft += choose(h.Shift, strings.ToUpper(c), c)
+		}
+		if a == "Send" && strings.TrimSpace(h.Draft) != "" && n.Depth >= 2 {
+			_, id, ok := strings.Cut(n.Stack[n.Depth-2], "/")
+			if !ok || id == "" {
+				return ""
+			}
+			if route == "New item" {
+				return "app/task-add/" + id
+			}
+			return "app/announce/" + id
+		}
+		return ""
+	}
+	if (a == "More" || a == "Earlier") && h.Detail != nil && m.Page == "browser" && h.Detail.Status != "Recipe" && n.Depth > 0 {
+		h.StepPage = max(0, h.StepPage+choose(a == "More", 1, -1))
+		return ""
+	}
+	if a == "More" || a == "Earlier" {
+		n.pageEveryday(a, m.houseAppCount())
+		return ""
+	}
+	for _, prefix := range []string{"calendar/", "event/", "list/", "task/", "content/", "room/"} {
+		if value, ok := strings.CutPrefix(a, prefix); ok && value != "" {
+			n.push(a)
+			h.Status = ""
+			switch prefix {
+			case "list/":
+				h.Detail = nil
+				return "app/tasks/" + value
+			case "content/":
+				h.Detail, h.Art, h.Scale, h.StepPage = nil, nil, 2, 0
+				return "app/content/" + value
+			}
+			return ""
+		}
+	}
+	if id, ok := strings.CutPrefix(a, "player/"); ok {
+		h.Player, h.Art, h.Status = id, nil, ""
+		n.pop()
+		return "app/media"
+	}
+	if strings.HasPrefix(a, "app/") {
+		return a
+	}
+	return ""
+}
+
+func remoteRows(l dayLayout, m Model, rows []AppSource, prefix string, top int, empty string) {
+	start, end := everydayRows(len(rows), m.Nav.Offset)
+	for i, row := range rows[start:end] {
+		detail := row.Area
+		if row.Offline {
+			detail = "Unavailable"
+		}
+		l.everydayRow(i, top, row.Name, detail, prefix+row.ID)
+	}
+	if start == end {
+		l.label(top+55, 24, secondary, false, empty)
+	}
+	l.everydayPages(start, end, len(rows))
+}
+
+func (v *View) houseApp(m Model, title string) {
+	w, h := v.Rect.Dx(), v.Rect.Dy()
+	layers.Lock()
+	copy(v.Pix, layers.load(layerKey{layout: everydayShell, field: dawn, portrait: m.Portrait}).Pix)
+	layers.Unlock()
+	l := dayLayout{v, w / 2, 151 + (h-H)/5, 78, w - 156}
+	v.key(36, 31, 128, "< Back", "Back", violet)
+	v.key(w-164, 31, 128, "Home", "Home", violet)
+	v.text(w/2, 63, 32, ink, w-360, true, title)
+	if m.HouseApps.Status != "" {
+		l.label(20, 19, violet, true, m.HouseApps.Status)
+	}
+	switch m.Page {
+	case "calendar":
+		l.houseAgenda(m)
+	case "media":
+		l.houseMusic(m)
+	case "intercom":
+		l.houseIntercom(m)
+	default:
+		l.houseContent(m)
+	}
+}
+
+func (m Model) calendar() *AgendaCalendar {
+	if m.HouseApps.Agenda != nil && m.Nav.Depth > 0 {
+		id, ok := strings.CutPrefix(m.Nav.Stack[0], "calendar/")
+		if ok {
+			for i, row := range m.HouseApps.Agenda.Calendars {
+				if row.ID == id {
+					return &m.HouseApps.Agenda.Calendars[i]
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func agendaDate(value string, zone *time.Location) (time.Time, bool) {
+	if len(value) == 10 {
+		t, _ := time.ParseInLocation("2006-01-02", value, zone)
+		return t, true
+	}
+	t, _ := time.Parse(time.RFC3339, value)
+	return t.In(zone), false
+}
+
+func (m Model) agendaEvents() ([]AgendaEvent, time.Time) {
+	zone := time.Local
+	if m.Day != nil {
+		if loc, err := time.LoadLocation(m.Day.Zone); err == nil {
+			zone = loc
+		}
+	}
+	now, _ := time.Parse(time.RFC3339, m.HouseApps.Agenda.Now)
+	now = now.In(zone)
+	from := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, zone)
+	to := from.AddDate(0, 0, 1)
+	if m.Nav.Depth > 1 && m.Nav.Stack[1] == "Upcoming" {
+		from, to = to, to.AddDate(0, 0, 6)
+	}
+	var rows []AgendaEvent
+	for _, row := range m.calendar().Events {
+		start, _ := agendaDate(row.Start, zone)
+		end, _ := agendaDate(row.End, zone)
+		if !start.IsZero() && start.Before(to) && (end.After(from) || !start.Before(from)) {
+			rows = append(rows, row)
+		}
+	}
+	slices.SortStableFunc(rows, func(a, b AgendaEvent) int {
+		x, _ := agendaDate(a.Start, zone)
+		y, _ := agendaDate(b.Start, zone)
+		return x.Compare(y)
+	})
+	return rows, now
+}
+
+func (l dayLayout) houseAgenda(m Model) {
+	h, n := m.HouseApps, m.Nav
+	if n.Depth > 0 && n.Stack[0] == "Tasks" {
+		l.houseTasks(m)
+		return
+	}
+	c := m.calendar()
+	if c == nil {
+		l.pair(l.y+63, "Refresh", "Reload", "Household lists", "Tasks")
+		var rows []AppSource
+		if h.Agenda != nil {
+			for _, calendar := range h.Agenda.Calendars {
+				rows = append(rows, calendar.AppSource)
+			}
+		}
+		remoteRows(l, m, rows, "calendar/", 144, choose(h.Agenda == nil, "Calendar unavailable", "No EVE-labeled calendars"))
+		return
+	}
+	l.label(73, 32, ink, true, c.Name)
+	if c.Offline {
+		l.label(170, 24, secondary, false, "Calendar unavailable")
+		return
+	}
+	rows, now := m.agendaEvents()
+	upcoming := n.Depth > 1 && n.Stack[1] == "Upcoming"
+	if i, ok := everydayIndex(n.route(), "event/", 0, len(rows)); ok {
+		e := rows[i]
+		at, all := agendaDate(e.Start, now.Location())
+		l.label(144, 30, ink, true, e.Name)
+		l.label(192, 21, violet, true, agendaStamp(at, all, m.Day != nil && m.Day.Hours24, now.Location(), true))
+		l.label(227, 20, secondary, false, e.Location)
+		l.everydayBody(277, 22, e.Description)
+		return
+	}
+	pivot := choose(upcoming, "Today", "Upcoming")
+	l.key(l.x+l.w-150, l.y+88, 150, pivot, pivot, violet)
+	l.label(124, 23, secondary, false, choose(upcoming, "Next six days", now.Format("Monday, January 2")))
+	start, end := everydayRows(len(rows), n.Offset)
+	for i, e := range rows[start:end] {
+		at, all := agendaDate(e.Start, now.Location())
+		l.everydayRow(i, 175, e.Name, agendaStamp(at, all, m.Day != nil && m.Day.Hours24, now.Location(), upcoming), "event/"+strconv.Itoa(start+i))
+	}
+	if start == end {
+		l.label(238, 23, secondary, false, "No events in this period")
+	}
+	if c.More {
+		l.label(37, 16, secondary, false, "Showing up to 25 events")
+	}
+	l.everydayPages(start, end, len(rows))
+}
+
+func (l dayLayout) houseTasks(m Model) {
+	h, n := m.HouseApps, m.Nav
+	if n.route() == "Tasks" {
+		var lists []AppSource
+		if h.Lists != nil {
+			lists = h.Lists.Lists
+		}
+		remoteRows(l, m, lists, "list/", 130, choose(h.Lists == nil, "Lists unavailable", "No EVE-labeled lists"))
+		return
+	}
+	r := h.Detail
+	if r == nil {
+		l.label(180, 24, secondary, false, "List unavailable")
+		return
+	}
+	if n.route() == "New item" {
+		l.appKeyboard(h, "Add to "+r.List.Name)
+		return
+	}
+	l.label(80, 32, ink, true, r.List.Name)
+	if i, ok := everydayIndex(n.route(), "task/", 0, len(r.Items)); ok {
+		item := r.Items[i]
+		l.everydayBody(139, 28, item.Name)
+		if item.UID != "" && !item.Done && slices.Contains(r.Controls, "task-done") {
+			l.key(l.x+35, l.everydayFooter(), 190, "Complete", "app/task-done/"+r.List.ID+"/"+item.UID, violet)
+		}
+		if item.UID != "" && slices.Contains(r.Controls, "task-remove") {
+			l.key(l.x+l.w-225, l.everydayFooter(), 190, "Remove", "app/task-remove/"+r.List.ID+"/"+item.UID, violet)
+		}
+		return
+	}
+	if slices.Contains(r.Controls, "task-add") {
+		l.key(l.x+l.w-160, l.y+53, 150, "Add item", "New item", violet)
+	}
+	l.key(l.x+10, l.y+53, 140, "Refresh", "app/tasks/"+r.List.ID, violet)
+	start, end := everydayRows(len(r.Items), n.Offset)
+	for i, item := range r.Items[start:end] {
+		l.everydayRow(i, 133, item.Name, choose(item.Done, "Completed", "Open"), "task/"+strconv.Itoa(start+i))
+	}
+	if start == end {
+		l.label(220, 24, secondary, false, "This list is empty")
+	}
+	l.everydayPages(start, end, len(r.Items))
+}
+
+func (l dayLayout) appKeyboard(h HouseApps, title string) {
+	l.label(67, 27, ink, true, title)
+	l.label(117, 24, ink, false, fallback(h.Draft, "Type a message"))
+	rows := []string{"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm,."}
+	size := min(66, (l.w-15)/10)
+	for i, row := range rows {
+		x := l.c - size*len(row)/2
+		for j, char := range row {
+			label := choose(h.Shift, strings.ToUpper(string(char)), string(char))
+			l.key(x+j*size, l.y+143+i*53, size-5, label, "key/"+string(char), violet)
+		}
+	}
+	y := l.y + 358
+	l.key(l.c-235, y, 105, "Shift", "Shift", violet)
+	l.key(l.c-125, y, 120, "Space", "key/ ", violet)
+	l.key(l.c, y, 116, "Erase", "Erase", violet)
+	l.key(l.c+122, y, 114, "Send", "Send", violet)
+}
+
+var ingredientQuantity = regexp.MustCompile(`^([0-9]+ [0-9]+/[0-9]+|[0-9]+/[0-9]+|[0-9]+\.[0-9]+|[0-9]+)( +[[:alpha:]].*)$`)
+
+func scaleIngredient(line string, halves int) string {
+	match := ingredientQuantity.FindStringSubmatch(line)
+	if halves <= 0 || halves == 2 || len(match) != 3 || strings.ContainsAny(match[2], "0123456789¼½¾⅓⅔⅛⅜⅝⅞") {
+		return line
+	}
+	if words := strings.Fields(match[2]); len(words) == 0 || words[0] == "to" || words[0] == "or" || words[0] == "and" {
+		return line
+	}
+	var amount float64
+	for _, part := range strings.Fields(match[1]) {
+		a, b, fraction := strings.Cut(part, "/")
+		value, err := strconv.ParseFloat(a, 64)
+		if err != nil {
+			return line
+		}
+		if fraction {
+			den, err := strconv.ParseFloat(b, 64)
+			if err != nil || den == 0 {
+				return line
+			}
+			value /= den
+		}
+		amount += value
+	}
+	if amount == 0 || amount > 10000 {
+		return line
+	}
+	value := strconv.FormatFloat(amount*float64(halves)/2, 'f', 3, 64)
+	return strings.TrimRight(strings.TrimRight(value, "0"), ".") + match[2]
+}
+
+func (m Model) inboxRows() []AppContent {
+	var rows []AppContent
+	if m.HouseApps.Inbox != nil {
+		for _, r := range *m.HouseApps.Inbox {
+			if r.Status != "Announcement" && (m.Page == "browser" || r.Status == "Recipe") {
+				rows = append(rows, r)
+			}
+		}
+	}
+	return rows
+}
+
+func (l dayLayout) houseContent(m Model) {
+	h, n := m.HouseApps, m.Nav
+	if n.Depth == 0 {
+		var rows []AppSource
+		for _, item := range m.inboxRows() {
+			rows = append(rows, AppSource{ID: item.ID, Name: item.Name, Area: choose(item.Saved, "Saved", item.Status)})
+		}
+		l.label(79, 21, secondary, false, "Send a Safari link with the Send to EVE Shortcut")
+		remoteRows(l, m, rows, "content/", 130, choose(h.Inbox == nil, "Shared inbox unavailable", "No shared pages yet"))
+		return
+	}
+	r := h.Detail
+	if r == nil {
+		l.label(170, 24, secondary, false, "Shared page unavailable")
+		return
+	}
+	l.label(65, 30, ink, true, r.Name)
+	if n.route() == "Cooking" && len(r.Steps) > 0 {
+		i := min(n.Offset, len(r.Steps)-1)
+		l.label(119, 22, violet, true, "Step "+strconv.Itoa(i+1)+" of "+strconv.Itoa(len(r.Steps)))
+		l.appText(175, r.Steps[i], h.StepPage)
+		y := l.everydayFooter()
+		if i > 0 {
+			l.key(l.x, y, 151, "Previous step", "Previous step", violet)
+		}
+		l.key(l.c-76, y, 152, "Start 5 min timer", "Recipe timer", violet)
+		if m.Known && m.Voice && !m.Muted {
+			l.key(l.x+l.w-126, l.y+94, 120, choose(m.Phase == "", "Talk", "Stop"), "Recipe voice", violet)
+		}
+		if i+1 < len(r.Steps) {
+			l.key(l.x+l.w-151, y, 151, "Next step", "Next step", violet)
+		}
+		return
+	}
+	if r.Status != "Recipe" {
+		l.label(110, 20, violet, true, r.Status)
+		l.label(143, 16, secondary, false, r.URL)
+		if len(r.Paragraphs) > 0 {
+			text := strings.Join(r.Paragraphs, " ")
+			more := l.appText(182, text, h.StepPage)
+			if h.StepPage > 0 {
+				l.key(l.x, l.everydayFooter(), 150, "Earlier", "Earlier", violet)
+			}
+			if more {
+				l.key(l.x+l.w-150, l.everydayFooter(), 150, "More", "More", violet)
+			}
+		}
+		return
+	}
+	if h.Art != nil {
+		l.cover(l.x+20, l.y+96, 95, h.Art)
+	}
+	l.label(111, 20, secondary, false, r.Yield)
+	l.label(151, 19, violet, true, strconv.FormatFloat(float64(h.Scale)/2, 'f', -1, 64)+"x ingredients")
+	l.key(l.c+115, l.y+121, 67, "-", "Scale less", violet)
+	l.key(l.c+190, l.y+121, 67, "+", "Scale more", violet)
+	if !r.Saved {
+		l.key(l.x+l.w-100, l.y+88, 90, "Save", "app/save-content/"+r.ID, violet)
+	}
+	start, end := everydayRows(len(r.Ingredients), n.Offset)
+	for i, item := range r.Ingredients[start:end] {
+		l.everydayRow(i, 200, scaleIngredient(item, h.Scale), "", "")
+	}
+	l.everydayPages(start, end, len(r.Ingredients))
+	l.key(l.c-92, l.everydayFooter(), 184, "Start cooking", "Cooking", violet)
+}
+
+func (l dayLayout) appText(top int, text string, page int) bool {
+	lines := wrap(text, (l.w-120)*3/44)
+	const count = 6
+	start := min(page*count, len(lines))
+	more := start+count < len(lines)
+	for i, line := range lines[start:min(start+count, len(lines))] {
+		l.aligned(l.x+40, l.y+top+i*32, 22, ink, l.w-80, false, line, true)
+	}
+	if top == 175 {
+		y := l.everydayFooter() - 56
+		if start > 0 {
+			l.key(l.x, y, 150, "Earlier text", "Step earlier", violet)
+		}
+		if more {
+			l.key(l.x+l.w-150, y, 150, "More text", "Step more", violet)
+		}
+	}
+	return more
+}
+
+func (m Model) houseAppCount() int {
+	h, n := m.HouseApps, m.Nav
+	switch m.Page {
+	case "calendar":
+		if n.Depth > 0 && n.Stack[0] == "Tasks" {
+			if n.route() == "Tasks" && h.Lists != nil {
+				return len(h.Lists.Lists)
+			}
+			if h.Detail != nil {
+				return len(h.Detail.Items)
+			}
+		}
+		if m.calendar() != nil {
+			rows, _ := m.agendaEvents()
+			return len(rows)
+		}
+		if h.Agenda != nil {
+			return len(h.Agenda.Calendars)
+		}
+	case "recipes", "browser":
+		if n.Depth == 0 {
+			return len(m.inboxRows())
+		}
+		if h.Detail != nil {
+			return len(h.Detail.Ingredients)
+		}
+	case "media":
+		if h.Reply != nil {
+			return len(h.Reply.Players)
+		}
+	case "intercom":
+		if h.Reply != nil {
+			return len(h.Reply.Terminals)
+		}
+	}
+	return 0
+}
+
+func (l dayLayout) houseMusic(m Model) {
+	h := m.HouseApps
+	if h.Reply == nil || len(h.Reply.Players) == 0 {
+		l.label(150, 27, secondary, false, choose(h.Reply == nil, "Music unavailable", "No EVE-labeled media players"))
+		l.key(l.c-80, l.y+230, 160, "Refresh", "Reload", violet)
+		return
+	}
+	p := h.Reply.Players[0]
+	rows := make([]AppSource, 0, len(h.Reply.Players))
+	for _, row := range h.Reply.Players {
+		if row.ID == h.Player {
+			p = row
+		}
+		rows = append(rows, row.AppSource)
+	}
+	if m.Nav.route() == "Destinations" {
+		remoteRows(l, m, rows, "player/", 130, "No shared destinations")
+		return
+	}
+	l.key(l.x+l.w-188, l.y+54, 185, "Destination", "Destinations", violet)
+	if h.Art != nil {
+		l.cover(l.x+20, l.y+82, 120, h.Art)
+	}
+	l.label(82, 26, violet, true, p.Name+" / "+p.State)
+	l.label(139, 34, ink, true, fallback(p.Title, "No track reported"))
+	l.label(188, 23, secondary, false, p.Artist)
+	l.label(222, 20, secondary, false, p.Album)
+	pos := p.Position
+	if p.State == "playing" && pos >= 0 {
+		if at, err := time.Parse(time.RFC3339, p.At); err == nil && !l.lastDraw.IsZero() {
+			pos += max(0, int(l.lastDraw.Sub(at).Seconds()))
+		}
+	}
+	if pos >= 0 && p.Duration > 0 {
+		pos = min(pos, p.Duration)
+		l.progress(l.c-150, l.y+266, 300, pos*100/p.Duration, violet)
+		l.label(300, 20, secondary, false, duration(pos)+" / "+duration(p.Duration))
+	}
+	key := func(x, y, w int, label, op string, value int) {
+		if slices.Contains(p.Controls, op) {
+			l.key(x, l.y+y, w, label, "app/media-control/"+p.ID+"/"+op+"/"+strconv.Itoa(value), violet)
+		}
+	}
+	key(l.c-256, 339, 94, "-15 sec", "seek", max(pos-15, 0))
+	key(l.c-155, 339, 116, "Previous", "previous_track", 0)
+	play := choose(p.State == "playing", "pause", "play")
+	key(l.c-33, 339, 92, choose(play == "play", "Play", "Pause"), play, 0)
+	key(l.c+65, 339, 84, "Next", "next_track", 0)
+	key(l.c+155, 339, 94, "+15 sec", "seek", min(pos+15, p.Duration))
+	if p.Volume >= 0 {
+		key(l.c-205, 409, 112, "Volume -", "volume", max(p.Volume-5, 0))
+		l.label(433, 20, secondary, false, strconv.Itoa(p.Volume)+"%")
+		key(l.c+93, 409, 112, "Volume +", "volume", min(p.Volume+5, 100))
+	}
+}
+
+func (l dayLayout) houseIntercom(m Model) {
+	h := m.HouseApps
+	if m.Nav.route() == "Announcement" {
+		l.appKeyboard(h, "Send a room announcement")
+		return
+	}
+	var rows []AppSource
+	if h.Reply != nil {
+		rows = h.Reply.Terminals
+	}
+	if id, ok := strings.CutPrefix(m.Nav.route(), "room/"); ok {
+		for _, r := range rows {
+			if r.ID == id {
+				l.label(122, 30, ink, true, fallback(r.Area, r.Name))
+				l.label(181, 22, secondary, false, choose(r.Offline, "Terminal offline", "Terminal recently seen"))
+				l.key(l.c-105, l.y+237, 210, "Write announcement", "Announcement", violet)
+				l.label(330, 20, secondary, false, "Live calls unavailable on Kitchen")
+				return
+			}
+		}
+	}
+	l.key(l.x+l.w-145, l.y+55, 140, "Refresh", "Reload", violet)
+	l.label(89, 22, secondary, false, "Other enrolled terminals")
+	remoteRows(l, m, rows, "room/", 130, choose(h.Reply == nil, "Directory unavailable", "No other enrolled terminals"))
+}
+
+func (v *View) cover(x, y, size int, src *image.RGBA) {
+	if src.Bounds().Empty() {
+		return
+	}
+	dst := rect(x, y, size, size)
+	draw.ApproxBiLinear.Scale(v.RGBA, dst, src, src.Bounds(), draw.Over, nil)
+}
+
+func (m *Model) ObserveAppNotice(at time.Time, item AppContent) {
+	source := "Intercom"
+	if item.Status == "Device notification" {
+		source = "Devices"
+	}
+	if item.Status != "Announcement" && item.Status != "Device notification" {
+		return
+	}
+	for _, n := range m.Tools.Inbox.items[:m.Tools.Inbox.count] {
+		if n.source == source && n.nativeID == item.ID {
+			return
+		}
+	}
+	if n := m.insertNotice(at, source, item.ID); n != nil {
+		n.title, n.body, n.kind = item.Name, item.Description, banner
+	}
+}

@@ -238,7 +238,7 @@ func (s *snapshots) status(now time.Time) string {
 		return label + " / check clock"
 	}
 	if age > 30 {
-		return label + " / stale / " + time.Unix(s.captured, 0).In(now.Location()).Format("Jan 2 15:04")
+		return label + " / cached / " + time.Unix(s.captured, 0).In(now.Location()).Format("Jan 2 15:04")
 	}
 	return fmt.Sprintf("%s / %s", label, time.Unix(s.captured, 0).In(now.Location()).Format("15:04:05"))
 }

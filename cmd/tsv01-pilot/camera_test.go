@@ -88,7 +88,7 @@ func TestCameraControls(t *testing.T) {
 	src.refresh = make(chan string, 1)
 	m.Viewer.Token, m.Viewer.State = 1, "Loading"
 	n.refresh(p, now)
-	if !strings.Contains(m.Viewer.Freshness, "stale") {
+	if !strings.Contains(m.Viewer.Freshness, "cached") {
 		t.Fatal(m.Viewer)
 	}
 	for _, portrait := range []bool{false, true} {

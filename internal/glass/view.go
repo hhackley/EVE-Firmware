@@ -19,6 +19,7 @@ type Model struct {
 	Media                        Playback
 	Day                          *Daily
 	everyday                     *everydayReview
+	HouseApps                    HouseApps
 	Tools                        Tools
 	Launcher                     int
 	Nav                          Navigation
