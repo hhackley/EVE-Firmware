@@ -59,7 +59,9 @@ func keyFor(m glass.Model, w, h int, t time.Time) frameKey {
 			case "reminders":
 				m.HouseApps = glass.HouseApps{Lists: apps.Lists, Detail: apps.Detail, Draft: apps.Draft, Shift: apps.Shift, Status: apps.Status, Busy: apps.Busy}
 			case "media":
-				m.HouseApps = glass.HouseApps{Reply: apps.Reply, Art: apps.Art, Player: apps.Player, Status: apps.Status, Busy: apps.Busy}
+				if m.HouseAppRoute() == "Music playing" && m.MusicOutput().State == "playing" {
+					minute = t.Unix()
+				}
 			case "intercom":
 				m.HouseApps = glass.HouseApps{Reply: apps.Reply, Draft: apps.Draft, Shift: apps.Shift, Status: apps.Status, Busy: apps.Busy}
 			default:

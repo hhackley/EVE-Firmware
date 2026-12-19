@@ -612,7 +612,8 @@ func (n *nativePanel) refresh(p *page, now time.Time) bool {
 	if m.Day == nil || *m.Day != day {
 		m.ObserveDay(&day, now)
 	}
-	return waking || old != *m
+	progress := m.Page == "media" && m.HouseAppRoute() == "Music playing" && m.MusicOutput().State == "playing" && p.current != nil && p.current.minute != now.Unix()
+	return waking || progress || old != *m
 }
 func (n *nativePanel) sensor(on bool) { n.motion.Store(on) }
 

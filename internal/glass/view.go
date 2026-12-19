@@ -111,6 +111,7 @@ type View struct {
 	canvas
 	targets          []target
 	sliders          [2]houseSlider
+	musicSliders     [2]string
 	sliderCount      int
 	preferenceSlider houseSlider
 	previous         Model
@@ -156,8 +157,11 @@ func (v *View) SliderRelease(start, end image.Point) string {
 		x := min(width, max(0, end.X-s.Min.X))
 		return s.min + ((x*s.steps+width/2)/width)*s.step
 	}
-	for _, slider := range v.sliders[:v.sliderCount] {
+	for i, slider := range v.sliders[:v.sliderCount] {
 		if start.In(slider.Rectangle) {
+			if prefix := v.musicSliders[i]; prefix != "" {
+				return prefix + strconv.Itoa(value(slider))
+			}
 			return houseSet(slider.op, value(slider))
 		}
 	}
@@ -327,6 +331,7 @@ func (v *View) drawLevel(m Model, now time.Time, level float64) *View {
 	m.Management = ManagementPresentation(m.Management)
 	m = m.DetailPresentation()
 	v.sliderCount = 0
+	v.musicSliders = [2]string{}
 	v.preferenceSlider = houseSlider{}
 	v.orbOnly = false
 	if m.Bulletins.Health != "" && !m.Line.busy() && !m.alerting() && m.Nav.Result == "" && m.Page != "Notifications" {
@@ -368,7 +373,9 @@ func (v *View) drawLevel(m Model, now time.Time, level float64) *View {
 		v.resize(choose(m.Portrait, H, W), choose(m.Portrait, W, H))
 		v.previous, v.lastDraw = m, now
 		v.targets = v.targets[:0]
-		v.musicBackground(m.Portrait)
+		if !m.Prefs.Native || m.Media.Enabled {
+			v.musicBackground(m.Portrait)
+		}
 		v.media(m)
 		return v
 	}

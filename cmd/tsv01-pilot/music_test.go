@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -46,31 +47,48 @@ func TestKitchenMusicPortraitLandscape(t *testing.T) {
 					t.Fatalf("%q dispatched %q, want %q", action, got, want)
 				}
 			}
-			tap(w/2+8, y+365, "app/music-control/kitchen/pause/0")
-			tap(w/2+90, y+365, "")
-			tap(110, y+80, "Music library")
-			apply("Music library", "app/music-browse/kitchen")
-			m.HouseApps.MusicList = &glass.AppReply{MusicItems: []glass.MusicItem{
-				{ID: "library://track/1", Name: "Fixture track", Kind: "track"},
-			}}
-			tap(w/2, y+140, "music-item/0")
-			apply("music-item/0", "")
-			tap(w/2, y+220, "app/music-enqueue/kitchen/0/library://track/1")
-			tap(w/2, y+290, "app/music-enqueue/kitchen/1/library://track/1")
-			tap(w/2, y+365, "app/music-enqueue/kitchen/2/library://track/1")
-			apply("Back", "app/music-browse/kitchen")
-			apply("Back", "")
-			tap(w/2-198, y+480, "Music queue")
-			apply("Music queue", "app/music-queue/kitchen")
-			apply("Back", "")
-			tap(245, y+80, "Music search")
+			x, top, c, baseline := 269, 100, 979, 191
+			if portrait {
+				x, top, c, baseline = 24, 246, 400, 730
+			}
+			prefix := "app/music-control/kitchen/"
+			tap(w-180, h-67, prefix+"pause/0")
+			tap(95, h-70, "Music playing")
+			apply("Music playing", "")
+			tap(c, baseline+318, prefix+"pause/0")
+			tap(c, baseline+208, prefix+"seek/105")
+			tap(c-11, baseline+422, prefix+"volume/50")
+			tap(c-204, baseline+318, prefix+"shuffle/1")
+			tap(c+204, baseline+318, prefix+"repeat/1")
+			apply("shelf/1", "app/music-browse/kitchen/shelf://playlists")
+			m.HouseApps.MusicList = &glass.AppReply{MusicItems: []glass.MusicItem{{ID: "library://playlist/2", Name: "Mix", Kind: "playlist"}}}
+			tap(x+110, top+120, "music-item/0")
+			apply("music-item/0", "app/music-browse/kitchen/library://playlist/2")
+			tracks := &glass.AppReply{MusicItems: []glass.MusicItem{{ID: "library://track/1", Name: "Fixture track", Kind: "track"}}}
+			m.HouseApps.MusicList = tracks
+			tap(w-310, top+40, "app/music-enqueue/kitchen/0/library://playlist/2")
+			tap(w-72, top+110, "app/music-enqueue/kitchen/2/library://track/1")
+			tap(w-480, 52, "Music search")
 			apply("Music search", "")
 			apply("key/a", "")
 			apply("Send", "app/music-search/kitchen/a")
-			apply("Back", "")
-			apply("Back", "")
-			tap(349, y+80, "Music radio")
-			apply("Music radio", "app/music-browse/kitchen/radio")
+			m.HouseApps.MusicList = tracks
+			tap(x+180, top+113, "music-item/0")
+			apply("music-item/0", "")
+			pickX, pickY := 971, 346
+			if portrait {
+				pickX, pickY = 400, 862
+			}
+			for i := range 3 {
+				tap(pickX, pickY+i*79, fmt.Sprintf("app/music-enqueue/kitchen/%d/library://track/1", i))
+			}
+			apply("Back", "app/music-search/kitchen/a")
+			tap(w-335, 52, "Music queue")
+			apply("Music queue", "app/music-queue/kitchen")
+			m.HouseApps.MusicList = &glass.AppReply{MusicItems: []glass.MusicItem{{Kind: "queue", ID: "abc", Name: "Song"}}}
+			tap(w-72, top+114, "app/music-remove/kitchen/abc")
+			apply("music-item/0", "app/music-jump/kitchen/abc")
+			apply("shelf/6", "app/music-browse/kitchen/radio")
 			apply("Home", "")
 			if m.Page != "" {
 				t.Fatal("Home could not leave Music")
@@ -130,5 +148,97 @@ func TestKitchenMusicCommandsPreemptPollingWithoutMicrophone(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("playback command was blocked with the microphone muted")
+	}
+}
+
+func TestIdleKitchenToQueue(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	m := &glass.Model{}
+	m.Prefs.Native = true
+	m.Management.State = terminal.Connected
+	m.OpenHouseApp("media")
+	apps := kitchenApps{nativeMusic: &kitchenMusic{}}
+	apps.nativeMusic.joined.Store(true)
+	var playing atomic.Bool
+	commands := make(chan string, 8)
+	apps.client = appFixture(func(ctx context.Context, op, id, item string, value int) ([]byte, error) {
+		switch op {
+		case "media":
+			return []byte("{}"), nil
+		case "music-state":
+			title := ""
+			if playing.Load() {
+				title = "Song"
+			}
+			return []byte(fmt.Sprintf(`{"Players":[{"ID":"kitchen","Name":"Kitchen","MusicAssistant":true,"Title":"%s","Controls":["browse","queue","pause"]}]}`, title)), nil
+		case "music-browse", "music-search":
+			if item == "home" || item == "shelf://playlists" {
+				return []byte(`{"MusicItems":[{"Kind":"playlist","ID":"library://playlist/42","Name":"Evening","ArtKey":"thumb.signed"}]}`), nil
+			}
+			return []byte(`{"MusicItems":[{"Kind":"track","ID":"library://track/1","Name":"Song"}]}`), nil
+		case "music-art":
+			return os.ReadFile("../../internal/ui/visual/thumbs/aurora.jpg")
+		case "music-queue":
+			return []byte(`{"MusicItems":[{"Kind":"queue","ID":"one","Current":true},{"Kind":"queue","ID":"two"}]}`), nil
+		case "music-enqueue", "music-remove", "music-control":
+			commands <- fmt.Sprintf("%s/%s/%d", op, item, value)
+			if op == "music-enqueue" && value == 0 {
+				playing.Store(true)
+			}
+			return []byte(`{"Accepted":true}`), nil
+		}
+		return nil, fmt.Errorf("unexpected %s", op)
+	})
+	apps.open(ctx, m)
+	drain := func() {
+		t.Helper()
+		for ctx.Err() == nil {
+			apps.update(ctx, m, time.Now(), true)
+			if apps.pending == nil && apps.artwork == nil {
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+		t.Fatal("request timed out")
+	}
+	act := func(action string) {
+		t.Helper()
+		if effect := m.Apply(action); effect != "" {
+			apps.request(ctx, m, effect)
+		}
+		drain()
+	}
+	drain()
+	if m.HouseApps.MusicList == nil || m.HouseApps.MusicList.MusicItems[0].Image == nil {
+		t.Fatal("idle catalog artwork")
+	}
+	act("shelf/1")
+	act("music-item/0")
+	act("app/music-enqueue/kitchen/0/library://playlist/42")
+	if m.HouseAppRoute() != "Music playing" || m.MusicOutput().Title != "Song" {
+		t.Fatal("did not open player")
+	}
+	act("Music search")
+	act("key/s")
+	act("Send")
+	act("music-item/0")
+	act("app/music-enqueue/kitchen/0/library://track/1")
+	act("Back")
+	act("app/music-enqueue/kitchen/2/library://track/1")
+	if m.HouseAppRoute() != "Music results/s" || m.HouseApps.MusicList == nil {
+		t.Fatal("add lost search")
+	}
+	act("Music queue")
+	act("app/music-remove/kitchen/two")
+	act("Home")
+	apps.open(ctx, m)
+	for _, want := range []string{"music-enqueue/library://playlist/42/0", "music-enqueue/library://track/1/0", "music-enqueue/library://track/1/2", "music-remove/two/0"} {
+		if len(commands) == 0 || <-commands != want {
+			t.Fatal(want)
+		}
+	}
+	if len(commands) != 0 || m.Page != "" {
+		t.Fatal("unexpected transport on exit")
 	}
 }

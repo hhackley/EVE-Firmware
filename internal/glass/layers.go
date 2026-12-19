@@ -33,6 +33,7 @@ const (
 	litterCollectionShell
 	settingsShell
 	guidanceShell
+	recordShell
 )
 
 type layerKey struct {
@@ -154,6 +155,18 @@ func (l *layerCache) load(k layerKey) *image.RGBA {
 			c.primaryBase(k)
 		case weatherShell, forecastShell:
 			c.weatherBase(k.field, k.layout == forecastShell)
+		case recordShell:
+			w, h := c.Rect.Dx(), c.Rect.Dy()
+			for y := range h {
+				t := float64(y) / float64(h)
+				for x := range w {
+					u := float64(x) / float64(w)
+					c.put(x, y, col(0xd5e5fa).mix(col(0xb0bcfa), .25+.7*u).mix(col(0xf5c5e8), .83*glow((u-.84)*2, (t-.8)*2)).mix(col(0xf3f5fc), .52*glow((u-.26)*3, t*2)))
+				}
+			}
+			if !k.portrait {
+				c.panel(24, 100, 225, 568, 32)
+			}
 		case musicShell:
 			c.veil(rect(40, 132, c.Rect.Dx()-80, c.Rect.Dy()-172), 48)
 		case showcase:

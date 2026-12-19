@@ -38,22 +38,26 @@ type AppContent struct {
 
 type AppPlayer struct {
 	AppSource
-	State, Title, Album, Artist, At  string
-	Source, ArtKey, Repeat           string
-	Sources                          []string
-	Volume, Position, Duration       int
-	Artwork, MusicAssistant, Shuffle bool
-	Controls                         []string
+	State, Title, Album, Artist, At           string
+	Source, ArtKey, Repeat                    string
+	Sources                                   []string
+	Volume, Position, Duration                int
+	Artwork, MusicAssistant, Shuffle, Grouped bool
+	Controls                                  []string
 }
 
 type MusicItem struct {
-	ID, Name, Kind string
-	Current        bool
+	ID, Name, Kind, Detail, ArtKey string
+	Seconds                        int
+	Image                          *image.RGBA
+	Current                        bool
 }
 
 type AppReply struct {
 	Now, Problem, MusicProblem string
 	MusicItems                 []MusicItem
+	Heading                    string
+	MoreMusic                  bool
 	Calendars                  []AgendaCalendar
 	Lists                      []AppSource
 	List                       AppSource
@@ -76,6 +80,8 @@ type HouseApps struct {
 	Shift, Busy                  bool
 	MusicList                    *AppReply
 	MusicPick                    MusicItem
+	MusicTitles                  [8]string
+	MusicPages                   [9]int
 }
 
 func (m Model) HouseSwipe(dy int) string {
@@ -161,9 +167,14 @@ func (m *Model) houseAppAction(a string) string {
 			n.Sheet = ""
 			return ""
 		}
+		previous := n.route()
 		n.pop()
 		h.Draft, h.Status, h.Shift = "", "", false
 		if m.Page == "media" {
+			if n.route() == "Music search" {
+				h.Draft, _ = strings.CutPrefix(previous, "Music results/")
+			}
+			h.MusicList = nil
 			return m.MusicLoad()
 		}
 		return ""
@@ -313,7 +324,8 @@ func (m *Model) houseAppAction(a string) string {
 	}
 	if id, ok := strings.CutPrefix(a, "player/"); ok {
 		h.Player, h.Art, h.Status = id, nil, ""
-		n.pop()
+		h.MusicList = nil
+		*n = Navigation{}
 		return ""
 	}
 	if strings.HasPrefix(a, "app/") {
@@ -356,6 +368,9 @@ func remoteRows(l dayLayout, m Model, rows []AppSource, prefix string, top int, 
 
 func (v *View) houseApp(m Model, title string) {
 	w, h := v.Rect.Dx(), v.Rect.Dy()
+	if m.Page == "media" && v.kitchenMusic(m) {
+		return
+	}
 	layers.Lock()
 	copy(v.Pix, layers.load(layerKey{layout: everydayShell, field: dawn, portrait: m.Portrait}).Pix)
 	layers.Unlock()
@@ -878,18 +893,6 @@ func (l dayLayout) houseMusic(m Model) {
 			p = row
 		}
 	}
-	if m.Nav.route() == "Destinations" {
-		rows := make([]AppSource, 0, len(h.Reply.Players))
-		for _, row := range h.Reply.Players {
-			rows = append(rows, row.AppSource)
-		}
-		l.key(l.c-85, l.y+55, 170, "Clear selection", "No destination", violet)
-		remoteRows(l, m, rows, "player/", 130, "No shared destinations")
-		return
-	}
-	if p.MusicAssistant && l.musicPages(m, p) {
-		return
-	}
 	if m.Nav.route() == "Playback device" {
 		start, end := everydayRows(len(p.Sources), m.Nav.Offset)
 		for i, source := range p.Sources[start:end] {
@@ -902,20 +905,6 @@ func (l dayLayout) houseMusic(m Model) {
 	if p.ID == "" {
 		l.label(150, 27, secondary, false, "No active destination")
 		return
-	}
-	if p.MusicAssistant && p.Offline {
-		l.text(l.c, l.y+174, 28, ink, l.w-30, true, p.Name)
-		message := "Destination disconnected"
-		if p.ID == "kitchen" {
-			message = fallback(h.Reply.MusicProblem, message)
-		}
-		l.text(l.c, l.y+228, 23, secondary, l.w-44, false, message)
-		return
-	}
-	if p.MusicAssistant && slices.Contains(p.Controls, "browse") {
-		l.key(l.x+4, l.y+54, 106, "Library", "Music library", violet)
-		l.key(l.x+115, l.y+54, 104, "Search", "Music search", violet)
-		l.key(l.x+224, l.y+54, 92, "Radio", "Music radio", violet)
 	}
 	if len(p.Sources) != 0 && !p.Offline && slices.Contains(p.Controls, "source") {
 		l.key(l.x+4, l.y+54, 168, "Playback device", "Playback device", violet)
@@ -941,11 +930,8 @@ func (l dayLayout) houseMusic(m Model) {
 		l.label(313, 20, secondary, false, duration(pos)+" / "+duration(p.Duration))
 	}
 	key := func(x, y, w int, label, op string, value int) {
-		if !p.Offline && !h.Busy && (p.MusicAssistant || h.Reply.Problem == "") && !strings.HasPrefix(h.Status, "Update failed") && slices.Contains(p.Controls, op) {
+		if !p.Offline && !h.Busy && h.Reply.Problem == "" && !strings.HasPrefix(h.Status, "Update failed") && slices.Contains(p.Controls, op) {
 			action := "media-control"
-			if p.MusicAssistant {
-				action = "music-control"
-			}
 			l.key(x, l.y+y, w, label, "app/"+action+"/"+p.ID+"/"+op+"/"+strconv.Itoa(value), violet)
 		}
 	}
@@ -961,15 +947,6 @@ func (l dayLayout) houseMusic(m Model) {
 		l.label(300, 21, secondary, false, "Choose an active playback device")
 	}
 	key(l.c-48, 465, 96, "Stop", "stop", 0)
-	if p.MusicAssistant {
-		if slices.Contains(p.Controls, "queue") {
-			l.key(l.c-245, l.y+465, 95, "Queue", "Music queue", violet)
-		}
-		key(l.c-145, 465, 92, choose(p.Shuffle, "Shuffle on", "Shuffle"), "shuffle", choose(p.Shuffle, 0, 1))
-		repeat := map[string]int{"off": 1, "all": 2, "one": 0}
-		labels := map[string]string{"all": "Repeat all", "one": "Repeat one"}
-		key(l.c+53, 465, 150, fallback(labels[p.Repeat], "Repeat off"), "repeat", repeat[p.Repeat])
-	}
 	if p.Volume >= 0 {
 		key(l.c-205, 409, 112, "Volume -", "volume", max(p.Volume-5, 0))
 		l.label(433, 20, secondary, false, strconv.Itoa(p.Volume)+"%")
