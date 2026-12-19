@@ -2,7 +2,6 @@ package glass
 
 import (
 	"image"
-	"image/draw"
 	"slices"
 	"strconv"
 	"strings"
@@ -318,8 +317,18 @@ func (v *View) kitchenMusic(m Model) bool {
 		}
 	}
 	if status != "" && status != "Loading..." {
-		v.box(w/2-270, b-176, 540, 54, 23, ink, .95, false)
-		v.text(w/2, b-149, 21, white, 510, true, status)
+		paint := func(dst *View) {
+			dst.box(w/2-270, b-176, 540, 54, 23, ink, .95, false)
+			dst.text(w/2, b-149, 21, white, 510, true, status)
+		}
+		if vp := v.viewport; vp != nil {
+			vp.Overlays = append(vp.Overlays, ViewportOverlay{
+				ViewportTile: viewportTile(image.Rect(w/2-271, b-177, w/2+271, b-121), paint),
+				Through:      vp.MaxOffset,
+			})
+		} else {
+			paint(v)
+		}
 	}
 	return true
 }
@@ -592,6 +601,21 @@ func (v *View) musicRows(m Model, p AppPlayer, x, y, w, end int, title string, d
 		return
 	}
 	items := list.MusicItems
+	if v.layered && !devices && m.LayeredMusic() {
+		v.viewport = musicViewport(m, p, x, y, w, end)
+		for i, action := range []string{"Earlier", "More"} {
+			xx := x + w - 130 + i*72
+			tile := viewportTile(rect(xx-30, y+11, 60, 60), func(v *View) {
+				v.box(xx-28, y+13, 56, 56, 26, white, .64, false)
+				v.arrow(xx, y+41, 2*i-1, violet)
+				v.hit(xx-30, y+11, 60, 60, action)
+			})
+			v.viewport.Overlays = append(v.viewport.Overlays, ViewportOverlay{ViewportTile: tile})
+		}
+		musicPagination(v.viewport, m)
+		return
+	}
+
 	start := min(n.Offset, len(items)-1)
 	last := min(start+count, len(items))
 	if start > 0 || last < len(items) || list.MoreMusic || h.MusicPages[n.Depth] > 0 {
@@ -605,16 +629,10 @@ func (v *View) musicRows(m Model, p AppPlayer, x, y, w, end int, title string, d
 			v.hit(xx-30, y+11, 60, 60, a)
 		}
 	}
-	if pilotBuild && !devices && count == choose(m.Portrait, 10, 6) && r != "" && h.Status == "" && !p.Offline && m.Bulletins.Health == "" {
-		bounds := image.Rect(x, y+78, x+w, end-10)
-		v.musicBase = image.NewRGBA(bounds)
-		draw.Draw(v.musicBase, bounds, v.RGBA, bounds.Min, draw.Src)
-		v.musicFixedTargets = len(v.targets)
-	}
-	v.musicRowContents(m, p, x, y, w, end, devices, items, start, last, count, image.Rectangle{})
+	v.musicRowContents(m, p, x, y, w, end, devices, items, start, last, count)
 }
 
-func (v *View) musicRowContents(m Model, p AppPlayer, x, y, w, end int, devices bool, items []MusicItem, start, last, count int, skip image.Rectangle) {
+func (v *View) musicRowContents(m Model, p AppPlayer, x, y, w, end int, devices bool, items []MusicItem, start, last, count int) {
 	h, n := m.HouseApps, m.Nav
 	r := n.route()
 	grid := r == "" || count == choose(m.Portrait, 9, 10)
@@ -632,7 +650,6 @@ func (v *View) musicRowContents(m Model, p AppPlayer, x, y, w, end int, devices 
 		if devices {
 			act = "player/" + it.ID
 		}
-		detail := fallback(it.Detail, it.Kind)
 		if grid {
 			cw, ch := (w-30)/cols, (end-y-80)/choose(m.Portrait, 3, 2)
 			d := min(cw-22, ch-65)
@@ -663,57 +680,63 @@ func (v *View) musicRowContents(m Model, p AppPlayer, x, y, w, end int, devices 
 				j += 2
 			}
 			xx, yy := x+15+j%cols*cw, y+80+j/cols*ch-n.MusicRemainder
-			v.sleeve(xx+(cw-d)/2, yy, d, it.Image, it.Name)
-			v.text(xx+cw/2, yy+d+23, 21, ink, cw-14, true, it.Name)
-			v.text(xx+cw/2, yy+d+47, 17, secondary, cw-14, false, detail)
-			v.hit(xx, yy, cw, ch, act)
+			v.musicTile(it, act, xx, yy, cw, ch, d)
 			continue
 		}
 		ch := (end - y - 88) / count
 		yy := y + 78 + j*ch - n.MusicRemainder
-		if image.Rect(x, yy, x+w, yy+ch).In(skip) {
-			continue
-		}
-		d := min(68, ch-10)
-		if it.Current {
-			v.box(x+12, yy, w-24, ch-2, 20, violet, .14, false)
-		} else if j > 0 {
-			v.box(x+106, yy, w-140, 1, 0, ink, .12, false)
-		}
-		if devices {
-			v.shelfIcon(x+55, yy+ch/2, 6, violet)
-		} else {
-			v.sleeve(x+24, yy+4, d, it.Image, it.Name)
-		}
-		if it.Current {
-			detail = choose(devices, "Selected", "Now playing") + "   /   " + detail
-		}
-		v.aligned(x+106, yy+ch/2-13, 23, ink, w-332, true, it.Name, true)
-		v.aligned(x+106, yy+ch/2+15, 18, secondary, w-332, false, detail, true)
-		tag := it.Kind
-		if tag == "queue" {
-			tag = ""
-		}
-		if it.Seconds > 0 {
-			tag += "   " + musicTime(it.Seconds)
-		}
-		if devices {
-			tag = ""
-		}
-		v.text(x+w-144, yy+ch/2, 18, secondary, 152, true, tag)
-		if it.Kind == "queue" && !it.Current && !h.Busy && slices.Contains(p.Controls, "queue") {
-			v.box(x+w-71, yy+ch/2-23, 46, 46, 23, white, .6, false)
-			v.line(x+w-58, yy+ch/2, x+w-38, yy+ch/2, 3, secondary)
-			v.hit(x+w-81, yy, 64, ch, "app/music-remove/"+p.ID+"/"+it.ID)
-		} else if a := enqueue(p, h, it.ID, 2); a != "" && it.Kind == "track" {
-			v.box(x+w-71, yy+ch/2-23, 46, 46, 23, white, .6, false)
-			v.text(x+w-48, yy+ch/2, 34, violet, 45, true, "+")
-			v.hit(x+w-81, yy, 64, ch, a)
-		} else {
-			v.arrow(x+w-48, yy+ch/2, 1, violet)
-		}
-		v.hit(x+14, yy, w-28, ch, act)
+		v.musicListRow(h, p, it, act, x, yy, w, ch, devices, j > 0)
 	}
+}
+
+func (v *View) musicTile(it MusicItem, act string, x, y, w, h, d int) {
+	v.sleeve(x+(w-d)/2, y, d, it.Image, it.Name)
+	v.text(x+w/2, y+d+23, 21, ink, w-14, true, it.Name)
+	v.text(x+w/2, y+d+47, 17, secondary, w-14, false, fallback(it.Detail, it.Kind))
+	v.hit(x, y, w, h, act)
+}
+
+func (v *View) musicListRow(h HouseApps, p AppPlayer, it MusicItem, act string, x, yy, w, ch int, devices, divider bool) {
+	detail := fallback(it.Detail, it.Kind)
+	d := min(68, ch-10)
+	if it.Current {
+		v.box(x+12, yy, w-24, ch-2, 20, violet, .14, false)
+	} else if divider {
+		v.box(x+106, yy, w-140, 1, 0, ink, .12, false)
+	}
+	if devices {
+		v.shelfIcon(x+55, yy+ch/2, 6, violet)
+	} else {
+		v.sleeve(x+24, yy+4, d, it.Image, it.Name)
+	}
+	if it.Current {
+		detail = choose(devices, "Selected", "Now playing") + "   /   " + detail
+	}
+	v.aligned(x+106, yy+ch/2-13, 23, ink, w-332, true, it.Name, true)
+	v.aligned(x+106, yy+ch/2+15, 18, secondary, w-332, false, detail, true)
+	tag := it.Kind
+	if tag == "queue" {
+		tag = ""
+	}
+	if it.Seconds > 0 {
+		tag += "   " + musicTime(it.Seconds)
+	}
+	if devices {
+		tag = ""
+	}
+	v.text(x+w-144, yy+ch/2, 18, secondary, 152, true, tag)
+	if it.Kind == "queue" && !it.Current && !h.Busy && slices.Contains(p.Controls, "queue") {
+		v.box(x+w-71, yy+ch/2-23, 46, 46, 23, white, .6, false)
+		v.line(x+w-58, yy+ch/2, x+w-38, yy+ch/2, 3, secondary)
+		v.hit(x+w-81, yy, 64, ch, "app/music-remove/"+p.ID+"/"+it.ID)
+	} else if a := enqueue(p, h, it.ID, 2); a != "" && it.Kind == "track" {
+		v.box(x+w-71, yy+ch/2-23, 46, 46, 23, white, .6, false)
+		v.text(x+w-48, yy+ch/2, 34, violet, 45, true, "+")
+		v.hit(x+w-81, yy, 64, ch, a)
+	} else {
+		v.arrow(x+w-48, yy+ch/2, 1, violet)
+	}
+	v.hit(x+14, yy, w-28, ch, act)
 }
 
 func (m Model) MusicWindow() (int, int) {
@@ -728,72 +751,135 @@ func (m Model) MusicWindow() (int, int) {
 	return min(end, m.Nav.Offset), min(end, m.Nav.Offset+m.musicCount()+prefetch)
 }
 
-// ScrollMusic moves a track list in logical pixels within the loaded catalog page.
-func (m *Model) ScrollMusic(delta int) bool {
-	if m.Page != "media" || m.HouseApps.MusicList == nil || m.Nav.route() == "" {
+// LayeredMusic reports whether the native Music projection has a scrolling
+// list. Special presentations (including calls and alerts) keep their own UI.
+func (m Model) LayeredMusic() bool {
+	if !m.Prefs.Native || m.Media.Enabled || m.Line.busy() || m.alerting() ||
+		m.Nav.Result != "" || m.Nav.route() == "" {
 		return false
 	}
+	list := m.HouseApps.MusicList
+	return list != nil && len(list.MusicItems) > 0 && m.MusicLoad() != ""
+}
+
+func (m Model) musicScrollGeometry() (row, columns, limit int) {
 	height, y := H, 100
 	if m.Portrait {
 		height, y = W, 246
 	}
 	count := m.musicCount()
-	row := (height - 132 - y - 88) / count
-	columns := 1
+	row, columns = (height-132-y-88)/count, 1
 	if count == choose(m.Portrait, 9, 10) {
 		columns = choose(m.Portrait, 3, 5)
 		row = (height - 132 - y - 80) / (count / columns)
 	}
-	remainingRows := (max(0, len(m.HouseApps.MusicList.MusicItems)-count) + columns - 1) / columns
-	position := min(max(0, m.Nav.Offset/columns*row+m.Nav.MusicRemainder+delta), remainingRows*row)
+	overflow := max(0, len(m.HouseApps.MusicList.MusicItems)-count)
+	return row, columns, ((overflow + columns - 1) / columns) * row
+}
+
+func (m Model) MusicPosition() int {
+	if !m.LayeredMusic() {
+		return 0
+	}
+	row, columns, limit := m.musicScrollGeometry()
+	return min(limit, max(0, m.Nav.Offset/columns*row+m.Nav.MusicRemainder))
+}
+
+// ScrollMusic moves within the loaded catalog in logical pixels.
+func (m *Model) ScrollMusic(delta int) bool {
+	if !m.LayeredMusic() {
+		return false
+	}
+	row, columns, limit := m.musicScrollGeometry()
+	position := min(limit, max(0, m.MusicPosition()+delta))
 	m.Nav.Offset, m.Nav.MusicRemainder = position/row*columns, position%row
 	return true
 }
 
-// Reuse the previous immutable frame when only the playlist position changed.
-func (v *View) scrollFrame(m Model, old *View) bool {
-	if old == nil || old.musicBase == nil {
-		return false
+func musicViewport(m Model, p AppPlayer, x, y, w, end int) *Viewport {
+	h := m.HouseApps
+	items := h.MusicList.MusicItems
+	row, columns, limit := m.musicScrollGeometry()
+	top, rowsPerBand := y+78, 2
+	if columns > 1 {
+		top, rowsPerBand = y+80, 1
 	}
-	previous := old.previous
-	before := previous.Nav
-	previous.Nav.Offset, previous.Nav.MusicRemainder = m.Nav.Offset, m.Nav.MusicRemainder
-	if previous != m || (before.Offset == 0) != (m.Nav.Offset == 0) {
-		return false
+	perBand := columns * rowsPerBand
+	visibleRows := m.musicCount() / columns
+	vp := &Viewport{
+		Bounds:     image.Rect(x, top, x+w, min(end-10, top+visibleRows*row)),
+		BandHeight: rowsPerBand * row,
+		Bands:      (len(items) + perBand - 1) / perBand,
+		MaxOffset:  limit,
 	}
-	items := m.HouseApps.MusicList.MusicItems
-	count := m.musicCount()
-	if (before.Offset+count >= len(items)) != (m.Nav.Offset+count >= len(items)) {
-		return false
+	// Artwork, labels and button permissions can change independently of the
+	// stationary shell. Continuation pages preserve keys for existing bands.
+	type revision struct {
+		Items          [5]MusicItem
+		Count          int
+		Queue, Enqueue string
 	}
-	*v = *old
-	v.previous = m
-	r := v.musicBase.Rect
-	ch := r.Dy() / count
-	dy := (before.Offset-m.Nav.Offset)*ch + before.MusicRemainder - m.Nav.MusicRemainder
-	v.RGBA = image.NewRGBA(old.Rect)
-	copy(v.Pix, old.Pix)
-	draw.Draw(v.RGBA, r, v.musicBase, r.Min, draw.Src)
-	overlap := r.Intersect(r.Add(image.Pt(0, dy)))
-	// Only reuse complete rows, whose original hit boxes were never clipped.
-	firstY := r.Min.Y - m.Nav.MusicRemainder
-	for overlap.Min.Y < overlap.Max.Y && (overlap.Min.Y-firstY)%ch != 0 {
-		overlap.Min.Y++
+	queue := ""
+	if !h.Busy && slices.Contains(p.Controls, "queue") {
+		queue = p.ID
 	}
-	for overlap.Max.Y > overlap.Min.Y && (overlap.Max.Y-firstY)%ch != 0 {
-		overlap.Max.Y--
+	add := enqueue(p, h, "", 2)
+	band := func(index int) revision {
+		first := index * perBand
+		k := revision{Count: min(perBand, len(items)-first), Queue: queue, Enqueue: add}
+		copy(k.Items[:], items[first:first+k.Count])
+		return k
 	}
-	draw.Draw(v.RGBA, overlap, old.RGBA, overlap.Min.Sub(image.Pt(0, dy)), draw.Src)
-	v.targets = append([]target(nil), old.targets[:old.musicFixedTargets]...)
-	for _, t := range old.targets[old.musicFixedTargets:] {
-		t.Rectangle = t.Rectangle.Add(image.Pt(0, dy))
-		if t.Rectangle.In(overlap) {
-			v.targets = append(v.targets, t)
+	vp.key = func(index int) any { return band(index) }
+	vp.identity = func(index int) any {
+		key := band(index)
+		for i := range key.Items {
+			key.Items[i].Image = nil
+			key.Items[i].ArtKey = ""
+		}
+		return key
+	}
+	vp.paint = func(v *View, index int) {
+		first := index * perBand
+		for j, it := range items[first:min(first+perBand, len(items))] {
+			act := "music-item/" + strconv.Itoa(first+j)
+			yy := v.Rect.Min.Y + j/columns*row
+			if columns == 1 {
+				v.musicListRow(h, p, it, act, x, yy, w, row, false, first+j > 0)
+			} else {
+				cw := (w - 30) / columns
+				v.musicTile(it, act, x+15+j%columns*cw, yy, cw, row, min(cw-22, row-65))
+			}
 		}
 	}
-	start := m.Nav.Offset
-	v.musicRowContents(m, m.MusicOutput(), r.Min.X, r.Min.Y-78, r.Dx(), r.Max.Y+10, false, items, start, min(len(items), start+count), count, overlap)
-	return true
+	return vp
 }
 
-func (v *View) HasMusicViewport() bool { return v.musicBase != nil }
+// MusicViewportContent updates the moving list and its paging controls using
+// an already prepared shell. Artwork and continuation data bypass full paints.
+func (m Model) MusicViewportContent(shell *Viewport) *Viewport {
+	x, y, width, end := 269, 100, W-293, H-132
+	if m.Portrait {
+		x, y, width, end = 24, 246, H-48, W-132
+	}
+	vp := musicViewport(m, m.MusicOutput(), x, y, width, end)
+	vp.Overlays = append(vp.Overlays, shell.Overlays...)
+	musicPagination(vp, m)
+	return vp
+}
+
+func musicPagination(v *Viewport, m Model) {
+	row, _, _ := m.musicScrollGeometry()
+	earlier, more := &v.Overlays[0], &v.Overlays[1]
+	earlier.Through = v.MaxOffset
+	if m.HouseApps.MusicPages[m.Nav.Depth] == 0 {
+		earlier.From = row
+	}
+	more.Through = v.MaxOffset
+	if !m.HouseApps.MusicList.MoreMusic {
+		more.Through--
+	}
+	for i := 2; i < len(v.Overlays); i++ {
+		v.Overlays[i].Through = v.MaxOffset
+	}
+}

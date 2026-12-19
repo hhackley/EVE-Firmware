@@ -47,6 +47,9 @@ func newRenderer(s *submission, w *gg.Window) (*backend.Renderer, error) {
 	if err := s.Program(orbSlot, shader.VsGLSL, frag); err != nil {
 		return nil, err
 	}
+	if err := s.Program(viewportProgram, shader.VsGLSL, viewportFragment); err != nil {
+		return nil, err
+	}
 	return backend.New(s, w)
 }
 

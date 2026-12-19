@@ -27,6 +27,8 @@ type frameKey struct {
 	width, height int
 	field         uint8
 	minute        int64
+	layeredMusic  bool
+	musicHeading  string
 }
 
 func keyFor(m glass.Model, w, h int, t time.Time) frameKey {
@@ -48,6 +50,15 @@ func keyFor(m glass.Model, w, h int, t time.Time) frameKey {
 		m.Media = glass.Playback{}
 	}
 	apps := m.HouseApps
+	layeredMusic, musicHeading := m.LayeredMusic(), ""
+	if layeredMusic {
+		m.Nav.Offset, m.Nav.MusicRemainder = 0, 0
+		musicHeading = apps.MusicList.Heading
+		m.HouseApps.MusicList = nil
+		if m.Bulletins.Health == "" {
+			minute = 0
+		}
+	}
 	switch m.Page {
 	case "calendar", "calendar-view", "reminders", "media", "intercom", "recipes", "browser", "litter":
 		if m.Prefs.Native && !m.Line.Enabled && !m.Media.Enabled {
@@ -81,7 +92,7 @@ func keyFor(m glass.Model, w, h int, t time.Time) frameKey {
 	default:
 		m.HouseApps = glass.HouseApps{}
 	}
-	return frameKey{m, w, h, field, minute}
+	return frameKey{m, w, h, field, minute, layeredMusic, musicHeading}
 }
 
 func (k *frameKey) route() string {
@@ -137,6 +148,8 @@ func (p *page) close() {
 	p.model.StopVideo()
 	p.returning.Store(true)
 	p.cancelFade()
+	p.resetScroll()
+	p.viewport.setSource(nil)
 	p.cancelWork("drawer")
 	p.stopOrb()
 	for i := range p.frames {
@@ -263,13 +276,14 @@ func (p *page) prepare(w *gg.Window, k frameKey, now time.Time, idle bool) {
 		return
 	}
 	reason, base := p.reason(&k)
-	if !idle && k.model.Page == "media" && p.current != nil && p.current.model.Page == "media" && p.current.width == k.width && p.current.height == k.height {
-		base = p.current.view
-	}
 	p.serial++
 	origin := keyFor(p.model, k.width, k.height, now)
 	j := &request{frameKey: k, id: p.serial, idle: idle}
 	p.job = j
+	drawModel := k.model
+	if k.layeredMusic {
+		drawModel.HouseApps.MusicList = p.model.HouseApps.MusicList
+	}
 	if profile {
 		log.Printf("miss route=%q key=%d size=%dx%d field=%d minute=%d idle=%t invalidation=%s", k.route(), j.id, k.width, k.height, k.field, k.minute, idle, reason)
 	}
@@ -279,7 +293,10 @@ func (p *page) prepare(w *gg.Window, k frameKey, now time.Time, idle bool) {
 		if profile {
 			times = make(map[string]time.Duration)
 		}
-		v := glass.PilotDraw(k.model, now, base, &j.cancel, times)
+		if scrollCapture != nil {
+			scrollCapture.fullPrepares.Add(1)
+		}
+		v := glass.PilotDrawLayered(drawModel, now, base, &j.cancel, times)
 		if profile {
 			log.Printf("prepare route=%q key=%d idle=%t ready_us=%d background_us=%d gradient_us=%d wallpaper_us=%d orb_us=%d veil_shadow_us=%d box_shadow_us=%d text_us=%d cancelled=%t", k.route(), j.id, idle, time.Since(start).Microseconds(), times["Background"].Microseconds(), times["Gradient"].Microseconds(), times["Wallpaper"].Microseconds(), times["Orb"].Microseconds(), times["Veil"].Microseconds(), times["Box"].Microseconds(), times["Text"].Microseconds(), v == nil)
 		}
@@ -349,6 +366,8 @@ func (p *page) resolve(w *gg.Window, width, height int, now time.Time) (*screen,
 	k := keyFor(p.model, width, height, now)
 	if p.current != nil && (p.current.width != width || p.current.height != height) {
 		p.cancelFade()
+		p.resetScroll()
+		p.model.ScrollMusic(0)
 		p.holding = false
 		p.flash = false
 		p.action = ""
@@ -361,7 +380,7 @@ func (p *page) resolve(w *gg.Window, width, height int, now time.Time) (*screen,
 	if j := p.job; j != nil && j.frameKey != k && (!j.idle || f == nil || p.holding) {
 		p.cancelWork("superseded")
 	}
-	if (p.holding && !p.musicDrag || p.flash) && p.current != nil {
+	if (p.holding && !p.scrollGesture.dragging || p.flash) && p.current != nil {
 		return p.current, true
 	}
 	if f == nil {

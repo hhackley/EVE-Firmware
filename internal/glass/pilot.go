@@ -44,21 +44,35 @@ func interrupted() bool {
 // PilotDraw returns immutable pixels and their own target list. A clock-only
 // refresh shares the immutable targets, never the registered pixel storage.
 func PilotDraw(m Model, now time.Time, previous *View, cancel *atomic.Bool, times map[string]time.Duration) *View {
+	return pilotDraw(m, now, previous, cancel, times, false)
+}
+
+// PilotDrawLayered prepares the stationary image and describes any GPU viewport.
+func PilotDrawLayered(m Model, now time.Time, previous *View, cancel *atomic.Bool, times map[string]time.Duration) *View {
+	return pilotDraw(m, now, previous, cancel, times, true)
+}
+
+// PilotViewportBand runs on the paint worker. It shares the painter lock with
+// full frames because the glass paint instrumentation is process-wide.
+func PilotViewportBand(v *Viewport, index int) *ViewportTile {
+	defer lockPainter()()
+	return viewportTile(v.BandBounds(index), func(dst *View) { v.paint(dst, index) })
+}
+
+func pilotDraw(m Model, now time.Time, previous *View, cancel *atomic.Bool, times map[string]time.Duration, layered bool) *View {
 	defer lockPainter()()
 	if cancel.Load() {
 		return nil
 	}
 	active = &paintJob{cancel, times}
 	defer func() { active = nil }()
-	var v View
+	v := View{layered: layered}
 	// The GPU already animates all three shells over this fallback layer.
 	// A second, unsynchronized software animation can flash between submits.
 	if m.Prefs.Native && (m.Page == "" || m.Page == "Conversation") {
 		m.Management.Config.Indicator = "static"
 	}
-	if v.scrollFrame(m, previous) {
-		v.lastDraw = now
-	} else if previous != nil && previous.clockBase != nil {
+	if previous != nil && previous.clockBase != nil {
 		v = *previous
 		v.RGBA = image.NewRGBA(previous.Rect)
 		copy(v.Pix, previous.Pix)

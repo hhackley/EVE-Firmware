@@ -3,11 +3,9 @@
 package main
 
 import (
-	"bytes"
 	"image"
 	"log"
 	"os"
-	"strings"
 	"time"
 
 	gg "github.com/go-gui-org/go-gui/gui"
@@ -55,14 +53,11 @@ func (p *page) build(w *gg.Window) gg.View {
 		p.stopOrb()
 	}
 	if f == nil {
+		p.navReady = false
+		p.updateViewport(nil)
 		return gg.Column(gg.ContainerCfg{Sizing: gg.FillFill, Color: gg.CurrentTheme().Cfg.ColorPanel})
 	}
 	p.navReady = f.frameKey == keyFor(p.model, width, height, wall)
-	if p.musicDrag && p.holding && p.navReady && p.musicLastY != p.musicFingerY {
-		p.model.ScrollMusic(p.musicLastY - p.musicFingerY)
-		p.musicLastY = p.musicFingerY
-		w.QueueCommand(func(w *gg.Window) { w.InvalidateLayout() })
-	}
 	if p.navReady {
 		p.cached = hit
 	}
@@ -84,7 +79,7 @@ func (p *page) build(w *gg.Window) gg.View {
 		p.action = ""
 		p.pressed = image.Rectangle{}
 		if !discard && old != nil && old.width == width && old.height == height && old.model.Page != p.model.Page &&
-			hit && p.transitionStep() != 0 && !(p.model.Prefs.Native && (old.route() == "Home" || old.route() == "Conversation" || f.route() == "Home" || f.route() == "Conversation")) {
+			hit && old.view.Viewport() == nil && p.transitionStep() != 0 && !(p.model.Prefs.Native && (old.route() == "Home" || old.route() == "Conversation" || f.route() == "Home" || f.route() == "Conversation")) {
 			p.step = p.transitionStep()
 			p.outgoing, p.fadeStart, p.lastFrame = old, now, now
 		}
@@ -93,8 +88,9 @@ func (p *page) build(w *gg.Window) gg.View {
 		}
 	}
 	v := f.view
+	p.updateViewport(f)
 	sx, sy := float32(width)/float32(v.Rect.Dx()), float32(height)/float32(v.Rect.Dy())
-	content := []gg.View{gg.Image(gg.ImageCfg{Src: p.musicSource(f), Width: float32(width), Height: float32(height)})}
+	content := []gg.View{gg.Image(gg.ImageCfg{Src: f.src, Width: float32(width), Height: float32(height)})}
 	if p.outgoing != nil {
 		step := p.step
 		elapsed := now.Sub(p.fadeStart)
@@ -144,9 +140,30 @@ func (p *page) build(w *gg.Window) gg.View {
 		content = append(content, gg.Column(gg.ContainerCfg{Float: true, FloatZIndex: 2, FloatOffsetX: float32(r.Min.X) * sx, FloatOffsetY: float32(r.Min.Y) * sy,
 			Sizing: gg.FixedFixed, Width: float32(r.Dx()) * sx, Height: float32(r.Dy()) * sy, Radius: gg.RadiusPx(radius), Color: gg.Color{R: 98, G: 70, B: 234, A: 38}}))
 	}
-	point := func(e gg.EventCtx) image.Point {
-		return image.Pt(int((e.Event.MouseX-e.Layout.Shape.X)/sx), int((e.Event.MouseY-e.Layout.Shape.Y)/sy))
+	point := func(e gg.EventCtx, x, y float32) image.Point {
+		return image.Pt(int((x-e.Layout.Shape.X)/sx), int((y-e.Layout.Shape.Y)/sy))
 	}
+	drag := func(e gg.EventCtx, x, y float32) {
+		if !p.holding || !p.scrollFromViewport || !p.canScrollMusic() {
+			return
+		}
+		pt := point(e, x, y)
+		if !p.scrollGesture.dragging {
+			if !verticalDrag(p.origin, pt) {
+				return
+			}
+			p.scrollGesture.dragging = true
+			hadHighlight := !p.pressed.Empty()
+			p.clearScrollPress()
+			if hadHighlight {
+				w.InvalidateLayout()
+			}
+		}
+		delta := p.scrollGesture.move(pt.Y, time.Now())
+		p.moveMusic(w, delta, scrollTime(x, y, false))
+		e.Consume()
+	}
+
 	return gg.Column(gg.ContainerCfg{ID: "eve-glass", Sizing: gg.FillFill, Padding: gg.NoPadding, Content: content,
 		OnMouseDown: func(e gg.EventCtx) {
 			p.cancelFade()
@@ -155,15 +172,11 @@ func (p *page) build(w *gg.Window) gg.View {
 			if p.job != nil && p.job.idle {
 				p.cancelWork("touch")
 			}
-			pt := point(e)
+			pt := point(e, e.Event.MouseX, e.Event.MouseY)
 			p.origin = pt
-			p.musicDrag = false
-			p.musicMotion++
-			p.musicLastY, p.musicFingerY = pt.Y, pt.Y
-			p.musicVelocity = 0
-			p.musicMoveAt = time.Now()
-			p.action = v.Tap(pt.X, pt.Y)
-			p.pressed = v.ButtonBounds(pt)
+			p.scrollGesture.begin(pt.Y, p.lastInput)
+			p.scrollFromViewport = p.canScrollMusic() && pt.In(p.viewport.source.Bounds)
+			p.action, p.pressed = p.hitAt(f, pt)
 			p.flash = p.action != "" && !p.pressed.Empty()
 			if profile {
 				if down := p.down.Swap(nil); down != nil {
@@ -173,49 +186,25 @@ func (p *page) build(w *gg.Window) gg.View {
 			e.Consume()
 			w.InvalidateLayout()
 		},
+		OnGesture: func(e gg.EventCtx) {
+			// go-gui emits the initial pan without a matching mouse move.
+			if e.Event.GestureType == gg.GesturePan && e.Event.GesturePhase == gg.GesturePhaseBegan {
+				drag(e, e.Event.CentroidX, e.Event.CentroidY)
+			}
+		},
 		OnMouseMove: func(e gg.EventCtx) {
-			if !p.holding {
-				return
-			}
-			pt := point(e)
-			if !p.musicDrag {
-				a := v.Tap(p.origin.X, p.origin.Y)
-				dy := pt.Y - p.origin.Y
-				dx := pt.X - p.origin.X
-				if !strings.HasPrefix(a, "music-item/") && !strings.HasPrefix(a, "app/music-enqueue/") || dy*dy < 64 || dy*dy < dx*dx || !p.model.ScrollMusic(0) {
-					return
-				}
-				p.musicDrag = true
-				w.InvalidateLayout()
-				p.action = ""
-				p.flash = false
-				p.pressed = image.Rectangle{}
-			}
-			p.musicFingerY = pt.Y
-			if p.job == nil && p.navReady {
-				delta := p.musicLastY - pt.Y
-				elapsed := max(8, time.Since(p.musicMoveAt).Milliseconds())
-				p.musicVelocity = min(80, max(-80, delta*33/int(elapsed)))
-				p.musicMoveAt = time.Now()
-				p.model.ScrollMusic(delta)
-				p.musicLastY = pt.Y
-				w.InvalidateLayout()
-			}
-			e.Consume()
+			drag(e, e.Event.MouseX, e.Event.MouseY)
 		},
 		OnMouseUp: func(e gg.EventCtx) {
-			pt := point(e)
-			dy, dx := pt.Y-p.origin.Y, pt.X-p.origin.X
-			beganOnRow := strings.HasPrefix(v.Tap(p.origin.X, p.origin.Y), "music-item/")
-			coalesced := p.holding && beganOnRow && dy*dy >= 64 && dy*dy > dx*dx && p.model.ScrollMusic(0)
-			if p.musicDrag || coalesced {
-				p.model.ScrollMusic(p.musicLastY - pt.Y)
-				p.musicDrag, p.holding, p.flash = false, false, false
-				p.action = ""
-				p.pressed = image.Rectangle{}
-				if time.Since(p.musicMoveAt) < 100*time.Millisecond && !p.model.Reduced {
-					p.coastMusic(w, p.musicMotion, p.model.HouseAppRoute(), p.musicVelocity)
+			pt := point(e, e.Event.MouseX, e.Event.MouseY)
+			if p.scrollGesture.dragging || p.holding && p.scrollFromViewport && verticalDrag(p.origin, pt) {
+				if p.holding && p.canScrollMusic() {
+					delta := p.scrollGesture.move(pt.Y, time.Now())
+					p.moveMusic(w, delta, scrollTime(e.Event.MouseX, e.Event.MouseY, true))
+					p.coastMusic(w)
 				}
+				p.scrollGesture.dragging, p.holding = false, false
+				p.clearScrollPress()
 				e.Consume()
 				w.InvalidateLayout()
 				return
@@ -225,7 +214,10 @@ func (p *page) build(w *gg.Window) gg.View {
 			p.lastInput = time.Now()
 			action := p.action
 			p.action = ""
-			action = releaseAction(f, action, p.origin, pt)
+			action = resolveRelease(f, action, p.origin, pt, func(pt image.Point) string {
+				a, _ := p.hitAt(f, pt)
+				return a
+			})
 			if held && action != "" && !p.returning.Load() && f == p.current && p.accept(f, action) {
 				if !p.flash {
 					p.feedback = time.Time{}
@@ -255,6 +247,12 @@ func (p *page) build(w *gg.Window) gg.View {
 }
 
 func releaseAction(f *screen, pressed string, start, end image.Point) string {
+	return resolveRelease(f, pressed, start, end, func(pt image.Point) string {
+		return f.view.Tap(pt.X, pt.Y)
+	})
+}
+
+func resolveRelease(f *screen, pressed string, start, end image.Point, hit func(image.Point) string) string {
 	if action := f.view.SliderRelease(start, end); action != "" {
 		return action
 	}
@@ -262,7 +260,7 @@ func releaseAction(f *screen, pressed string, start, end image.Point) string {
 	if start.Y > 120 && delta.Y*delta.Y > delta.X*delta.X && (delta.Y > 70 || delta.Y < -70) {
 		return f.model.HouseSwipe(delta.Y)
 	}
-	if f.view.Tap(end.X, end.Y) == pressed {
+	if hit(end) == pressed {
 		return pressed
 	}
 	return ""
@@ -271,13 +269,22 @@ func releaseAction(f *screen, pressed string, start, end image.Point) string {
 // Frame reports helper acknowledgement only. There is no scanout fence.
 type submission struct {
 	backend.Sink
-	sh    *shell.Shell
-	batch orbBatch
+	sh       *shell.Shell
+	batch    orbBatch
+	viewport viewportBatch
+	scroll   *scrollProfile
 }
 
 func (s *submission) Texture(id uint32, w, h, x, y, rw, rh int, pix []byte) error {
-	start := time.Now()
+	var start time.Time
+	if profile || s.scroll != nil {
+		start = time.Now()
+	}
 	err := s.Sink.Texture(id, w, h, x, y, rw, rh, pix)
+	if s.scroll != nil {
+		s.scroll.uploadBytes += len(pix)
+		s.scroll.uploadTime += time.Since(start)
+	}
 	if profile && len(pix) >= 128*1024 {
 		log.Printf("texture bytes=%d ipc_us=%d ok=%t", len(pix), time.Since(start).Microseconds(), err == nil)
 	}
@@ -295,8 +302,27 @@ func (s *submission) Frame(rot int, c [4]float32, q []float32, r []uint32) (uint
 			return 0, 0, err
 		}
 	}
+	layered := p != nil && p.current != nil && p.viewport.source != nil
+	if layered {
+		var err error
+		f := p.current
+		q, r, err = s.composeViewport(&p.viewport, f.width, f.height, f.view.Rect.Size(), q, r)
+		if err != nil {
+			return 0, 0, err
+		}
+	}
+	submit := time.Now()
 	a, b, err := s.Sink.Frame(rot, c, q, r)
 	end := time.Now()
+	if s.scroll != nil {
+		s.scroll.frame(p, layered, submit, end, a, b, err)
+	}
+	if layered && err == nil {
+		p.viewport.displayed = p.viewport.offset
+		p.viewport.movement = false
+		p.viewport.touch = time.Time{}
+		p.viewport.prepare(p.window, s.scroll)
+	}
 	if panel != nil && err == nil && p != nil && p.current != nil && p.navReady {
 		panel.submitted()
 	}
@@ -354,7 +380,20 @@ func (p *page) transitionStep() time.Duration {
 // navigation choice from the visible rail. Never replay a stale control.
 func (p *page) accept(f *screen, action string) bool {
 	k := keyFor(p.model, f.width, f.height, time.Now())
-	if k.model == f.model || p.model.SameDailyTarget(f.model, action) || p.model.SameNavigationTarget(f.model, action) {
+	live := p.model
+	if f.layeredMusic && k.layeredMusic {
+		live.Nav.Offset, live.Nav.MusicRemainder = 0, 0
+		switch action {
+		case "More", "Earlier", "Back", "Home":
+			// Navigation remains available while list artwork refreshes.
+		default:
+			if p.viewportList != p.model.HouseApps.MusicList {
+				return false
+			}
+		}
+	}
+	if k.model == f.model && k.layeredMusic == f.layeredMusic && k.musicHeading == f.musicHeading ||
+		p.model.SameDailyTarget(f.model, action) || live.SameNavigationTarget(f.model, action) {
 		return true
 	}
 	// The same snapshot controls stay in place while image age, pixels or
@@ -386,60 +425,4 @@ func (p *page) accept(f *screen, action string) bool {
 		}
 	}
 	return false
-}
-
-func (p *page) coastMusic(w *gg.Window, motion uint64, route string, speed int) {
-	if speed == 0 {
-		return
-	}
-	time.AfterFunc(time.Second/30, func() {
-		w.QueueCommand(func(w *gg.Window) {
-			if p.musicMotion != motion || p.model.Page != "media" || p.model.HouseAppRoute() != route {
-				return
-			}
-			if p.job == nil && p.navReady {
-				p.model.ScrollMusic(speed)
-				w.InvalidateLayout()
-			}
-			p.coastMusic(w, motion, route, speed*4/5)
-		})
-	})
-}
-
-// Keep the playlist texture resident. The renderer accepts tightly packed
-// full-width scanlines and uploads only the changed vertical band.
-func (p *page) musicSource(f *screen) string {
-	if !f.view.HasMusicViewport() {
-		p.musicFrame = nil
-		return f.src
-	}
-	if p.musicSurface == nil {
-		p.musicSurface = backend.NewLive("eve-music")
-	}
-	if p.musicFrame != f {
-		v := f.view
-		r := v.Rect
-		if old := p.musicFrame; old != nil && old.view.Rect == r {
-			stride := v.Stride
-			for r.Min.Y < r.Max.Y {
-				i := r.Min.Y * stride
-				if !bytes.Equal(v.Pix[i:i+stride], old.view.Pix[i:i+stride]) {
-					break
-				}
-				r.Min.Y++
-			}
-			for r.Max.Y > r.Min.Y {
-				i := (r.Max.Y - 1) * stride
-				if !bytes.Equal(v.Pix[i:i+stride], old.view.Pix[i:i+stride]) {
-					break
-				}
-				r.Max.Y--
-			}
-		}
-		if !r.Empty() {
-			p.musicSurface.Write(v.Rect.Dx(), v.Rect.Dy(), r, v.Pix[r.Min.Y*v.Stride:r.Max.Y*v.Stride])
-		}
-		p.musicFrame = f
-	}
-	return p.musicSurface.Src()
 }

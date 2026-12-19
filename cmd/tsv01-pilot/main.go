@@ -51,31 +51,28 @@ var panel interface {
 }
 
 type page struct {
-	musicSurface  *backend.Live
-	musicFrame    *screen
-	musicDrag     bool
-	musicLastY    int
-	musicFingerY  int
-	musicVelocity int
-	musicMotion   uint64
-	musicMoveAt   time.Time
-	wall          func() time.Time
-	model         glass.Model
-	lab           *house.Lab
-	frames        [slots]*screen
-	job           *request
-	serial, fresh uint64
-	holding, low  bool
-	orb           *image.RGBA
-	orbTimer      *time.Timer
-	deadline      time.Time
-	flash         bool
-	window        *gg.Window
-	lastInput     time.Time
-	fastFrames    int
-	step          time.Duration
-	navReady      bool
-	cached        bool
+	viewport           nativeViewport
+	viewportScreen     *screen
+	viewportList       *glass.AppReply
+	scrollGesture      scrollGesture
+	scrollFromViewport bool
+	wall               func() time.Time
+	model              glass.Model
+	lab                *house.Lab
+	frames             [slots]*screen
+	job                *request
+	serial, fresh      uint64
+	holding, low       bool
+	orb                *image.RGBA
+	orbTimer           *time.Timer
+	deadline           time.Time
+	flash              bool
+	window             *gg.Window
+	lastInput          time.Time
+	fastFrames         int
+	step               time.Duration
+	navReady           bool
+	cached             bool
 
 	current, outgoing             *screen
 	sequence                      uint64
@@ -204,6 +201,7 @@ func contacts(sh *shell.Shell, w *gg.Window, r *backend.Renderer, width *atomic.
 					if panel != nil {
 						if p, ok := sh.Top().(*page); ok {
 							p.holding, p.flash, p.action = false, false, ""
+							p.resetScroll()
 							p.returning.Store(false)
 							p.apply("Back")
 							p.advance()
@@ -219,6 +217,9 @@ func contacts(sh *shell.Shell, w *gg.Window, r *backend.Renderer, width *atomic.
 				})
 				return
 			}
+		}
+		if scrollCapture != nil && phase != backend.Began {
+			scrollCapture.input(t.X, t.Y, phase == backend.Ended, t.At)
 		}
 		r.Touch(phase, uint64(t.ID), float32(t.X), float32(t.Y))
 	}
@@ -257,12 +258,16 @@ func run(parent context.Context) error {
 		return err
 	}
 	defer c.VideoClose(layer)
+	scrollCapture = openScrollProfile()
+	if scrollCapture != nil {
+		defer scrollCapture.close()
+	}
 	sh := shell.New()
 	var settings schema.Screen
 	gg.SetTheme(appearance.Look(settings.Style, settings.Theme, b.UISize, settings.Font, settings.Custom))
 	vw, vh := d.Size()
 	w := gg.SimpleWindow("EVE", vw, vh, sh, func(w *gg.Window) { w.SetView(home(sh, stop)) })
-	r, err := newRenderer(&submission{Sink: surface.UILayer{C: c, ID: layer}, sh: sh}, w)
+	r, err := newRenderer(&submission{Sink: surface.UILayer{C: c, ID: layer}, sh: sh, scroll: scrollCapture}, w)
 	if err != nil {
 		return err
 	}
@@ -307,6 +312,7 @@ func run(parent context.Context) error {
 						w.QueueCommand(func(w *gg.Window) {
 							if p, ok := sh.Top().(*page); ok {
 								p.holding, p.flash, p.action = false, false, ""
+								p.resetScroll()
 							}
 							rotation.Add(1)
 							d.SetOrientation(rot)

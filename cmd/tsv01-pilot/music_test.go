@@ -5,6 +5,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"image"
+	"image/draw"
 	"os"
 	"strconv"
 	"sync/atomic"
@@ -244,63 +246,197 @@ func TestIdleKitchenToQueue(t *testing.T) {
 	}
 }
 
-func TestPlaylistDragWindow(t *testing.T) {
+func playlistFixture(portrait bool) glass.Model {
+	m := glass.Model{Page: "media", Portrait: portrait}
+	m.Prefs.Native = true
+	h := &m.HouseApps
+	h.Player = "kitchen"
+	h.Reply = &glass.AppReply{Players: []glass.AppPlayer{{AppSource: glass.AppSource{ID: "kitchen", Name: "Kitchen"}, MusicAssistant: true,
+		Controls: []string{"browse", "queue"}}}}
+	m.Apply("shelf/4")
+	h.MusicList = &glass.AppReply{}
+	for i := 0; i < 60; i++ {
+		h.MusicList.MusicItems = append(h.MusicList.MusicItems,
+			glass.MusicItem{ID: strconv.Itoa(i), Kind: "track", Name: "Playlist track", Detail: "Artist"})
+	}
+	return m
+}
+
+func TestPlaylistViewportHitsAndAppearance(t *testing.T) {
 	for _, portrait := range []bool{false, true} {
-		m := glass.Model{Page: "media", Portrait: portrait}
-		m.Prefs.Native = true
-		h := &m.HouseApps
-		h.Player = "kitchen"
-		h.Reply = &glass.AppReply{Players: []glass.AppPlayer{{AppSource: glass.AppSource{ID: "kitchen", Name: "Kitchen"}, MusicAssistant: true}}}
-		m.Apply("shelf/4")
-		list := &glass.AppReply{}
-		for i := 0; i < 60; i++ {
-			list.MusicItems = append(list.MusicItems, glass.MusicItem{Kind: "track", Name: "Playlist track", Detail: "Artist"})
+		t.Run(fmt.Sprint(portrait), func(t *testing.T) {
+			m := playlistFixture(portrait)
+			now := time.Now()
+			shell := glass.PilotDrawLayered(m, now, nil, new(atomic.Bool), nil)
+			src := shell.Viewport()
+			if src == nil {
+				t.Fatal("missing viewport")
+			}
+			v := nativeViewport{source: src}
+			dst := image.NewRGBA(shell.Rect)
+			draw.Draw(dst, dst.Bounds(), shell, image.Point{}, draw.Src)
+			for i := 0; i < 6; i++ {
+				tile := glass.PilotViewportBand(src, i)
+				v.slots[i] = viewportBand{tile: tile, index: i, key: src.BandKey(i)}
+				r := tile.Rect.Intersect(src.Bounds)
+				draw.Draw(dst, r, tile, r.Min, draw.Over)
+			}
+			for _, o := range src.Overlays {
+				if o.Visible(0) {
+					draw.Draw(dst, o.Rect, o, o.Rect.Min, draw.Over)
+				}
+			}
+			software := glass.PilotDraw(m, now, nil, new(atomic.Bool), nil)
+			// Alpha blending can differ slightly when a layered pixel has
+			// several overlapping paint operations.
+			mismatch := 0
+			for i, want := range software.Pix {
+				if delta := int(dst.Pix[i]) - int(want); delta > 4 || delta < -4 {
+					mismatch++
+				}
+			}
+			if mismatch > len(software.Pix)/1000 {
+				t.Fatalf("layered appearance diverged at %d channels", mismatch)
+			}
+			k := keyFor(m, shell.Rect.Dx(), shell.Rect.Dy(), now)
+			for range 23 {
+				m.ScrollMusic(7)
+				v.move(m.MusicPosition(), time.Time{})
+				v.displayed = v.offset
+				first, _ := m.MusicWindow()
+				top := src.Bounds.Min
+				bottom := src.Bounds.Max
+				for _, test := range []struct {
+					pt   image.Point
+					want string
+				}{
+					{top.Add(image.Pt(40, 0)), "music-item/" + strconv.Itoa(first)},
+					{image.Pt(bottom.X-49, top.Y), "app/music-enqueue/kitchen/2/" + strconv.Itoa(first)},
+					{top.Add(image.Pt(40, -1)), ""},
+					{image.Pt(top.X+40, bottom.Y), ""},
+				} {
+					a, r := v.hit(test.pt)
+					if a != test.want || !r.Empty() && !r.In(src.Bounds) {
+						t.Fatalf("hit %v at offset %d = %q %v, want %q", test.pt, v.offset, a, r, test.want)
+					}
+				}
+				if keyFor(m, shell.Rect.Dx(), shell.Rect.Dy(), now) != k {
+					t.Fatal("scroll changed the stationary key")
+				}
+			}
+			m.ScrollMusic(999999)
+			first, end := m.MusicWindow()
+			if end != 60 || first < 48 || m.Nav.MusicRemainder != 0 {
+				t.Fatal("bottom clamp")
+			}
+		})
+	}
+}
+
+func TestMusicViewportInvalidationAndBudget(t *testing.T) {
+	m := playlistFixture(false)
+	now := time.Now()
+	view := glass.PilotDrawLayered(m, now, nil, new(atomic.Bool), nil)
+	src := view.Viewport()
+	v := nativeViewport{source: src}
+	sink := new(nativeSink)
+	s := &submission{Sink: sink}
+	// Visit more bands than fit in the helper's reserved pool.
+	for i := 0; i < src.Bands; i++ {
+		v.offset = min(i*src.BandHeight, src.MaxOffset)
+		v.ready = viewportBand{tile: glass.PilotViewportBand(src, i), index: i, key: src.BandKey(i)}
+		if _, _, err := s.composeViewport(&v, glass.W, glass.H, view.Rect.Size(), nil, nil); err != nil {
+			t.Fatal(err)
 		}
-		h.MusicList = list
-		var previous *glass.View
-		var total time.Duration
-		for i := 0; i < 10; i++ {
-			if !m.ScrollMusic(7) {
-				t.Fatal("scroll ignored")
-			}
-			if i == 0 && (m.Nav.Offset != 0 || m.Nav.MusicRemainder != 7) {
-				t.Fatal("sub-row drag lost")
-			}
-			times := map[string]time.Duration{}
-			start := time.Now()
-			v := glass.PilotDraw(m, start, previous, new(atomic.Bool), times)
-			previous = v
-			if i > 0 {
-				total += time.Since(start)
-			}
-			x, y := 400, 179
-			if portrait {
-				x, y = 100, 325
-			}
-			first, _ := m.MusicWindow()
-			if got := v.Tap(x, y); got != "music-item/"+strconv.Itoa(first) {
-				t.Fatalf("hit %q at first visible row %d", got, first)
+	}
+	count := 0
+	for _, b := range v.slots {
+		if b.tile != nil {
+			count++
+			if len(b.tile.Pix) != 0 {
+				t.Fatal("resident GPU band retained its pixel buffer")
 			}
 		}
-		t.Logf("portrait=%t warm mean frame preparation %v", portrait, total/9)
-		m.ScrollMusic(999999)
-		first, end := m.MusicWindow()
-		if end != 60 || first < 48 || m.Nav.MusicRemainder != 0 {
-			t.Fatal("bottom clamp")
+	}
+	if count != viewportSlots || src.BandBounds(0).Dx()*src.BandHeight*4*count > 9<<20 {
+		t.Fatalf("viewport exceeded track texture budget, %d bands", count)
+	}
+	idx := src.Bands - 1
+	last := v.slot(idx)
+	if last < 0 {
+		t.Fatal("latest band evicted")
+	}
+	k := keyFor(m, glass.W, glass.H, now)
+	updated := *m.HouseApps.MusicList
+	updated.MusicItems = append([]glass.MusicItem(nil), updated.MusicItems...)
+	updated.MusicItems[len(updated.MusicItems)-1].Image = image.NewRGBA(image.Rect(0, 0, 20, 20))
+	m.HouseApps.MusicList = &updated
+	v.setSource(m.MusicViewportContent(src))
+	if keyFor(m, glass.W, glass.H, now) != k || v.slot(idx) != last || !v.slots[last].stale {
+		t.Fatal("artwork invalidated chrome or removed the currently displayed item")
+	}
+	updated = *m.HouseApps.MusicList
+	updated.MusicItems = append([]glass.MusicItem(nil), updated.MusicItems...)
+	updated.MusicItems[len(updated.MusicItems)-1].ID = "different"
+	m.HouseApps.MusicList = &updated
+	v.setSource(m.MusicViewportContent(src))
+	if v.slot(idx) >= 0 {
+		t.Fatal("stale action remained resident after item changed")
+	}
+}
+
+func TestMusicViewportLibraryPaging(t *testing.T) {
+	for _, portrait := range []bool{false, true} {
+		m := playlistFixture(portrait)
+		list := m.HouseApps.MusicList
+		m.Apply("shelf/1")
+		m.HouseApps.MusicList = list
+		view := glass.PilotDrawLayered(m, time.Now(), nil, new(atomic.Bool), nil)
+		src := view.Viewport()
+		columns := 5
+		if portrait {
+			columns = 3
+		}
+		v := nativeViewport{source: src}
+		v.ready = viewportBand{tile: glass.PilotViewportBand(src, 1), index: 1, key: src.BandKey(1)}
+		band := v.ready.tile
+		v.slots[0], v.ready = v.ready, viewportBand{}
+		// Move into the next artwork row, and leave it partially visible.
+		m.ScrollMusic(src.BandHeight + 20)
+		v.displayed = m.MusicPosition()
+		pt := band.Rect.Min.Sub(image.Pt(0, v.displayed)).Add(image.Pt(80, 30))
+		if got, _ := v.hit(pt); got != "music-item/"+strconv.Itoa(columns) {
+			t.Fatalf("portrait=%t grid hit %q", portrait, got)
+		}
+		if !src.Overlays[0].Visible(v.displayed) || !src.Overlays[1].Visible(v.displayed) {
+			t.Fatal("pagination controls missing in the middle of the catalog")
+		}
+		m.ScrollMusic(src.MaxOffset)
+		if m.MusicPosition() != src.MaxOffset || src.Overlays[1].Visible(m.MusicPosition()) {
+			t.Fatal("last local page is not clamped")
 		}
 	}
 }
 
 func TestPlaylistContinuationKeepsScroll(t *testing.T) {
-	m := glass.Model{}
+	m := playlistFixture(false)
 	h := &m.HouseApps
 	m.Nav.Offset, m.Nav.MusicRemainder = 53, 12
-	h.MusicList = &glass.AppReply{NextMusicOffset: 60, MoreMusic: true, MusicItems: make([]glass.MusicItem, 60)}
+	h.MusicList.NextMusicOffset, h.MusicList.MoreMusic = 60, true
+	now := time.Now()
+	before := keyFor(m, glass.W, glass.H, now)
+	position := m.MusicPosition()
+	drawn := glass.PilotDrawLayered(m, now, nil, new(atomic.Bool), nil).Viewport()
 	a := new(kitchenApps)
 	r := appResult{request: "music-browse", extend: true, ok: true, option: 60, reply: &glass.AppReply{MusicItems: []glass.MusicItem{{Name: "Next page"}}}}
 	a.apply(&m, r)
 	if len(h.MusicList.MusicItems) != 61 || h.MusicList.MusicItems[60].Name != "Next page" || m.Nav.Offset != 53 || m.Nav.MusicRemainder != 12 {
 		t.Fatal("continuation replaced viewport")
+	}
+	next := m.MusicViewportContent(drawn)
+	if keyFor(m, glass.W, glass.H, now) != before || position != m.MusicPosition() ||
+		drawn.BandKey(27) != next.BandKey(27) || next.MaxOffset <= drawn.MaxOffset {
+		t.Fatal("continuation invalidated chrome or jumped past resident content")
 	}
 	a.apply(&m, r)
 	if len(h.MusicList.MusicItems) != 61 {

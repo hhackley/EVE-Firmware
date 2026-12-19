@@ -39,9 +39,23 @@ func (c canvas) at(x, y int) rgb {
 func (c canvas) put(x, y int, a rgb) {
 	c.SetRGBA(x, y, color.RGBA{uint8(a.r + .5), uint8(a.g + .5), uint8(a.b + .5), 255})
 }
-func (c canvas) blend(x, y int, a rgb, f float64) { c.put(x, y, c.at(x, y).mix(a, f)) }
-func sq(x float64) float64                        { return x * x }
-func glow(x, y float64) float64                   { return math.Exp(-x*x - y*y) }
+func (c canvas) blend(x, y int, a rgb, f float64) {
+	p := c.RGBAAt(x, y)
+	if p.A == 255 {
+		c.put(x, y, rgb{float64(p.R), float64(p.G), float64(p.B)}.mix(a, f))
+		return
+	}
+	f = clip(f)
+	// Tiles are painted in premultiplied RGBA and composited over the fixed shell.
+	c.SetRGBA(x, y, color.RGBA{
+		uint8(a.r*f + float64(p.R)*(1-f) + .5),
+		uint8(a.g*f + float64(p.G)*(1-f) + .5),
+		uint8(a.b*f + float64(p.B)*(1-f) + .5),
+		uint8(255*f + float64(p.A)*(1-f) + .5),
+	})
+}
+func sq(x float64) float64      { return x * x }
+func glow(x, y float64) float64 { return math.Exp(-x*x - y*y) }
 
 func paintWallpaper(c canvas) {
 	if pilotBuild {

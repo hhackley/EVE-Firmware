@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -68,11 +69,19 @@ func TestNativeState(t *testing.T) {
 	}
 }
 
-type nativeSink struct{ orb atomic.Bool }
+type nativeSink struct {
+	orb      atomic.Bool
+	uploaded uint64
+	rotation int
+}
 
-func (*nativeSink) Program(int, string, string) error                          { return nil }
-func (*nativeSink) Texture(uint32, int, int, int, int, int, int, []byte) error { return nil }
-func (s *nativeSink) Frame(_ int, _ [4]float32, _ []float32, r []uint32) (uint32, uint32, error) {
+func (*nativeSink) Program(int, string, string) error { return nil }
+func (s *nativeSink) Texture(_ uint32, _, _, _, _, _, _ int, pix []byte) error {
+	s.uploaded += uint64(len(pix))
+	return nil
+}
+func (s *nativeSink) Frame(rot int, _ [4]float32, _ []float32, r []uint32) (uint32, uint32, error) {
+	s.rotation = rot
 	if len(r) >= 40 && r[len(r)-40] == orbSlot {
 		s.orb.Store(true)
 	}
@@ -239,7 +248,13 @@ func TestPlaylistContactMovesBeforeRelease(t *testing.T) {
 		h.MusicList.MusicItems[i] = glass.MusicItem{Name: "Song", Kind: "track"}
 	}
 	sh.Push(p)
-	r, err := newRenderer(&submission{Sink: new(nativeSink), sh: sh}, w)
+	sink := new(nativeSink)
+	metrics := &scrollProfile{samples: make(chan scrollSample, 128)}
+	metrics.enabled.Store(true)
+	previousCapture := scrollCapture
+	scrollCapture = metrics
+	defer func() { scrollCapture = previousCapture }()
+	r, err := newRenderer(&submission{Sink: sink, sh: sh, scroll: metrics}, w)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,34 +263,114 @@ func TestPlaylistContactMovesBeforeRelease(t *testing.T) {
 	defer func() { cancel(); <-done; p.close() }()
 	wait := func(check func() bool) {
 		t.Helper()
+		var state string
 		for ctx.Err() == nil {
-			result := make(chan bool, 1)
-			w.QueueCommand(func(*gg.Window) { result <- check() })
+			type status struct {
+				ok    bool
+				state string
+			}
+			result := make(chan status, 1)
+			w.QueueCommand(func(*gg.Window) {
+				ok := check()
+				result <- status{ok, fmt.Sprintf("from=%t holding=%t drag=%t offset=%d displayed=%d lastY=%d canScroll=%t position=%d work=%t ready=%t nav=%t",
+					p.scrollFromViewport, p.holding, p.scrollGesture.dragging, p.viewport.offset, p.viewport.displayed, p.scrollGesture.lastY, p.canScrollMusic(), p.model.MusicPosition(), p.viewport.work != nil, p.viewport.ready.tile != nil, p.navReady)}
+			})
 			select {
-			case ok := <-result:
-				if ok {
+			case got := <-result:
+				state = got.state
+				if got.ok {
 					return
 				}
 			case <-ctx.Done():
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		t.Fatal("touch or presentation timed out")
+		t.Fatal("touch or presentation timed out", state)
 	}
-	wait(func() bool { return p.navReady })
+	wait(func() bool { return p.navReady && p.viewport.next() < 0 })
 	var width atomic.Int32
+	var epoch atomic.Uint32
 	width.Store(1280)
-	send := contacts(sh, w, r, &width, new(atomic.Uint32))
+	send := contacts(sh, w, r, &width, &epoch)
 	send(touch.Contact{ID: 1, Phase: touch.Down, X: 500, Y: 450})
 	wait(func() bool { return p.holding })
-	for _, y := range []int{430, 412, 397, 385} {
+	send(touch.Contact{ID: 1, Phase: touch.Move, X: 500, Y: 410})
+	wait(func() bool { return p.viewport.displayed == 40 && p.viewport.next() < 0 })
+	var uploaded uint64
+	var initial *screen
+	var serial uint64
+	wait(func() bool {
+		for len(metrics.samples) > 0 {
+			<-metrics.samples
+		}
+		uploaded, initial, serial = sink.uploaded, p.current, p.serial
+		p.navReady = false
+		p.job = &request{frameKey: p.current.frameKey} // Simulate an outstanding paint.
+		return true
+	})
+	for _, y := range []int{404, 397, 385} {
 		send(touch.Contact{ID: 1, Phase: touch.Move, X: 500, Y: y})
-		time.Sleep(30 * time.Millisecond)
+		wait(func() bool { return p.holding && p.viewport.displayed == 450-y })
 	}
-	wait(func() bool { return p.current.model.Nav.MusicRemainder > 0 && p.holding })
+	wait(func() bool {
+		if p.current != initial || p.serial != serial || sink.uploaded != uploaded {
+			t.Error("cached movement changed the stationary frame or uploaded pixels")
+		}
+		timed := 0
+		for len(metrics.samples) > 0 {
+			if sample := <-metrics.samples; sample.touch >= 0 {
+				timed++
+				if sample.bytes != 0 || sample.full != 0 || sample.reused == 0 {
+					t.Errorf("cached movement profile = %+v", sample)
+				}
+			}
+		}
+		if timed != 3 {
+			t.Errorf("recorded %d touch-to-submit samples, want 3", timed)
+		}
+		p.job = nil
+		return true
+	})
 	send(touch.Contact{ID: 1, Phase: touch.Up, X: 500, Y: 385})
 	wait(func() bool { return !p.holding && p.navReady })
-	if p.model.Nav.Offset != 0 || p.model.Nav.MusicRemainder != 65 || p.model.HouseAppRoute() != "Music folder/shelf://tracks" {
-		t.Fatal("drag selected or paged")
-	}
+	time.Sleep(100 * time.Millisecond)
+	wait(func() bool {
+		if p.model.Nav.Offset != 0 || p.model.Nav.MusicRemainder != 65 || p.model.HouseAppRoute() != "Music folder/shelf://tracks" {
+			t.Error("reduced-motion drag coasted, selected or paged")
+		}
+		p.model.Reduced = false
+		w.InvalidateLayout()
+		return true
+	})
+	wait(func() bool { return p.navReady && !p.current.model.Reduced })
+	send(touch.Contact{ID: 2, Phase: touch.Down, X: 500, Y: 450})
+	wait(func() bool { return p.holding })
+	send(touch.Contact{ID: 2, Phase: touch.Move, X: 500, Y: 405})
+	wait(func() bool { return p.viewport.displayed == 110 })
+	send(touch.Contact{ID: 2, Phase: touch.Up, X: 500, Y: 405})
+	wait(func() bool { return !p.holding && p.viewport.displayed > 110 })
+
+	// Rotating invalidates landscape bands and cancels the coast.
+	wait(func() bool {
+		p.resetScroll()
+		epoch.Add(1)
+		width.Store(800)
+		r.SetRotation(1)
+		w.EventFn(&gg.Event{Type: gg.EventResized, WindowWidth: 800, WindowHeight: 1280})
+		return true
+	})
+	wait(func() bool {
+		return p.navReady && p.current != nil && p.current.model.Portrait && sink.rotation == 1 &&
+			p.viewport.source != nil && p.viewport.next() < 0
+	})
+	wait(func() bool {
+		if p.viewport.source.Bounds.Min.X != 24 || p.viewport.source.Bounds.Min.Y != 324 {
+			t.Error("rotated viewport has landscape coordinates")
+		}
+		return true
+	})
+	send(touch.Contact{ID: 3, Phase: touch.Down, X: 740, Y: 52})
+	wait(func() bool { return p.holding })
+	send(touch.Contact{ID: 3, Phase: touch.Up, X: 740, Y: 52})
+	wait(func() bool { return p.navReady && p.current.route() == "Home" && p.viewport.source == nil })
 }

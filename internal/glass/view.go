@@ -105,8 +105,8 @@ type target struct {
 	action string
 }
 type View struct {
-	musicBase               *image.RGBA
-	musicFixedTargets       int
+	layered                 bool
+	viewport                *Viewport
 	motion                  orbMotion
 	shellDrive, circulation orbMotion
 	clockBase               *image.RGBA
