@@ -9,6 +9,8 @@ import (
 func TestDailyTouchPaths(t *testing.T) {
 	for _, portrait := range []bool{false, true} {
 		d := Daily{ClockValid: true, Connected: true}
+		d.Weather.DayCount = 1
+		d.Weather.Days[0] = ForecastDay{Date: "Fri 18", High: "43 F", Low: "29 F"}
 		d.Weather.WarningID = "one"
 		d.Weather.Warning = "Test hazard"
 		m := Model{Portrait: portrait}
@@ -119,7 +121,8 @@ func TestDailyLocalClockAndRollover(t *testing.T) {
 	}
 }
 func TestDailyCancellationAndRestoration(t *testing.T) {
-	d := Daily{Connected: true, Count: 1}
+	d := Daily{Connected: true, Count: 1, Weather: Conditions{DayCount: 1}}
+	d.Weather.Days[0] = ForecastDay{Date: "Fri 18", High: "43 F", Low: "29 F"}
 	d.Times[0] = Countdown{ID: "t", Name: "Pasta", Seconds: 61}
 	m := Model{Page: "timers", Day: &d}
 	m.Apply("timer/0")

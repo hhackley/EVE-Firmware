@@ -418,7 +418,7 @@ func (m *Model) prefAction(a string) string {
 		}
 		if u.Pending == "" && u.Editing.Key == "" && !u.Loading {
 			if m.Nav.Depth == 0 {
-				m.Page = ""
+				m.Page = m.SettingsReturn
 			} else {
 				m.Nav.pop()
 			}
@@ -468,6 +468,7 @@ func (m *Model) prefAction(a string) string {
 				if m.Admin.Enabled {
 					m.Page, m.Nav, m.UI = "Apps", Navigation{}, SettingsUI{}
 					m.applicationAction(route)
+					m.OperationsReturn = "Settings"
 				}
 			} else if m.Nav.route() != category.route {
 				m.Nav = Navigation{}

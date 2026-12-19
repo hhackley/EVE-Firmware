@@ -218,7 +218,7 @@ func (v *View) litterApp(m Model) {
 		v.aligned(r.Min.X+28, r.Min.Y+169, 17, litterInk, r.Dx()-56, false, "Sleep window   "+fallback(d.Details.From, "--")+"  to  "+fallback(d.Details.Until, "--"), true)
 	}
 	if m.Prefs.Native && (d.Start || d.Stop) {
-		label := choose(d.Start, "Start cycle", "Power off")
+		label := choose(d.Start, "Start cycle", "Stop cycle")
 		msg := m.House.Message
 		if m.House.CycleID != d.ID || m.House.CycleAction == "setting" || msg == "Confirm" && m.House.CycleRevision != d.Revision {
 			msg = ""

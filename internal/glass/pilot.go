@@ -12,16 +12,6 @@ import (
 	"time"
 )
 
-// ButtonBounds follows Tap's first-match order and excludes sliders.
-func (v *View) ButtonBounds(pt image.Point) image.Rectangle {
-	for _, t := range v.targets {
-		if pt.In(t.Rectangle) {
-			return t.Rectangle.Intersect(v.Rect)
-		}
-	}
-	return image.Rectangle{}
-}
-
 const pilotBuild = true
 
 // The offline pilot has one painter. Only it accesses the active job.

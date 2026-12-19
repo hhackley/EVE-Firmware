@@ -360,6 +360,9 @@ func (l dayLayout) weather(m Model) {
 			draw.Draw(l.RGBA, image.Rect(l.c-320, l.y+8, l.c+320, l.y+368), a.Radar, a.Radar.Bounds().Min, draw.Over)
 		}
 		l.label(400, 21, ink, true, fallback(a.RadarStatus, "Radar unavailable"))
+		if m.Prefs.Native && a.Radar == nil && a.RadarStatus != "Loading radar" {
+			l.button(l.c-108, l.y+501, 216, "Retry radar", "Retry radar")
+		}
 		if a.Radar != nil {
 			for i, tone := range []int{0x31a7d8, 0x1ca666, 0xf8c22d, 0xe7453d, 0xa83ac2} {
 				l.box(l.c-145+i*58, l.y+436, 56, 14, 6, tone, 1, false)

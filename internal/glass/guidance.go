@@ -25,7 +25,7 @@ func guideGeometry(portrait bool) (hero, instructions image.Rectangle) {
 	return rect(34, 128, 450, 618), rect(505, 128, 741, 618)
 }
 
-func (c canvas) guidanceBase(portrait, recovery bool) {
+func (c canvas) guidanceBase(portrait, recovery, kitchen bool) {
 	hero, content := guideGeometry(portrait)
 	c.veil(hero, 37)
 	c.veil(content, 37)
@@ -38,6 +38,15 @@ func (c canvas) guidanceBase(portrait, recovery bool) {
 		head, first, second = "Recover this terminal", "Use original LANovo and the approved", "procedure for this same terminal."
 		steps = recoveryGuide
 	}
+	if kitchen {
+		badge = "Administrator access"
+		first, second = "Contact the Core administrator for", "enrollment, updates and recovery."
+		steps = [...]guideStep{
+			{"display", "Verify terminal status", "Diagnostics shows local connectivity and hardware.", "Use Settings for available device preferences."},
+			{"admin", "Contact the administrator", "Use the existing Core operator process", "for updates and enrollment changes."},
+			{"clock", "Follow the recovery guide", "The administrator verifies recovery materials", "for this terminal before proceeding."},
+		}
+	}
 	x, y, w := hero.Min.X+36, hero.Min.Y+45, hero.Dx()-72
 	c.symbolAt(symbol{"admin", label, iris}, x+37, y+39, 74)
 	c.aligned(x, y+112, 18, accent, w, true, badge, true)
@@ -49,12 +58,15 @@ func (c canvas) guidanceBase(portrait, recovery bool) {
 		if recovery {
 			note1, note2 = "A terminal administrator performs", "protected recovery operations."
 		}
+		if kitchen {
+			note1, note2 = "Protected operations require", "administrator access on Core."
+		}
 		c.line(x, y+333, x+w, y+333, 1, lavender)
 		c.aligned(x, y+382, 21, ink, w, true, note1, true)
 		c.aligned(x, y+411, 21, ink, w, true, note2, true)
 	}
 	x, y, w = content.Min.X+30, content.Min.Y+44, content.Dx()-60
-	c.aligned(x, y, 29, ink, w, true, choose(recovery, "Before recovery", "Using native Settings"), true)
+	c.aligned(x, y, 29, ink, w, true, choose(recovery, "Before recovery", choose(kitchen, "Terminal support", "Using native Settings")), true)
 	pitch := choose(portrait, 159, 148)
 	for i, step := range steps {
 		top := y + 46 + i*pitch
@@ -70,6 +82,9 @@ func (c canvas) guidanceBase(portrait, recovery bool) {
 		note := "Each protected action requires its own native approval."
 		if recovery {
 			note = "A terminal administrator performs protected recovery operations."
+		}
+		if kitchen {
+			note = "Kitchen updates are delivered by the Core administrator."
 		}
 		c.aligned(x, y+596, 20, ink, w, true, note, true)
 	}

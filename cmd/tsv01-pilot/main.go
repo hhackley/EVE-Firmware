@@ -150,8 +150,12 @@ func home(sh *shell.Shell, exit func()) func(*gg.Window) gg.View {
 	}
 }
 
-func contacts(sh *shell.Shell, w *gg.Window, r *backend.Renderer, width *atomic.Int32) func(touch.Contact) {
-	starts := map[int][2]int{}
+func contacts(sh *shell.Shell, w *gg.Window, r *backend.Renderer, width *atomic.Int32, rotation *atomic.Uint32) func(touch.Contact) {
+	type press struct {
+		point [2]int
+		epoch uint32
+	}
+	starts := map[int]press{}
 	return func(t touch.Contact) {
 		if panel != nil && panel.wake(t) {
 			return
@@ -173,25 +177,36 @@ func contacts(sh *shell.Shell, w *gg.Window, r *backend.Renderer, width *atomic.
 		switch t.Phase {
 		case touch.Down:
 			phase = backend.Began
-			starts[t.ID] = [2]int{t.X, t.Y}
+			starts[t.ID] = press{[2]int{t.X, t.Y}, rotation.Load()}
 		case touch.Up:
 			phase = backend.Ended
 			from, ok := starts[t.ID]
 			delete(starts, t.ID)
-			if ok && sh.Open() && navigation.BackSweep(from, t.X, t.Y, int(width.Load())) {
+			if ok && from.epoch != rotation.Load() {
+				r.Touch(backend.Cancelled, uint64(t.ID), float32(t.X), float32(t.Y))
+				return
+			}
+			if ok && sh.Open() && navigation.BackSweep(from.point, t.X, t.Y, int(width.Load())) {
 				// The toolkit synthesizes mouse-up even for cancellation.
 				if p, ok := sh.Top().(*page); ok {
 					p.returning.Store(true)
 				}
 				r.Touch(backend.Cancelled, uint64(t.ID), float32(t.X), float32(t.Y))
 				w.QueueCommand(func(w *gg.Window) {
+					if panel != nil {
+						if p, ok := sh.Top().(*page); ok {
+							p.holding, p.flash, p.action = false, false, ""
+							p.returning.Store(false)
+							p.apply("Back")
+							p.advance()
+							w.InvalidateLayout()
+						}
+						return
+					}
 					if p, ok := sh.Top().(*page); ok {
 						p.close()
 					}
 					sh.Pop()
-					if panel != nil {
-						openGlass(sh)
-					}
 					w.InvalidateLayout()
 				})
 				return
@@ -249,8 +264,9 @@ func run(parent context.Context) error {
 	}
 	r.SetRotation(int(d.Orientation()) / 90)
 	var width atomic.Int32
+	var rotation atomic.Uint32
 	width.Store(int32(vw))
-	detach := s.Contacts.Listen(contacts(sh, w, r, &width))
+	detach := s.Contacts.Listen(contacts(sh, w, r, &width, &rotation))
 	defer detach()
 	group, live := errgroup.WithContext(ctx)
 	for _, run := range []func(context.Context) error{d.Run, s.Run} {
@@ -281,6 +297,10 @@ func run(parent context.Context) error {
 					if sample, e := sensor.Read(); e == nil && tracker.Update(sample) {
 						rot := tracker.Orientation()
 						w.QueueCommand(func(w *gg.Window) {
+							if p, ok := sh.Top().(*page); ok {
+								p.holding, p.flash, p.action = false, false, ""
+							}
+							rotation.Add(1)
 							d.SetOrientation(rot)
 							r.SetRotation(int(rot) / 90)
 							x, y := rot.Size(nw, nh)

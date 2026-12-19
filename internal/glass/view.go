@@ -2,6 +2,7 @@ package glass
 
 import (
 	"image"
+	"strconv"
 	"time"
 	_ "time/tzdata"
 
@@ -9,29 +10,30 @@ import (
 )
 
 type Model struct {
-	Admin                        Administration
-	Hardware                     DiagnosticHardware
-	Viewer                       Viewer
-	House                        Household
-	Prefs                        Preferences
-	UI                           SettingsUI
-	Bulletins                    Bulletin
-	Media                        Playback
-	Day                          *Daily
-	everyday                     *everydayReview
-	HouseApps                    HouseApps
-	Tools                        Tools
-	Launcher                     int
-	Nav                          Navigation
-	Line                         Line
-	Portrait                     bool
-	Demo                         Demo
-	FPS                          int
-	success                      time.Time
-	Management                   terminal.Snapshot
-	Voice, Muted, Known, Reduced bool
-	Page, Phase, Firmware        string
-	Generation                   uint64
+	Admin                            Administration
+	Hardware                         DiagnosticHardware
+	Viewer                           Viewer
+	House                            Household
+	Prefs                            Preferences
+	UI                               SettingsUI
+	Bulletins                        Bulletin
+	Media                            Playback
+	Day                              *Daily
+	everyday                         *everydayReview
+	HouseApps                        HouseApps
+	Tools                            Tools
+	Launcher                         int
+	Nav                              Navigation
+	Line                             Line
+	Portrait                         bool
+	Demo                             Demo
+	FPS                              int
+	success                          time.Time
+	Management                       terminal.Snapshot
+	Voice, Muted, Known, Reduced     bool
+	Page, Phase, Firmware            string
+	SettingsReturn, OperationsReturn string
+	Generation                       uint64
 }
 
 func (m *Model) Cancel() { m.Generation++; m.Phase = ""; m.success = time.Time{} }
@@ -120,7 +122,20 @@ type View struct {
 }
 
 func (v *View) hit(x, y, w, h int, a string) {
-	v.targets = append(v.targets, target{image.Rect(x, y, x+w, y+h), a})
+	r := v.Rect.Intersect(image.Rect(x, y, x+w, y+h))
+	if a != "" && !r.Empty() {
+		v.targets = append(v.targets, target{r, a})
+	}
+}
+
+// ButtonBounds follows Tap's first-match order and excludes sliders.
+func (v *View) ButtonBounds(pt image.Point) image.Rectangle {
+	for _, t := range v.targets {
+		if pt.In(t.Rectangle) {
+			return t.Rectangle
+		}
+	}
+	return image.Rectangle{}
 }
 func (v *View) Tap(x, y int) string {
 	for _, t := range v.targets {
@@ -128,14 +143,28 @@ func (v *View) Tap(x, y int) string {
 			return t.action
 		}
 	}
+	return v.SliderRelease(image.Pt(x, y), image.Pt(x, y))
+}
+
+// SliderRelease keeps the original slider captured until the finger lifts.
+func (v *View) SliderRelease(start, end image.Point) string {
+	if !v.ButtonBounds(start).Empty() {
+		return ""
+	}
+	value := func(s houseSlider) int {
+		width := s.Dx() - 1
+		x := min(width, max(0, end.X-s.Min.X))
+		return s.min + ((x*s.steps+width/2)/width)*s.step
+	}
 	for _, slider := range v.sliders[:v.sliderCount] {
-		if image.Pt(x, y).In(slider.Rectangle) {
-			width := slider.Dx() - 1
-			step := ((x-slider.Min.X)*slider.steps + width/2) / width
-			return houseSet(slider.op, slider.min+step*slider.step)
+		if start.In(slider.Rectangle) {
+			return houseSet(slider.op, value(slider))
 		}
 	}
-	return v.preferenceValueAt(x, y)
+	if start.In(v.preferenceSlider.Rectangle) {
+		return "value/" + strconv.Itoa(value(v.preferenceSlider))
+	}
+	return ""
 }
 func (m *Model) Apply(a string) string {
 	m.EnforceAdministrationBoundary()
@@ -172,9 +201,6 @@ func (m *Model) Apply(a string) string {
 	if effect, ok := m.applicationAction(a); ok {
 		return effect
 	}
-	if m.navigate(a) {
-		return ""
-	}
 	if m.Page == "Recovery" {
 		switch a {
 		case "Back":
@@ -183,6 +209,9 @@ func (m *Model) Apply(a string) string {
 		case "Home", "Apps":
 			m.Nav = Navigation{}
 		}
+	}
+	if m.navigate(a) {
+		return ""
 	}
 	switch a {
 	case "Home":
@@ -329,7 +358,7 @@ func (v *View) drawLevel(m Model, now time.Time, level float64) *View {
 			v.resize(choose(m.Portrait, H, W), choose(m.Portrait, W, H))
 			v.lastDraw = now
 			recovery := m.Page == "Recovery"
-			v.settingsBackground(guidanceShell, m.Portrait, choose(recovery, 1, 0))
+			v.settingsBackground(guidanceShell, m.Portrait, choose(recovery, 1, 0)+choose(m.Prefs.Native, 2, 0))
 			v.targets = v.targets[:0]
 			v.headerControls(choose(recovery, "Recovery", "Administration"), "Back")
 			return v
@@ -418,7 +447,7 @@ func (v *View) drawLevel(m Model, now time.Time, level float64) *View {
 		if s == "Microphone" && m.Muted {
 			v.line(x+15, 44, x+47, 76, 4, red)
 		}
-		if s == "Home" || s == "Link" {
+		if s == "Link" || s == "Home" && !m.Prefs.Native {
 			s = "System"
 		}
 		v.hit(x, 29, 62, 62, s)

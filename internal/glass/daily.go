@@ -247,6 +247,11 @@ func (m *Model) dailyAction(a string) string {
 		m.Nav = Navigation{}
 	case "Radar playback":
 		n.Selected = choose(n.Selected == "paused", "", "paused")
+	case "Retry radar":
+		if n.route() == "Radar" {
+			n.Selected = ""
+			return a
+		}
 	case "Radar":
 		n.Selected = ""
 		n.push(a)
@@ -553,6 +558,15 @@ func (m Model) DailySwipe(dy int) string {
 		count = m.Day.Count
 	case m.Page == "alarms" && m.Nav.Depth == 0:
 		count = m.Day.AlarmCount
+	case m.Page == "Notifications" && m.Nav.Depth == 0:
+		p := m.notices()
+		if dy > 70 && p.offset > 0 {
+			return "Earlier"
+		}
+		if dy < -70 && p.offset+4 < p.total {
+			return "More"
+		}
+		return ""
 	case m.Page == "weather" && m.Nav.route() == "Warning":
 		a := m.Day.Weather
 		if dy > 70 && m.Nav.Offset > 0 {

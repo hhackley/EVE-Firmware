@@ -216,7 +216,7 @@ func (m *Model) cameraAction(a string) string {
 			v.Full = !v.Full
 		}
 	case "Stop":
-		if v.Token != 0 || v.State == "Opening" {
+		if v.Token != 0 || v.State == "Opening" || v.State == "Loading" {
 			m.StopVideo()
 			v.State = "Stopped"
 		}

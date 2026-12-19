@@ -103,6 +103,9 @@ func (m Model) customCards(r string) ([]homeCard, bool) {
 			return list, true
 		}
 		keys := []string{"This room", "All devices", "Availability", "Favorites", "Lighting", "Climate", "Sensors"}
+		if m.Prefs.Native {
+			keys = keys[1:]
+		}
 		for _, d := range h.Catalog.Devices[:h.Catalog.Count] {
 			key := "area/" + d.AreaID
 			if d.AreaID != "" && !slices.Contains(keys, key) {
@@ -122,6 +125,10 @@ func (m Model) customCards(r string) ([]homeCard, bool) {
 		}
 	case "Pin apps":
 		for _, id := range favoritesApps {
+			if m.Prefs.Native && (id == "cameras" && !m.Viewer.Enabled ||
+				m.Day == nil && dailyPage(id)) {
+				continue
+			}
 			add(strings.ToUpper(id[:1])+id[1:], choose(slices.Contains(h.Apps[:], id), "Remove favorite", "Add favorite"), "app/"+id)
 		}
 	case "Household apps":

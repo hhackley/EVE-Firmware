@@ -39,27 +39,49 @@ func keyFor(m glass.Model, w, h int, t time.Time) frameKey {
 	if m.Page != "Apps" {
 		m.Launcher = 0
 	}
+	// These preferences affect the next Back action, not the pixels.
+	m.SettingsReturn, m.OperationsReturn = "", ""
 	// Neither of these routes reads the household or playback projection.
 	// A fresh immutable catalog must not evict an unrelated page.
 	if m.Page == "Conversation" || (m.Page == "Settings" && m.Prefs.Enabled) || m.Prefs.Native && (m.Page == "timers" || m.Page == "alarms" || m.Page == "weather" || m.Page == "clock") {
 		m.House = glass.Household{}
 		m.Media = glass.Playback{}
 	}
+	apps := m.HouseApps
 	switch m.Page {
-	case "calendar", "calendar-view", "reminders", "media", "intercom":
+	case "calendar", "calendar-view", "reminders", "media", "intercom", "recipes", "browser", "litter":
 		if m.Prefs.Native && !m.Line.Enabled && !m.Media.Enabled {
-			m.House = glass.Household{}
+			switch m.Page {
+			case "litter":
+				m.HouseApps = glass.HouseApps{Art: apps.Art, Photo: apps.Photo, Status: apps.Status}
+			case "calendar", "calendar-view":
+				m.HouseApps = glass.HouseApps{Agenda: apps.Agenda, CalendarDay: apps.CalendarDay, Status: apps.Status, Busy: apps.Busy}
+			case "reminders":
+				m.HouseApps = glass.HouseApps{Lists: apps.Lists, Detail: apps.Detail, Draft: apps.Draft, Shift: apps.Shift, Status: apps.Status, Busy: apps.Busy}
+			case "media":
+				m.HouseApps = glass.HouseApps{Reply: apps.Reply, Art: apps.Art, Player: apps.Player, Status: apps.Status, Busy: apps.Busy}
+			case "intercom":
+				m.HouseApps = glass.HouseApps{Reply: apps.Reply, Draft: apps.Draft, Shift: apps.Shift, Status: apps.Status, Busy: apps.Busy}
+			default:
+				m.HouseApps.Agenda, m.HouseApps.Lists, m.HouseApps.Reply = nil, nil, nil
+				m.HouseApps.Player = ""
+			}
+			if m.Page != "litter" {
+				m.House = glass.Household{}
+				// The agenda consumes the zone and clock format. The other
+				// household apps only need a stable non-ringing daily model.
+				if m.Day != nil && !m.Day.AlarmRinging && !m.Day.TimerRinging && m.Bulletins.Health == "" &&
+					m.Page != "calendar" && m.Page != "calendar-view" {
+					m.Day = nil
+				}
+			}
 		}
-		m.HouseApps.Inbox = nil
-		if m.Page != "media" {
-			m.HouseApps.Player = ""
-		}
-	case "recipes", "browser", "litter":
 	default:
 		m.HouseApps = glass.HouseApps{}
 	}
 	return frameKey{m, w, h, field, minute}
 }
+
 func (k *frameKey) route() string {
 	if k.model.Page == "" {
 		return "Home"

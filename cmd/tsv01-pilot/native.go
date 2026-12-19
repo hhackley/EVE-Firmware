@@ -32,6 +32,7 @@ func init() { panel = &nativePanel{} }
 
 type nativePanel struct {
 	apps      kitchenApps
+	layout    glass.Layout
 	announced map[string]time.Time
 	commands  chan localCommand
 	clocks    []countdown
@@ -111,12 +112,15 @@ func (n *nativePanel) start(ctx context.Context, w *gg.Window) {
 	}
 	n.apps.changed = n.chat.changed
 	kitchen.Read(playerPath, &n.apps.player)
+	kitchen.Read(layoutPath, &n.layout)
 	n.clockFile = kitchen.Root + "/clock.json"
 	n.restore()
 	n.home.start(ctx, n)
 	n.path = kitchen.SettingsPath
 	n.settings = kitchen.Load()
-	n.apps.client, _ = terminal.OpenHousehold(kitchen.Root, "0.0.13")
+	if client, err := terminal.OpenHousehold(kitchen.Root, "0.0.13"); err == nil {
+		n.apps.client = client
+	}
 	n.chat.permission.Store(n.settings.AllowMic)
 	n.locked = config.LoadError() != nil || config.Get().Lock.PIN != ""
 	n.skip = make(map[int]bool)
@@ -326,9 +330,13 @@ func (n *nativePanel) apply(p *page, action string) {
 	case "Stop":
 		n.chat.stop()
 		return
+	case "Retry radar":
+		n.radar = radarPlayer{}
+		n.refresh(p, time.Now())
+		return
 	case "house-refresh", "Refresh weather":
 		if effect == "Refresh weather" {
-			m.Tools.Hint = "Refreshing…"
+			m.Tools.Hint = "Refreshing..."
 			n.radar = radarPlayer{}
 		}
 		select {
@@ -344,6 +352,15 @@ func (n *nativePanel) apply(p *page, action string) {
 		}
 		return
 	case "house-save":
+		next := m.House.Layout
+		next.Version = 1
+		if kitchen.Save(layoutPath, next) == nil {
+			n.layout = next
+			m.House.Message = "Saved locally"
+		} else {
+			m.House.Layout = n.layout
+			m.House.Message = "Could not save shortcuts"
+		}
 		return
 	}
 	next := n.settings
@@ -393,6 +410,7 @@ func (n *nativePanel) apply(p *page, action string) {
 		return
 	}
 	if !n.save(next) {
+		m.FPS = n.settings.FPS
 		m.FinishSetting("Could not save")
 	} else {
 		m.FinishSetting("Saved")
@@ -470,7 +488,8 @@ func (n *nativePanel) refresh(p *page, now time.Time) bool {
 	voiceAllowed := m.Voice && !m.Muted
 	if n.home.ctx != nil && n.wakeTick(now, m.Day == nil || !m.Day.TimerRinging && !m.Day.AlarmRinging, voiceAllowed) {
 		if m.Page != "" && m.Page != "Conversation" && m.Page != "cameras" && !m.CookingRecipe() {
-			m.Apply("Conversation")
+			m.OpenHouseApp("Conversation")
+			n.apps.open(n.home.ctx, m)
 		}
 	}
 	if voiceAllowed {
@@ -507,9 +526,10 @@ func (n *nativePanel) refresh(p *page, now time.Time) bool {
 	}
 	if target != n.level {
 		n.failed = display.Get().Brightness(target) != nil
-		n.level = target
 		if n.failed {
 			n.asleep.Store(false)
+		} else {
+			n.level = target
 		}
 	}
 	timeout := pref.Timeout
@@ -528,7 +548,12 @@ func (n *nativePanel) refresh(p *page, now time.Time) bool {
 	if t := n.chat.timing.Load(); t != nil {
 		m.Prefs.VoiceTiming, m.Prefs.VoiceStart, m.Prefs.VoiceBuffer = t.turn, t.startup, t.buffer
 	}
+	hadCatalog := m.House.Catalog != nil && m.House.Catalog.Status == "Connected"
 	n.home.update(m, now.In(n.location), s.Core == terminal.Connected, !n.asleep.Load())
+	m.Prefs.HA = n.home.view.Status == "Connected"
+	if !hadCatalog && m.House.Catalog != nil && m.House.Catalog.Status == "Connected" && n.layout.Version == 1 {
+		m.House.Layout = n.layout
+	}
 	n.apps.update(n.home.ctx, m, now, s.Core == terminal.Connected)
 	day := glass.Daily{ClockValid: s.Clock && s.Zone != "", Zone: s.Zone, Hours24: pref.Hours24, Weather: glass.Conditions{State: "Disconnected"}}
 	if n.home.view.Status == "Connected" {
@@ -570,3 +595,5 @@ func (n *nativePanel) refresh(p *page, now time.Time) bool {
 	return waking || old != *m
 }
 func (n *nativePanel) sensor(on bool) { n.motion.Store(on) }
+
+const layoutPath = kitchen.Root + "/house-layout.json"

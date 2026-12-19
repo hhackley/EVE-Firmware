@@ -127,7 +127,7 @@ func (l *layerCache) load(k layerKey) *image.RGBA {
 		case settingsShell:
 			c.settingsBase(k.portrait)
 		case guidanceShell:
-			c.guidanceBase(k.portrait, k.cards == 1)
+			c.guidanceBase(k.portrait, k.cards%2 == 1, k.cards >= 2)
 		case litterShell, litterCollectionShell:
 			c.litterBase(k.portrait, k.layout == litterShell)
 		case cameraShell, cameraDetailShell:

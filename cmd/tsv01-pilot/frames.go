@@ -168,18 +168,8 @@ func (p *page) build(w *gg.Window) gg.View {
 			p.lastInput = time.Now()
 			action := p.action
 			p.action = ""
-			same := v.Tap(pt.X, pt.Y) == action
-			if delta := pt.Sub(p.origin); held && p.origin.Y > 120 && delta.Y*delta.Y > delta.X*delta.X && (delta.Y > 70 || delta.Y < -70) {
-				action = f.model.HouseSwipe(delta.Y)
-				same = true
-			}
-			stableNavigation := same && p.current != nil && f.model.Page != "" &&
-				(action == "Home" || action == "Back") &&
-				f.model.Page == p.model.Page && f.model.Nav == p.model.Nav &&
-				f.model.Line == p.model.Line && f.model.Day == p.model.Day &&
-				f.model.Page == p.current.model.Page && p.current.view.Tap(pt.X, pt.Y) == action
-			if held && action != "" && !p.returning.Load() && same &&
-				(stableNavigation || f == p.current && p.accept(f, action)) {
+			action = releaseAction(f, action, p.origin, pt)
+			if held && action != "" && !p.returning.Load() && f == p.current && p.accept(f, action) {
 				if !p.flash {
 					p.feedback = time.Time{}
 				}
@@ -205,6 +195,20 @@ func (p *page) build(w *gg.Window) gg.View {
 			e.Consume()
 			w.InvalidateLayout()
 		}})
+}
+
+func releaseAction(f *screen, pressed string, start, end image.Point) string {
+	if action := f.view.SliderRelease(start, end); action != "" {
+		return action
+	}
+	delta := end.Sub(start)
+	if start.Y > 120 && delta.Y*delta.Y > delta.X*delta.X && (delta.Y > 70 || delta.Y < -70) {
+		return f.model.HouseSwipe(delta.Y)
+	}
+	if f.view.Tap(end.X, end.Y) == pressed {
+		return pressed
+	}
+	return ""
 }
 
 // Frame reports helper acknowledgement only. There is no scanout fence.
@@ -293,7 +297,7 @@ func (p *page) transitionStep() time.Duration {
 // navigation choice from the visible rail. Never replay a stale control.
 func (p *page) accept(f *screen, action string) bool {
 	k := keyFor(p.model, f.width, f.height, time.Now())
-	if k.model == f.model || p.model.SameDailyTarget(f.model, action) {
+	if k.model == f.model || p.model.SameDailyTarget(f.model, action) || p.model.SameNavigationTarget(f.model, action) {
 		return true
 	}
 	// The same snapshot controls stay in place while image age, pixels or

@@ -118,6 +118,9 @@ func (n *nativePanel) tickClocks(now time.Time, d *glass.Daily, m *glass.Model) 
 				} else if q.cmd.Display != "" {
 					if m.ApplyDisplayVoice(q.cmd.Display) {
 						accepted = true
+						if q.cmd.Display != "recipe-next" && q.cmd.Display != "recipe-previous" {
+							n.apps.open(n.home.ctx, m)
+						}
 						if !strings.HasPrefix(q.cmd.Display, "recipe-") {
 							n.apps.open(n.home.ctx, m)
 						}

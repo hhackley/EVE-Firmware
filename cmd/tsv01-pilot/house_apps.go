@@ -21,10 +21,14 @@ import (
 )
 
 type appResult struct {
-	request, id, route, artKey string
-	reply                      *glass.AppReply
-	art                        *image.RGBA
-	ok                         bool
+	request, id, page, route, artKey string
+	reply                            *glass.AppReply
+	art                              *image.RGBA
+	ok                               bool
+}
+
+type houseItemClient interface {
+	HouseItem(context.Context, string, string, string, uint64, int, string) ([]byte, error)
 }
 
 type kitchenApps struct {
@@ -33,25 +37,41 @@ type kitchenApps struct {
 	lastMedia             time.Time
 	artKey                string
 	music, directory      *glass.AppReply
-	client                *terminal.Client
+	client                houseItemClient
 	savePlayer            chan string
+	playerSaved           chan playerSave
 	player                string
 	changed               func()
 	mutating              bool
 	musicArt, petArt      *image.RGBA
 	musicArtKey, petArtID string
+	artRetry              time.Time
 }
 
 const playerPath = kitchen.Root + "/music-destination.json"
+
+type playerSave struct {
+	id  string
+	err error
+}
 
 func (a *kitchenApps) persistPlayer(id string) {
 	a.player = id
 	if a.savePlayer == nil {
 		a.savePlayer = make(chan string, 1)
-		queue := a.savePlayer
+		a.playerSaved = make(chan playerSave, 1)
+		queue, result, notify := a.savePlayer, a.playerSaved, a.changed
 		go func() {
 			for selected := range queue {
-				_ = kitchen.Save(playerPath, selected)
+				saved := playerSave{selected, kitchen.Save(playerPath, selected)}
+				select {
+				case <-result:
+				default:
+				}
+				result <- saved
+				if notify != nil {
+					notify()
+				}
 			}
 		}()
 	}
@@ -119,10 +139,10 @@ func (a *kitchenApps) request(ctx context.Context, m *glass.Model, effect string
 		a.cancelArt()
 	}
 	if !isArt && a.pending != nil {
-		if action == "media" {
+		if effect == "app/media" && !a.mutating {
 			return
 		}
-		if m.HouseApps.Busy {
+		if a.mutating {
 			return
 		}
 		// A transport command takes priority over a background player poll.
@@ -135,7 +155,7 @@ func (a *kitchenApps) request(ctx context.Context, m *glass.Model, effect string
 	} else {
 		a.pending, a.cancel = result, cancel
 		switch action {
-		case "media-control", "task-add", "task-done", "task-remove", "save-content", "announce":
+		case "media-control", "task-add", "task-done", "task-remove", "save-content", "remove-content", "announce":
 			a.mutating = true
 		default:
 			a.mutating = false
@@ -149,10 +169,10 @@ func (a *kitchenApps) request(ctx context.Context, m *glass.Model, effect string
 			h.Status = "Sending..."
 		}
 	}
-	route, key := m.HouseAppRoute(), a.artKey
+	page, route, key := m.Page, m.HouseAppRoute(), a.artKey
 	client := a.client
 	go func() {
-		r := appResult{request: action, id: id, route: route, artKey: key}
+		r := appResult{request: action, id: id, page: page, route: route, artKey: key}
 		defer cancel()
 		defer func() {
 			result <- r
@@ -181,23 +201,18 @@ func (a *kitchenApps) request(ctx context.Context, m *glass.Model, effect string
 			return
 		}
 		r.ok, r.reply = true, &reply
-		if action == "content" && len(reply.Image) > 0 {
+		if action == "content" && reply.Status == "Recipe" && len(reply.Image) > 0 {
 			r.art = appImage(reply.Image)
-			reply.Image = nil
 		}
-		if strings.HasPrefix(action, "task-") || action == "save-content" {
-			replyAction := "tasks"
-			if action == "save-content" {
-				replyAction = "content"
-			}
+		reply.Image = nil
+		if action == "media-control" || action == "announce" || action == "save-content" || action == "remove-content" || strings.HasPrefix(action, "task-") {
 			r.ok = reply.Accepted
+		}
+		if r.ok && strings.HasPrefix(action, "task-") {
 			r.reply = nil
-			body, err := client.HouseItem(ctx, replyAction, id, "", 0, 0, "")
+			body, err := client.HouseItem(ctx, "tasks", id, "", 0, 0, "")
 			var next glass.AppReply
 			if err == nil && json.Unmarshal(body, &next) == nil {
-				if replyAction == "content" {
-					next.Image = nil
-				}
 				r.reply = &next
 			}
 		}
@@ -209,15 +224,15 @@ func (a *kitchenApps) open(ctx context.Context, m *glass.Model) {
 	if a.pending != nil {
 		if !a.mutating {
 			a.cancel()
+			a.pending = nil
 		}
-		a.pending = nil
 	}
 	if a.artwork != nil {
 		a.cancelArt()
 		a.artwork = nil
 	}
 	h.Status, h.Draft, h.Reply, h.Detail, h.Art, h.Photo = "", "", nil, nil, nil, ""
-	h.Busy, h.CalendarDay = false, 0
+	h.Busy, h.CalendarDay = a.pending != nil && a.mutating, 0
 	a.artKey = ""
 	a.lastMedia = time.Now()
 	switch m.Page {
@@ -242,17 +257,26 @@ func (a *kitchenApps) open(ctx context.Context, m *glass.Model) {
 func (a *kitchenApps) update(ctx context.Context, m *glass.Model, now time.Time, connected bool) {
 	h := &m.HouseApps
 	select {
+	case saved := <-a.playerSaved:
+		if saved.id == a.player && saved.err != nil && m.Page == "media" {
+			h.Status = "Destination selected for this session. Could not save it."
+		}
+	default:
+	}
+	select {
 	case r := <-a.pending:
 		a.pending = nil
+		a.mutating = false
 		h.Busy = false
 		if connected {
-			switch r.request {
-			case "media", "agenda", "directory":
+			if r.page == m.Page && (r.route == m.HouseAppRoute() ||
+				r.request == "media" || r.request == "agenda" || r.request == "directory") {
 				a.apply(m, r)
-			default:
-				if r.route == m.HouseAppRoute() {
-					a.apply(m, r)
+			} else if r.request != "media" && r.request != "agenda" && r.request != "directory" {
+				if r.ok && r.request == "remove-content" {
+					removeInboxEntry(h, r.id)
 				}
+				a.reload(ctx, m)
 			}
 		}
 	default:
@@ -267,25 +291,28 @@ func (a *kitchenApps) update(ctx context.Context, m *glass.Model, now time.Time,
 	default:
 	}
 	if !connected {
-		if h.Reply != nil || h.Detail != nil || h.Agenda != nil || h.Lists != nil {
-			if a.pending != nil {
-				a.cancel()
-				a.pending = nil
-			}
-			h.Busy = false
-			h.Reply, h.Detail, h.Agenda, h.Lists, h.Art = nil, nil, nil, nil, nil
-			a.music, a.directory = nil, nil
-			a.artKey = ""
-			a.musicArt, a.petArt = nil, nil
-			a.musicArtKey, a.petArtID = "", ""
+		if a.pending != nil {
+			a.cancel()
+			a.pending = nil
 		}
-		if m.HouseAppLoad() != "" {
+		h.Busy = false
+		if a.artwork != nil {
+			a.cancelArt()
+			a.artwork = nil
+		}
+		h.Reply, h.Detail, h.Agenda, h.Lists, h.Art = nil, nil, nil, nil, nil
+		a.music, a.directory = nil, nil
+		a.artKey = ""
+		a.musicArt, a.petArt = nil, nil
+		a.musicArtKey, a.petArtID = "", ""
+		if m.HouseAppLoad() != "" || m.Page == "browser" || m.Page == "recipes" {
 			h.Status = "Core disconnected"
 		}
 		return
 	}
-	if h.Status == "Core disconnected" && m.HouseAppLoad() != "" {
-		a.open(ctx, m)
+	if h.Status == "Core disconnected" {
+		h.Status = ""
+		a.reload(ctx, m)
 	}
 	if m.Page != "media" {
 		return
@@ -301,13 +328,14 @@ func (a *kitchenApps) update(ctx context.Context, m *glass.Model, now time.Time,
 		if p.ID != h.Player {
 			continue
 		}
-		key := p.ID + "/" + p.Title + "/" + p.Album
-		if p.Artwork && key != a.artKey {
+		key := p.ID + "/" + p.Title + "/" + p.Album + "/" + p.Artist
+		if p.Artwork && (key != a.artKey || h.Art == nil && !now.Before(a.artRetry)) {
 			a.artKey = key
 			h.Art = nil
 			if a.musicArtKey == key {
 				h.Art = a.musicArt
 			} else {
+				a.artRetry = now.Add(30 * time.Second)
 				a.request(ctx, m, "app/media-art/"+p.ID)
 			}
 		}
@@ -317,6 +345,33 @@ func (a *kitchenApps) update(ctx context.Context, m *glass.Model, now time.Time,
 		return
 	}
 	h.Art = nil
+}
+
+func (a *kitchenApps) reload(ctx context.Context, m *glass.Model) {
+	route := m.HouseAppRoute()
+	switch {
+	case strings.HasPrefix(route, "content/"):
+		a.request(ctx, m, "app/"+route)
+	case strings.HasPrefix(route, "list/"):
+		a.request(ctx, m, "app/tasks/"+strings.TrimPrefix(route, "list/"))
+	default:
+		if effect := m.HouseAppLoad(); effect != "" {
+			a.request(ctx, m, effect)
+		}
+	}
+}
+
+func removeInboxEntry(h *glass.HouseApps, id string) {
+	if h.Inbox == nil {
+		return
+	}
+	var rows []glass.AppContent
+	for _, row := range *h.Inbox {
+		if row.ID != id {
+			rows = append(rows, row)
+		}
+	}
+	h.Inbox = &rows
 }
 
 func (a *kitchenApps) apply(m *glass.Model, r appResult) {
@@ -354,9 +409,16 @@ func (a *kitchenApps) apply(m *glass.Model, r appResult) {
 		h.Detail, h.Art = r.reply, r.art
 	case "save-content":
 		h.Status = "Recipe saved"
-		if r.reply != nil {
-			h.Detail = r.reply
+		if h.Detail != nil {
+			next := *h.Detail
+			next.Saved = true
+			h.Detail = &next
 		}
+	case "remove-content":
+		removeInboxEntry(h, r.id)
+		h.Detail, h.Art = nil, nil
+		m.PopHouseApp()
+		h.Status = "Shared page removed"
 	case "agenda":
 		h.Agenda = r.reply
 	case "tasks":
@@ -371,6 +433,8 @@ func (a *kitchenApps) apply(m *glass.Model, r appResult) {
 		h.Detail = r.reply
 		if r.reply == nil {
 			h.Detail = &glass.AppReply{List: glass.AppSource{ID: r.id}, Problem: "Change accepted. Refresh to reload the list."}
+		} else {
+			h.Detail.List.ID = r.id
 		}
 		m.PopHouseApp()
 	case "announce":

@@ -91,6 +91,7 @@ func (m *Model) applicationAction(a string) (string, bool) {
 			return m.prefAction(a), true
 		}
 		if a == "Settings" && (m.Page == "" || m.Page == "Apps" || m.Page == "System" || m.Page == "Conversation" || m.Page == "Enrollment" || m.Page == "Recovery" || m.Page == "Microphone") {
+			m.SettingsReturn = m.Page
 			m.Page = "Settings"
 			m.Nav = Navigation{}
 			m.UI = SettingsUI{}
@@ -108,6 +109,11 @@ func (m *Model) applicationAction(a string) (string, bool) {
 			return "stream/" + a, true
 		}
 		switch a {
+		case "Back":
+			if m.Prefs.Native {
+				m.Page, m.Nav = "", Navigation{}
+				return "", true
+			}
 		case "More apps":
 			total := len(m.tiles())
 			m.Launcher = launcherPage(launcherPage(m.Launcher, total)+1, total)
@@ -130,6 +136,7 @@ func (m *Model) applicationAction(a string) (string, bool) {
 	}
 	for _, app := range applications {
 		if (m.Page == "Apps" || m.Page == "" && slices.Contains(favoritesApps, a)) && a == app.id && app.available(*m) {
+			m.OperationsReturn = ""
 			if dailyPage(a) {
 				m.showDay(a)
 			} else {
@@ -146,10 +153,9 @@ func (m *Model) applicationAction(a string) (string, bool) {
 					m.Page = ""
 				} else if a == "Back" && app.id == "litter" {
 					m.Page = m.Demo.back
+				} else if a == "Back" && m.OperationsReturn != "" && (app.id == "admin" || app.id == "diagnostics") {
+					m.Page, m.OperationsReturn = m.OperationsReturn, ""
 				}
-				return "", true
-			}
-			if m.Prefs.Native && m.Page == "house" && !houseEnabled(*m) {
 				return "", true
 			}
 			if app.available(*m) {
@@ -324,15 +330,18 @@ func (m Model) tiles() []tile {
 	for _, a := range applications {
 		if a.id != "litter" && a.available(m) {
 			status := "Available"
-			if m.Prefs.Native && (a.id == "house" && !houseEnabled(m) || a.id == "everyday") {
+			if m.Prefs.Native && a.id == "everyday" {
 				items = append(items, tile{a.id, a.title, "Unavailable", false})
 				continue
 			}
 			if a.id == "admin" {
-				status = "LANovo only"
+				status = choose(m.Prefs.Native, "Operator guide", "LANovo only")
 			}
 			if a.id == "house" || a.id == "cameras" || a.id == "everyday" {
 				status = choose(m.Prefs.Native, "Home Assistant", "Simulation")
+			}
+			if m.Prefs.Native && a.id == "house" && !houseEnabled(m) {
+				status = "Unavailable"
 			}
 			if everydayPage(a.id) && m.everyday == nil && !m.Prefs.Native {
 				status = "Unavailable"
@@ -419,3 +428,16 @@ func alwaysAvailable(Model) bool { return true }
 func nativeAvailable(m Model) bool { return m.Prefs.Native }
 
 func dayEnabled(m Model) bool { return m.Day != nil }
+
+// A refresh can replace display data during a press. Navigation remains
+// valid while the displayed route, confirmation and takeover still match.
+func (m Model) SameNavigationTarget(old Model, action string) bool {
+	switch action {
+	case "Home", "Back", "Apps":
+		return m.Portrait == old.Portrait && m.Page == old.Page && m.Nav == old.Nav &&
+			!m.alerting() && !old.alerting() && !m.Line.busy() && !old.Line.busy() &&
+			m.UI.Editing.Key == old.UI.Editing.Key && m.UI.Pending == old.UI.Pending && m.UI.Loading == old.UI.Loading &&
+			m.Viewer.Full == old.Viewer.Full
+	}
+	return false
+}

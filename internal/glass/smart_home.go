@@ -49,6 +49,7 @@ func (v *View) smartHome(m Model) {
 	v.aligned(174, 61, 34, ink, w-340, true, "Smart Home", true)
 	if m.Prefs.Native && c == nil {
 		v.houseEmpty(l, "Home Assistant unavailable", "No household controls are connected.")
+		v.houseKey(w-160, h-68, 124, "Refresh", "Refresh", false)
 		return
 	}
 	connected := c != nil && c.Status == "Connected" && !m.House.Restricted
@@ -106,12 +107,16 @@ func (v *View) smartHome(m Model) {
 		v.aligned(l.x+l.w-190, l.y+41, 16, secondary, 169, false, "Swipe to scroll", true)
 	}
 	v.aligned(l.x+30, l.y+41, 30, ink, l.w-60, true, title, true)
+	if m.House.Message != "" {
+		v.aligned(l.x+30, v.Rect.Dy()-86, 18, houseInk, l.w-64, false, m.House.Message, true)
+	}
 	if len(list) == 0 {
 		v.text(l.x+l.w/2, l.y+193, 23, secondary, l.w-64, false, "No matching shared devices")
 	}
 	start := min(m.Nav.Offset, len(list))
 	end := min(start+9, len(list))
 	if m.Prefs.Native {
+		start = min(start, max(0, len(list)-8))
 		end = min(start+8, len(list))
 	}
 	cols := choose(l.portrait, 1, 2)
@@ -120,11 +125,11 @@ func (v *View) smartHome(m Model) {
 		x, y := l.x+30+(i%cols)*span, l.y+82+(i/cols)*choose(l.portrait, 86, 81)
 		v.houseRow(x, y, span-10, item)
 	}
-	if start > 0 && !m.Prefs.Native {
-		v.houseKey(l.x+30, h-68, 134, "Previous", "Previous", false)
+	if start > 0 {
+		v.houseKey(l.x+30, h-68, 134, "Previous", choose(m.Prefs.Native, "Scroll up", "Previous"), false)
 	}
-	if end < len(list) && !m.Prefs.Native {
-		v.houseKey(l.x+178, h-68, 134, "Next", "Next", false)
+	if end < len(list) {
+		v.houseKey(l.x+178, h-68, 134, "Next", choose(m.Prefs.Native, "Scroll down", "Next"), false)
 	}
 }
 
@@ -153,7 +158,8 @@ func (v *View) houseOverview(l houseLayout, m Model) {
 	h := m.House
 	x, y, width := l.x+30, l.y+22, l.w-60
 	v.aligned(x, y+25, 36, ink, width-42, true, "Home overview", true)
-	v.aligned(x, y+65, 19, houseInk, width-48, true, choose(m.Prefs.Native, "Home Assistant  /  Nearby devices first", "Shared devices from the fixture"), true)
+	caption := choose(m.Prefs.Native, "Home Assistant  /  Nearby devices first", "Shared devices from the fixture")
+	v.aligned(x, y+65, 19, houseInk, width-48, true, fallback(h.Message, caption), true)
 
 	var favorites [3]house.Device
 	n := 0

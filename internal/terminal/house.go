@@ -24,6 +24,10 @@ func (c *Client) HouseItem(ctx context.Context, action, id, since string, revisi
 	if action == "agenda" || action == "content" || action == "media-art" || action == "pet-photo" || action == "snapshot" || action == "frame" || action == "last-event" || action == "capture" || action == "radar" {
 		limit = 2500000
 	}
+	if action == "content" {
+		// Core can include up to 5 MB of base64-encoded recipe image data.
+		limit = 7_000_000
+	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if err != nil || int64(len(b)) > limit {
 		return nil, Offline

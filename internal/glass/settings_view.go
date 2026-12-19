@@ -132,8 +132,13 @@ func (v *View) preferences(m Model) {
 	title := fallback(category.label, route)
 	v.aligned(x, y, 37, ink, span, true, title, true)
 	description := fallback(category.description, "Manage these preferences through their existing owner.")
+	if m.Prefs.Native && route == "Appearance" && m.Prefs.Locked {
+		description = "Rendering quality is locked by the device PIN policy."
+	}
 	if route == "Appearance" {
-		description = choose(m.Prefs.Native, "Rendering quality is saved on this terminal.", "Rendering quality applies until Glass restarts.")
+		if !m.Prefs.Native || !m.Prefs.Locked {
+			description = choose(m.Prefs.Native, "Rendering quality is saved on this terminal.", "Rendering quality applies until Glass restarts.")
+		}
 	}
 	v.aligned(x, y+42, 20, mutedInk, span, false, description, true)
 	if route == "Appearance" {
@@ -202,6 +207,9 @@ func (v *View) settingsCategory(m Model, c settingsCategory, x, y, w, h int, ful
 	if full {
 		v.line(x+9, y+h, x+w-9, y+h, 1, lavender)
 		description := c.description
+		if m.Prefs.Native && c.route == "admin" {
+			description = "Administrator guidance for updates and recovery"
+		}
 		if !m.Admin.Enabled && (c.route == "admin" || c.route == "diagnostics") {
 			description = "Unavailable"
 		}
@@ -280,7 +288,9 @@ func (v *View) renderingQuality(m Model, x, y, w int) {
 		v.aligned(x+48, top+24, 21, ink, w-80, true, profile.title, true)
 		v.aligned(x+48, top+54, 17, mutedInk, w-80, false, profile.detail, true)
 		v.line(x, top+79, x+w, top+79, 1, lavender)
-		v.hit(x, top, w, 76, profile.action)
+		if !selected && !(m.Prefs.Native && m.Prefs.Locked) {
+			v.hit(x, top, w, 76, profile.action)
+		}
 	}
 	v.aligned(x, y+337, 19, mutedInk, w, false, "Motion only runs where supported. Actual cadence can be lower.", true)
 	v.aligned(x, y+369, 19, mutedInk, w, false, "Reduced motion takes precedence over rendering quality.", true)
@@ -351,16 +361,6 @@ func (v *View) preferenceEditor(m Model, pane image.Rectangle) {
 	v.pageControl(x, y+362, 140, "Cancel", "Cancel", false)
 	valid := o.Valid(n) && o.Level != n
 	v.pageControl(x+156, y+362, 150, "Apply", choose(valid, "Apply", ""), valid)
-}
-
-func (v *View) preferenceValueAt(x, y int) string {
-	s := v.preferenceSlider
-	if !image.Pt(x, y).In(s.Rectangle) {
-		return ""
-	}
-	width := s.Dx() - 1
-	step := ((x-s.Min.X)*s.steps + width/2) / width
-	return "value/" + strconv.Itoa(s.min+step*s.step)
 }
 
 func (v *View) settingsBackground(layout recipe, portrait bool, variant int) {

@@ -261,5 +261,7 @@ func (l dayLayout) center(m Model) {
 	if p.offset+4 < p.total {
 		l.button(g.x+g.w-158, footer, 158, "Next", "More")
 	}
-	l.button(g.x+g.w/2-127, footer, 254, "Alert settings", "Alert sounds")
+	if !m.Prefs.Native {
+		l.button(g.x+g.w/2-127, footer, 254, "Alert settings", "Alert sounds")
+	}
 }

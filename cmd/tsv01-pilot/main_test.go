@@ -100,7 +100,7 @@ func TestOfflineDrawer(t *testing.T) {
 	}
 	var width atomic.Int32
 	width.Store(1280)
-	send := contacts(sh, w, r, &width)
+	send := contacts(sh, w, r, &width, new(atomic.Uint32))
 	// Start an idle Conversation draw while Home still owns input.
 	started := make(chan struct{})
 	w.QueueCommand(func(w *gg.Window) {

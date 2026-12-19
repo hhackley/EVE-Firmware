@@ -127,8 +127,8 @@ func (h *household) update(m *glass.Model, now time.Time, connected, awake bool)
 	changed := m.House.Catalog == nil || h.video == nil
 	select {
 	case next := <-h.updates:
-		if m.Tools.Hint == "Refreshing…" {
-			m.Tools.Hint = "Weather updated"
+		if m.Tools.Hint == "Refreshing..." {
+			m.Tools.Hint = "Showing latest Core weather"
 			if next.Status != "Connected" {
 				m.Tools.Hint = "Weather unavailable"
 			}
@@ -194,9 +194,11 @@ func (h *household) update(m *glass.Model, now time.Time, connected, awake bool)
 		}
 	}
 	m.Viewer.Blocked = false
-	if previous, ok := m.Viewer.Source.(*snapshots); ok && previous != h.video && awake && m.Viewer.Token != 0 {
+	if previous, ok := m.Viewer.Source.(*snapshots); ok && previous != h.video && awake && m.Viewer.Selected != 0 {
 		selected := int(m.Viewer.Selected)
 		full := m.Viewer.Full
+		watching := m.Viewer.Token != 0 || m.Viewer.State == "Opening"
+		state := m.Viewer.State
 		m.StopVideo()
 		m.Viewer.Source = h.video
 		m.Viewer.Selected, m.Viewer.Preset = 0, 0
@@ -204,8 +206,14 @@ func (h *household) update(m *glass.Model, now time.Time, connected, awake bool)
 		if selected > 0 && selected <= len(previous.rows) {
 			for i, row := range h.video.rows[:min(len(h.video.rows), len(h.video.list))] {
 				id := uint16(i + 1)
-				if row.ID == previous.rows[selected-1].ID && h.video.list.Get(id).CanView() {
-					m.Viewer.Selected, m.Viewer.State, m.Viewer.Full = id, "Opening", full
+				if row.ID == previous.rows[selected-1].ID {
+					m.Viewer.Selected, m.Viewer.State = id, state
+					if watching {
+						m.Viewer.State = "Interrupted"
+						if h.video.list.Get(id).CanView() {
+							m.Viewer.State, m.Viewer.Full = "Opening", full
+						}
+					}
 					break
 				}
 			}
@@ -216,10 +224,15 @@ func (h *household) update(m *glass.Model, now time.Time, connected, awake bool)
 	if m.Viewer.Token != 0 {
 		h.video.position(m.Viewer.Token, m.CameraViewport())
 	}
-	if m.Viewer.State == "Viewing" {
-		if oldFrame != m.Viewer.Frame && m.Viewer.Feedback == "Refreshing..." {
+	if m.Viewer.Feedback == "Refreshing..." {
+		switch {
+		case m.Viewer.State == "Stream failed":
+			m.Viewer.Feedback = "Refresh failed. Start viewing to retry."
+		case m.Viewer.State == "Viewing" && oldFrame != m.Viewer.Frame:
 			m.Viewer.Feedback = ""
 		}
+	}
+	if m.Viewer.State == "Viewing" {
 		m.Viewer.Freshness = h.video.status(now)
 	} else if m.Viewer.State == "Loading" {
 		h.video.mu.Lock()

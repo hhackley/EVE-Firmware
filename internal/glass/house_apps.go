@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/image/draw"
+	"golang.org/x/text/unicode/norm"
 )
 
 type AppSource struct {
@@ -70,13 +71,31 @@ type HouseApps struct {
 }
 
 func (m Model) HouseSwipe(dy int) string {
+	if m.Line.busy() || m.alerting() || m.Nav.Sheet != "" {
+		return ""
+	}
 	switch m.Page {
+	case "Apps":
+		if m.Prefs.Native {
+			return choose(dy < 0, "More apps", "Earlier apps")
+		}
+	case "cameras":
+		if m.Prefs.Native && m.Nav.Depth == 0 {
+			return choose(dy < 0, "Next", "Previous")
+		}
+	case "litter":
+		if m.Prefs.Native && m.Nav.Depth == 0 {
+			return choose(dy < 0, "Next", "Previous")
+		}
 	case "house":
 		if m.Prefs.Native && m.House.Catalog != nil && m.Nav.route() != "" && !strings.HasPrefix(m.Nav.route(), "device/") {
 			return choose(dy < 0, "Scroll down", "Scroll up")
 		}
 	case "calendar", "calendar-view", "reminders", "recipes", "browser", "intercom", "media":
 		if m.Prefs.Native {
+			if m.CookingRecipe() {
+				return choose(dy < 0, "Step more", "Step earlier")
+			}
 			return choose(dy < 0, "More", "Earlier")
 		}
 	}
@@ -130,17 +149,30 @@ func (m *Model) houseAppAction(a string) string {
 	h, n := &m.HouseApps, &m.Nav
 	switch a {
 	case "Back":
+		if n.Sheet != "" {
+			n.Sheet = ""
+			return ""
+		}
 		n.pop()
-		h.Draft, h.Status = "", ""
+		h.Draft, h.Status, h.Shift = "", "", false
 		return ""
 	}
-	if h.Busy {
+	if n.Sheet == "Remove shared page" {
+		n.Sheet = ""
+		if a == "Confirm removal" && h.Detail != nil {
+			return "app/remove-content/" + h.Detail.ID
+		}
 		return ""
 	}
 	switch a {
+	case "Remove shared page":
+		if h.Detail != nil && (m.Page == "browser" || m.Page == "recipes") {
+			n.Sheet = a
+		}
+		return ""
 	case "Upcoming", "Tasks", "New item", "Announcement", "Destinations", "Playback device":
 		n.push(a)
-		h.Draft, h.Status = "", ""
+		h.Draft, h.Status, h.Shift = "", "", false
 		if a == "Tasks" {
 			return "app/tasks"
 		}
@@ -186,13 +218,22 @@ func (m *Model) houseAppAction(a string) string {
 			return a
 		}
 		return ""
+	case "Finish cooking":
+		if m.CookingRecipe() {
+			n.pop()
+			h.StepPage = 0
+		}
+		return ""
 	case "Recipe voice":
 		if m.CookingRecipe() && m.Known && m.Voice && !m.Muted {
-			return "Talk"
+			return choose(m.Phase == "" || m.Phase == "Error", "Talk", "Stop")
 		}
 		return ""
 	case "Step more", "Step earlier":
-		h.StepPage = max(0, h.StepPage+choose(a == "Step more", 1, -1))
+		if m.CookingRecipe() {
+			step := min(n.Offset, len(h.Detail.Steps)-1)
+			m.moveAppText([]string{h.Detail.Steps[step]}, 175, a == "Step more")
+		}
 		return ""
 	case "Erase":
 		_, size := utf8.DecodeLastRuneInString(h.Draft)
@@ -218,9 +259,22 @@ func (m *Model) houseAppAction(a string) string {
 		}
 		return ""
 	}
-	if (a == "More" || a == "Earlier") && h.Detail != nil && m.Page == "browser" && h.Detail.Status != "Recipe" && n.Depth > 0 {
-		h.StepPage = max(0, h.StepPage+choose(a == "More", 1, -1))
+	if (a == "More" || a == "Earlier") && m.Page == "browser" && strings.HasPrefix(n.route(), "content/") && h.Detail != nil && h.Detail.Status != "Recipe" {
+		m.moveAppText(h.Detail.Paragraphs, 182, a == "More")
 		return ""
+	}
+	if h.Detail != nil && h.Detail.Status == "Recipe" {
+		if i, ok := everydayIndex(n.route(), "ingredient/", 0, len(h.Detail.Ingredients)); ok {
+			if a == "More" || a == "Earlier" {
+				m.moveAppText([]string{scaleIngredient(h.Detail.Ingredients[i], h.Scale)}, 182, a == "More")
+			}
+			return ""
+		}
+		if _, ok := everydayIndex(a, "ingredient/", 0, len(h.Detail.Ingredients)); ok && strings.HasPrefix(n.route(), "content/") {
+			n.push(a)
+			h.StepPage = 0
+			return ""
+		}
 	}
 	if a == "More" || a == "Earlier" {
 		n.pageEveryday(a, m.houseAppCount())
@@ -247,6 +301,9 @@ func (m *Model) houseAppAction(a string) string {
 		return ""
 	}
 	if strings.HasPrefix(a, "app/") {
+		if h.Busy {
+			return ""
+		}
 		return a
 	}
 	return ""
@@ -304,6 +361,15 @@ func (v *View) houseApp(m Model, title string) {
 		l.houseIntercom(m)
 	default:
 		l.houseContent(m)
+	}
+	if m.Nav.Sheet == "Remove shared page" {
+		v.targets = v.targets[:0]
+		v.box(0, 0, w, h, 0, ink, .36, false)
+		v.box(w/2-310, h/2-130, 620, 260, 30, frost, 1, false)
+		v.text(w/2, h/2-58, 29, ink, 560, true, "Remove this shared page?")
+		v.text(w/2, h/2-7, 21, secondary, 560, false, "This removes it from this terminal's library.")
+		v.key(w/2-258, h/2+40, 240, "Keep", "Back", violet)
+		v.key(w/2+18, h/2+40, 240, "Remove", "Confirm removal", violet)
 	}
 }
 
@@ -451,8 +517,8 @@ func (l dayLayout) houseTasks(m Model) {
 			message = r.Problem
 		}
 		l.label(180, 24, secondary, false, message)
-		if r != nil && r.List.ID != "" {
-			l.key(l.c-70, l.y+230, 140, "Refresh", "app/tasks/"+r.List.ID, violet)
+		if id, ok := strings.CutPrefix(n.route(), "list/"); ok && h.Status != "Loading..." && !h.Busy {
+			l.key(l.c-70, l.y+230, 140, "Refresh", "app/tasks/"+id, violet)
 		}
 		return
 	}
@@ -464,10 +530,10 @@ func (l dayLayout) houseTasks(m Model) {
 	if i, ok := everydayIndex(n.route(), "task/", 0, len(r.Items)); ok {
 		item := r.Items[i]
 		l.everydayBody(139, 28, item.Name)
-		if item.UID != "" && !item.Done && slices.Contains(r.Controls, "task-done") {
+		if !h.Busy && item.UID != "" && !item.Done && slices.Contains(r.Controls, "task-done") {
 			l.key(l.x+35, l.everydayFooter(), 190, "Complete", "app/task-done/"+r.List.ID+"/"+item.UID, violet)
 		}
-		if item.UID != "" && slices.Contains(r.Controls, "task-remove") {
+		if !h.Busy && item.UID != "" && slices.Contains(r.Controls, "task-remove") {
 			l.key(l.x+l.w-225, l.everydayFooter(), 190, "Remove", "app/task-remove/"+r.List.ID+"/"+item.UID, violet)
 		}
 		return
@@ -475,7 +541,7 @@ func (l dayLayout) houseTasks(m Model) {
 	if slices.Contains(r.Controls, "task-add") {
 		l.key(l.x+l.w-160, l.y+53, 150, "Add item", "New item", violet)
 	}
-	l.key(l.x+10, l.y+53, 140, "Refresh", "app/tasks/"+r.List.ID, violet)
+	l.key(l.x+10, l.y+53, 140, "Refresh", choose(h.Busy, "", "app/tasks/"+r.List.ID), violet)
 	start, end := everydayRows(len(r.Items), n.Offset)
 	for i, item := range r.Items[start:end] {
 		l.everydayRow(i, 133, item.Name, choose(item.Done, "Completed", "Open"), "task/"+strconv.Itoa(start+i))
@@ -495,19 +561,25 @@ func (l dayLayout) appKeyboard(h HouseApps, title string) {
 		x := l.c - size*len(row)/2
 		for j, char := range row {
 			label := choose(h.Shift, strings.ToUpper(string(char)), string(char))
-			l.key(x+j*size, l.y+143+i*53, size-5, label, "key/"+string(char), violet)
+			l.key(x+j*size, l.y+143+i*71, size-5, label, choose(h.Busy, "", "key/"+string(char)), violet)
 		}
 	}
-	y := l.y + 358
-	l.key(l.c-235, y, 105, "Shift", "Shift", violet)
-	l.key(l.c-125, y, 120, "Space", "key/ ", violet)
-	l.key(l.c, y, 116, "Erase", "Erase", violet)
-	l.key(l.c+122, y, 114, "Send", "Send", violet)
+	y := l.y + 427
+	l.key(l.c-235, y, 105, "Shift", choose(h.Busy, "", "Shift"), violet)
+	l.key(l.c-125, y, 120, "Space", choose(h.Busy, "", "key/ "), violet)
+	l.key(l.c, y, 116, "Erase", choose(h.Busy || h.Draft == "", "", "Erase"), violet)
+	l.key(l.c+122, y, 114, "Send", choose(!h.Busy && strings.TrimSpace(h.Draft) != "", "Send", ""), violet)
 }
 
 var ingredientQuantity = regexp.MustCompile(`^([0-9]+ [0-9]+/[0-9]+|[0-9]+/[0-9]+|[0-9]+\.[0-9]+|[0-9]+)( +[[:alpha:]].*)$`)
 
+var recipeFractions = strings.NewReplacer(
+	"¼", " 1/4", "½", " 1/2", "¾", " 3/4", "⅓", " 1/3", "⅔", " 2/3",
+	"⅛", " 1/8", "⅜", " 3/8", "⅝", " 5/8", "⅞", " 7/8",
+)
+
 func scaleIngredient(line string, halves int) string {
+	line = strings.Join(strings.Fields(recipeFractions.Replace(line)), " ")
 	match := ingredientQuantity.FindStringSubmatch(line)
 	if halves <= 0 || halves == 2 || len(match) != 3 || strings.ContainsAny(match[2], "0123456789¼½¾⅓⅔⅛⅜⅝⅞") {
 		return line
@@ -542,7 +614,7 @@ func (m Model) inboxRows() []AppContent {
 	var rows []AppContent
 	if m.HouseApps.Inbox != nil {
 		for _, r := range *m.HouseApps.Inbox {
-			if r.Status != "Announcement" && (m.Page == "browser" || r.Status == "Recipe") {
+			if r.Status != "Announcement" && r.Status != "Device notification" && (m.Page == "browser" || r.Status == "Recipe") {
 				rows = append(rows, r)
 			}
 		}
@@ -564,13 +636,21 @@ func (l dayLayout) houseContent(m Model) {
 	r := h.Detail
 	if r == nil {
 		l.label(170, 24, secondary, false, "Shared page unavailable")
+		if id, ok := strings.CutPrefix(n.route(), "content/"); ok && h.Status != "Loading..." {
+			l.key(l.c-80, l.y+222, 160, "Retry", "app/content/"+id, violet)
+		}
 		return
 	}
 	l.label(65, 30, ink, true, r.Name)
+	if i, ok := everydayIndex(n.route(), "ingredient/", 0, len(r.Ingredients)); ok {
+		l.label(120, 22, violet, true, "Ingredient "+strconv.Itoa(i+1))
+		l.appText(182, []string{scaleIngredient(r.Ingredients[i], h.Scale)}, h.StepPage, "Earlier", "More")
+		return
+	}
 	if n.route() == "Cooking" && len(r.Steps) > 0 {
 		i := min(n.Offset, len(r.Steps)-1)
 		l.label(119, 22, violet, true, "Step "+strconv.Itoa(i+1)+" of "+strconv.Itoa(len(r.Steps)))
-		l.appText(175, r.Steps[i], h.StepPage)
+		l.appText(175, []string{r.Steps[i]}, h.StepPage, "Step earlier", "Step more")
 		y := l.everydayFooter()
 		if i > 0 {
 			l.key(l.x, y, 151, "Previous step", "Previous step", violet)
@@ -581,60 +661,136 @@ func (l dayLayout) houseContent(m Model) {
 		}
 		if i+1 < len(r.Steps) {
 			l.key(l.x+l.w-151, y, 151, "Next step", "Next step", violet)
+		} else {
+			l.key(l.x+l.w-151, y, 151, "Finish cooking", "Finish cooking", violet)
 		}
 		return
 	}
 	if r.Status != "Recipe" {
 		l.label(110, 20, violet, true, r.Status)
 		l.label(143, 16, secondary, false, r.URL)
-		if len(r.Paragraphs) > 0 {
-			text := strings.Join(r.Paragraphs, " ")
-			more := l.appText(182, text, h.StepPage)
-			if h.StepPage > 0 {
-				l.key(l.x, l.everydayFooter(), 150, "Earlier", "Earlier", violet)
-			}
-			if more {
-				l.key(l.x+l.w-150, l.everydayFooter(), 150, "More", "More", violet)
-			}
+		l.appText(182, r.Paragraphs, h.StepPage, "Earlier", "More")
+		if !h.Busy {
+			l.key(l.c-83, l.everydayFooter(), 166, "Remove", "Remove shared page", violet)
 		}
 		return
 	}
-	if h.Art != nil {
-		l.cover(l.x+20, l.y+96, 95, h.Art)
-	}
 	l.label(111, 20, secondary, false, r.Yield)
+	if h.Art != nil {
+		l.cover(l.x+25, l.y+49, 66, h.Art)
+	}
 	l.label(151, 19, violet, true, strconv.FormatFloat(float64(h.Scale)/2, 'f', -1, 64)+"x ingredients")
-	l.key(l.c+115, l.y+121, 67, "-", "Scale less", violet)
-	l.key(l.c+190, l.y+121, 67, "+", "Scale more", violet)
-	if !r.Saved {
-		l.key(l.x+l.w-100, l.y+88, 90, "Save", "app/save-content/"+r.ID, violet)
+	l.key(l.x+l.w-145, l.y+121, 67, "-", choose(h.Scale > 1 && !h.Busy, "Scale less", ""), violet)
+	l.key(l.x+l.w-67, l.y+121, 67, "+", choose(h.Scale < 12 && !h.Busy, "Scale more", ""), violet)
+	if !h.Busy {
+		l.key(l.x, l.y+121, 117, "Remove", "Remove shared page", violet)
+		if !r.Saved {
+			l.key(l.x+l.w-100, l.y+43, 90, "Save", "app/save-content/"+r.ID, violet)
+		}
 	}
 	start, end := everydayRows(len(r.Ingredients), n.Offset)
 	for i, item := range r.Ingredients[start:end] {
-		l.everydayRow(i, 200, scaleIngredient(item, h.Scale), "", "")
+		y := l.y + 200 + i*choose(m.Portrait, 86, 69)
+		lines := appLines([]string{scaleIngredient(item, h.Scale)}, l.w-80)
+		for j, line := range lines[:min(2, len(lines))] {
+			l.weatherAligned(l.x+24, y+14+j*23, 22, ink, l.w-55, false, line, true)
+		}
+		if len(lines) > 2 && !h.Busy {
+			l.text(l.x+l.w-22, y+24, 22, violet, 32, true, ">")
+			l.hit(l.x, y, l.w, 64, "ingredient/"+strconv.Itoa(start+i))
+		}
+		l.line(l.x+24, y+64, l.x+l.w-24, y+64, 2, white)
 	}
 	l.everydayPages(start, end, len(r.Ingredients))
-	l.key(l.c-92, l.everydayFooter(), 184, "Start cooking", "Cooking", violet)
+	if len(r.Steps) > 0 {
+		l.key(l.c-92, l.everydayFooter(), 184, "Start cooking", "Cooking", violet)
+	}
 }
 
-func (l dayLayout) appText(top int, text string, page int) bool {
-	lines := wrap(text, (l.w-120)*3/44)
-	const count = 6
-	start := min(page*count, len(lines))
-	more := start+count < len(lines)
+var appPunctuation = strings.NewReplacer(
+	"‘", "'", "’", "'", "“", "\"", "”", "\"", "…", "...",
+	"–", "-", "—", " - ", "−", "-", "×", "x", "°", " deg ", "•", "-",
+)
+
+func appLines(paragraphs []string, width int) []string {
+	var lines []string
+	for _, paragraph := range paragraphs {
+		var line strings.Builder
+		pixels := 0
+		flush := func() {
+			lines = append(lines, line.String())
+			line.Reset()
+			pixels = 0
+		}
+		space := false
+		for _, word := range strings.Fields(norm.NFD.String(appPunctuation.Replace(recipeFractions.Replace(paragraph)))) {
+			var glyphs []rune
+			advance := 0
+			for _, ch := range word {
+				if ch >= 0x300 && ch <= 0x36f {
+					continue
+				}
+				if ch < 32 || ch > 126 {
+					ch = '?'
+				}
+				glyphs = append(glyphs, ch)
+				advance += int(widths[ch-32])
+			}
+			if space {
+				gap := int(widths[0])
+				if (pixels+gap+advance)*22/64 > width || line.Len()+1+len(glyphs) > 128 {
+					flush()
+				} else {
+					line.WriteByte(' ')
+					pixels += gap
+				}
+			}
+			for _, ch := range glyphs {
+				advance := int(widths[ch-32])
+				if (pixels+advance)*22/64 > width || line.Len() == 128 {
+					flush()
+				}
+				line.WriteRune(ch)
+				pixels += advance
+			}
+			space = line.Len() > 0
+		}
+		if line.Len() > 0 {
+			flush()
+		}
+	}
+	return lines
+}
+
+func appTextRows(height, top int) int {
+	delta := height - H
+	clearance := choose(top == 175, 85, 20)
+	return max(1, (height-112-2*delta/5-clearance-(151+delta/5)-top)/32+1)
+}
+
+func (m *Model) moveAppText(paragraphs []string, top int, forward bool) {
+	w, h := choose(m.Portrait, H, W), choose(m.Portrait, W, H)
+	total := len(appLines(paragraphs, w-236))
+	last := max(0, total-1) / appTextRows(h, top)
+	current := min(last, m.HouseApps.StepPage)
+	m.HouseApps.StepPage = max(0, min(last, current+choose(forward, 1, -1)))
+}
+
+func (l dayLayout) appText(top int, paragraphs []string, page int, back, next string) {
+	lines := appLines(paragraphs, l.w-80)
+	count := appTextRows(l.Rect.Dy(), top)
+	page = min(page, max(0, len(lines)-1)/count)
+	start := page * count
 	for i, line := range lines[start:min(start+count, len(lines))] {
-		l.aligned(l.x+40, l.y+top+i*32, 22, ink, l.w-80, false, line, true)
+		l.weatherAligned(l.x+40, l.y+top+i*32, 22, ink, l.w-80, false, line, true)
 	}
-	if top == 175 {
-		y := l.everydayFooter() - 56
-		if start > 0 {
-			l.key(l.x, y, 150, "Earlier text", "Step earlier", violet)
-		}
-		if more {
-			l.key(l.x+l.w-150, y, 150, "More text", "Step more", violet)
-		}
+	y := l.everydayFooter() - choose(top == 175, 72, 0)
+	if start > 0 {
+		l.key(l.x, y, 150, "Earlier text", back, violet)
 	}
-	return more
+	if start+count < len(lines) {
+		l.key(l.x+l.w-150, y, 150, "More text", next, violet)
+	}
 }
 
 func (m Model) houseAppCount() int {
@@ -721,16 +877,18 @@ func (l dayLayout) houseMusic(m Model) {
 		l.label(150, 27, secondary, false, "No active destination")
 		return
 	}
-	if len(p.Sources) != 0 {
+	if len(p.Sources) != 0 && !p.Offline && slices.Contains(p.Controls, "source") {
 		l.key(l.x+4, l.y+54, 168, "Playback device", "Playback device", violet)
 	}
+	c, width := l.c, l.w-36
 	if h.Art != nil {
-		l.cover(l.x+20, l.y+82, 120, h.Art)
+		l.cover(l.x+20, l.y+132, 120, h.Art)
+		c, width = c+76, width-152
 	}
-	l.label(82, 26, violet, true, p.Name+" / "+p.State)
-	l.label(139, 34, ink, true, fallback(p.Title, "No track reported"))
-	l.label(188, 23, secondary, false, fallback(p.Artist, p.Source))
-	l.label(222, 20, secondary, false, p.Album)
+	l.text(c, l.y+139, 26, violet, width, true, p.Name+" / "+p.State)
+	l.text(c, l.y+184, 32, ink, width, true, fallback(p.Title, "No track reported"))
+	l.text(c, l.y+223, 23, secondary, width, false, fallback(p.Artist, p.Source))
+	l.text(c, l.y+254, 20, secondary, width, false, p.Album)
 	pos := p.Position
 	if p.State == "playing" && pos >= 0 {
 		if at, err := time.Parse(time.RFC3339, p.At); err == nil && !l.lastDraw.IsZero() {
@@ -739,8 +897,8 @@ func (l dayLayout) houseMusic(m Model) {
 	}
 	if pos >= 0 && p.Duration > 0 {
 		pos = min(pos, p.Duration)
-		l.progress(l.c-150, l.y+266, 300, pos*100/p.Duration, violet)
-		l.label(300, 20, secondary, false, duration(pos)+" / "+duration(p.Duration))
+		l.progress(l.c-150, l.y+281, 300, pos*100/p.Duration, violet)
+		l.label(313, 20, secondary, false, duration(pos)+" / "+duration(p.Duration))
 	}
 	key := func(x, y, w int, label, op string, value int) {
 		if !p.Offline && !h.Busy && h.Reply.Problem == "" && !strings.HasPrefix(h.Status, "Update failed") && slices.Contains(p.Controls, op) {
@@ -755,8 +913,8 @@ func (l dayLayout) houseMusic(m Model) {
 	play := choose(p.State == "playing", "pause", "play")
 	key(l.c-33, 339, 92, choose(play == "play", "Play", "Pause"), play, 0)
 	key(l.c+65, 339, 84, "Next", "next_track", 0)
-	if p.State == "idle" && len(p.Sources) > 0 && p.Source == "" {
-		l.label(280, 21, secondary, false, "Choose an active playback device")
+	if p.State == "idle" && len(p.Sources) > 0 && p.Source == "" && p.Duration == 0 {
+		l.label(300, 21, secondary, false, "Choose an active playback device")
 	}
 	key(l.c-45, 465, 90, "Stop", "stop", 0)
 	if p.Volume >= 0 {
