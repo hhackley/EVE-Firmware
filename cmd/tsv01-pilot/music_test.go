@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"image"
-	"image/draw"
 	"os"
 	"strconv"
 	"sync/atomic"
@@ -273,31 +272,14 @@ func TestPlaylistViewportHitsAndAppearance(t *testing.T) {
 				t.Fatal("missing viewport")
 			}
 			v := nativeViewport{source: src}
-			dst := image.NewRGBA(shell.Rect)
-			draw.Draw(dst, dst.Bounds(), shell, image.Point{}, draw.Src)
-			for i := 0; i < 6; i++ {
+			if !shell.Soft || len(shell.Pix) != 0 {
+				t.Fatal("Music chrome was promoted to a full-screen texture")
+			}
+			for i := range 6 {
 				tile := glass.PilotViewportBand(src, i)
 				v.slots[i] = viewportBand{tile: tile, index: i, key: src.BandKey(i)}
-				r := tile.Rect.Intersect(src.Bounds)
-				draw.Draw(dst, r, tile, r.Min, draw.Over)
 			}
-			for _, o := range src.Overlays {
-				if o.Visible(0) {
-					draw.Draw(dst, o.Rect, o, o.Rect.Min, draw.Over)
-				}
-			}
-			software := glass.PilotDraw(m, now, nil, new(atomic.Bool), nil)
-			// Alpha blending can differ slightly when a layered pixel has
-			// several overlapping paint operations.
-			mismatch := 0
-			for i, want := range software.Pix {
-				if delta := int(dst.Pix[i]) - int(want); delta > 4 || delta < -4 {
-					mismatch++
-				}
-			}
-			if mismatch > len(software.Pix)/1000 {
-				t.Fatalf("layered appearance diverged at %d channels", mismatch)
-			}
+
 			k := keyFor(m, shell.Rect.Dx(), shell.Rect.Dy(), now)
 			for range 23 {
 				m.ScrollMusic(7)
@@ -306,12 +288,16 @@ func TestPlaylistViewportHitsAndAppearance(t *testing.T) {
 				first, _ := m.MusicWindow()
 				top := src.Bounds.Min
 				bottom := src.Bounds.Max
+				item, add := "music-item/"+strconv.Itoa(first), "app/music-enqueue/kitchen/2/"+strconv.Itoa(first)
+				if row := src.BandHeight / 2; v.offset%row >= row-7 {
+					item, add = "", "" // The offset exposes the gap between cards.
+				}
 				for _, test := range []struct {
 					pt   image.Point
 					want string
 				}{
-					{top.Add(image.Pt(40, 0)), "music-item/" + strconv.Itoa(first)},
-					{image.Pt(bottom.X-49, top.Y), "app/music-enqueue/kitchen/2/" + strconv.Itoa(first)},
+					{top.Add(image.Pt(40, 0)), item},
+					{image.Pt(bottom.X-49, top.Y), add},
 					{top.Add(image.Pt(40, -1)), ""},
 					{image.Pt(top.X+40, bottom.Y), ""},
 				} {
@@ -441,5 +427,83 @@ func TestPlaylistContinuationKeepsScroll(t *testing.T) {
 	a.apply(&m, r)
 	if len(h.MusicList.MusicItems) != 61 {
 		t.Fatal("duplicate continuation")
+	}
+}
+
+func TestSoftformMusicControls(t *testing.T) {
+	for _, portrait := range []bool{false, true} {
+		m := playlistFixture(portrait)
+		p := &m.HouseApps.Reply.Players[0]
+		p.Title, p.Name, p.State, p.Duration, p.Volume = "Fixture Track", "Kitchen", "playing", 200, 42
+		p.Controls = []string{"browse", "queue", "pause", "seek", "volume", "shuffle", "repeat"}
+		m.HouseApps.Reply.Players = append(m.HouseApps.Reply.Players, glass.AppPlayer{
+			AppSource: glass.AppSource{ID: "ha", Name: "Long destination name for the secondary fixture"},
+			State:     "paused", Title: "Fixture station", Sources: []string{"Aux"}, Volume: 50, Duration: 150,
+			Controls: []string{"play", "stop", "volume", "seek", "source"},
+		})
+		draw := func() *glass.View {
+			return glass.PilotDrawLayered(m, time.Now(), nil, new(atomic.Bool), nil)
+		}
+		tap := func(x, y int) string {
+			t.Helper()
+			f := draw()
+			source := f.Viewport()
+			v := nativeViewport{source: source}
+			for i := 0; i < min(viewportSlots, source.Bands); i++ {
+				tile := glass.PilotViewportBand(source, i)
+				v.slots[i] = viewportBand{index: i, tile: tile}
+			}
+			if action, _ := v.hit(image.Pt(x, y)); action != "" {
+				return action
+			}
+			return f.Tap(x, y)
+		}
+		check := func(x, y int, want string) {
+			t.Helper()
+			if action := tap(x, y); action != want {
+				t.Fatalf("portrait=%t at %d,%d got %q, want %q", portrait, x, y, action, want)
+			}
+		}
+		m.Apply("Music playing")
+		if portrait {
+			check(400, 983, "app/music-control/kitchen/pause/0")
+			check(392, 883, "app/music-control/kitchen/seek/100")
+			check(700, 1100, "Destinations")
+		} else {
+			check(884, 471, "app/music-control/kitchen/pause/0")
+			check(876, 363, "app/music-control/kitchen/seek/100")
+			check(1140, 592, "Destinations")
+		}
+		m.Apply("Destinations")
+		check(150, 408, "player/ha")
+		m.Apply("player/ha")
+		if portrait {
+			check(400, 983, "app/media-control/ha/play/0")
+			check(500, 1100, "Playback device")
+		} else {
+			check(884, 471, "app/media-control/ha/play/0")
+			check(960, 592, "Playback device")
+		}
+		m.Apply("Playback device")
+		check(150, 334, "app/media-control/ha/source/Aux")
+	}
+}
+
+func TestSoftformMusicProgressLayer(t *testing.T) {
+	now := time.Date(2026, 12, 19, 15, 0, 0, 0, time.UTC)
+	m := playlistFixture(false)
+	m.Apply("Music playing")
+	p := &m.HouseApps.Reply.Players[0]
+	p.State, p.At, p.Title, p.Duration = "playing", now.Format(time.RFC3339), "Fixture track", 300
+	first := glass.PilotDrawLayered(m, now, nil, new(atomic.Bool), nil)
+	second := glass.PilotDrawLayered(m, now.Add(time.Second), nil, new(atomic.Bool), nil)
+	changed := 0
+	for i, layer := range first.Viewport().Overlays {
+		if layer.ViewportTile != second.Viewport().Overlays[i].ViewportTile {
+			changed++
+		}
+	}
+	if changed != 1 || len(second.Pix) != 0 {
+		t.Fatalf("one progress tick replaced %d layers or created a full-screen image", changed)
 	}
 }

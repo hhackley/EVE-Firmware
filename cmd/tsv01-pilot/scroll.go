@@ -70,10 +70,14 @@ func (p *page) updateViewport(f *screen) {
 		p.viewportScreen, p.viewportList = nil, nil
 		return
 	}
-	if f.view.Soft {
+	if f.view.Soft && !f.layeredMusic {
 		reset := p.viewportScreen == nil || p.viewportScreen.model.Page != f.model.Page || p.viewportScreen.model.AppCategory != f.model.AppCategory || p.viewportScreen.model.Portrait != f.model.Portrait
 		if !reset && f.model.Page == "Settings" {
 			reset = !sameSettingsPane(p.viewportScreen.model, f.model)
+		}
+		if !reset && f.model.Page == "media" {
+			reset = p.viewportScreen.layeredMusic || p.viewportScreen.model.HouseAppRoute() != f.model.HouseAppRoute() ||
+				p.viewportScreen.model.HouseApps.Player != f.model.HouseApps.Player
 		}
 		p.viewport.setSource(f.view.Viewport())
 		p.viewport.offset = min(p.viewport.offset, p.viewport.source.MaxOffset)
@@ -106,7 +110,7 @@ func sameSettingsPane(a, b glass.Model) bool {
 }
 
 func (p *page) canScrollViewport() bool {
-	if p.current != nil && p.current.view.Soft {
+	if p.current != nil && p.current.view.Soft && !p.current.layeredMusic {
 		shown, live := p.current.model, p.model
 		if p.returning.Load() || p.viewport.source == nil || p.viewport.source.MaxOffset == 0 ||
 			shown.Portrait != live.Portrait || shown.Page != live.Page {
@@ -117,6 +121,8 @@ func (p *page) canScrollViewport() bool {
 			return shown.AppCategory == live.AppCategory
 		case "Settings":
 			return sameSettingsPane(shown, live)
+		case "media":
+			return live.HouseAppRoute() == shown.HouseAppRoute() && live.HouseApps.Player == shown.HouseApps.Player
 		}
 		return false
 	}
@@ -130,7 +136,7 @@ func (p *page) moveViewport(w *gg.Window, delta int, touch time.Time) bool {
 	if !p.canScrollViewport() || delta == 0 {
 		return false
 	}
-	if p.current.view.Soft {
+	if p.current.view.Soft && !p.current.layeredMusic {
 		if p.viewport.move(max(0, min(p.viewport.offset+delta, p.viewport.source.MaxOffset)), touch) {
 			w.InvalidateRender()
 			return true

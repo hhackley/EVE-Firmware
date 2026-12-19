@@ -84,7 +84,7 @@ func (s *softScene) settingsGrid() {
 			if rest != "" {
 				label(v, x, y-13, 32, width, true, false, softInk, rest)
 			}
-			softLines(v, x, y+choose(rest == "", 13, 23), 23, width, softInk, c.description)
+			softParagraph(v, rect(x, y+choose(rest == "", 1, 11), width, choose(p, 51, 81)), 23, softInk, false, c.description)
 			softChevron(v, r.Max.X-24, y)
 			v.hit(r.Min.X, r.Min.Y, r.Dx(), r.Dy(), "category/"+c.route)
 		}
@@ -119,8 +119,15 @@ func (s *softScene) settingsHeading(r image.Rectangle, title, note string) {
 	p := s.m.Portrait
 	s.layer(r, [2]string{title, note}, func(v *View) {
 		softCard(v, r, softPeach)
-		label(v, r.Min.X+24, r.Min.Y+choose(p, 47, 33), choose(p, 42, 37), r.Dx()-48, true, false, softInk, title)
-		softLines(v, r.Min.X+24, r.Min.Y+choose(p, 94, 69), 22, r.Dx()-48, softNav, note)
+		width := r.Dx() - 48
+		first, rest := softWrap(note, 21, width, false)
+		titleY := choose(p, 47, choose(rest == "", 33, 28))
+		label(v, r.Min.X+24, r.Min.Y+titleY, choose(p, 42, 37), width, true, false, softInk, title)
+		if rest == "" {
+			label(v, r.Min.X+24, r.Min.Y+choose(p, 94, 69), 21, width, false, false, softNav, first)
+		} else {
+			softParagraph(v, rect(r.Min.X+24, r.Min.Y+choose(p, 78, 48), width, 48), 21, softNav, false, note)
+		}
 	})
 }
 
@@ -195,15 +202,30 @@ func (v *View) softSettingsRow(r image.Rectangle, o settingsDetailRow, portrait 
 	x, y := r.Min.X+24, r.Min.Y
 	titleWidth := r.Dx() - 48
 	readoutX := x
-	readoutY := y + 128
+	readoutY := y + 124
 	if !portrait {
 		titleWidth = r.Dx()/2 - 37
 		readoutX, readoutY = r.Min.X+r.Dx()/2, y+45
+		if o.note == "" && (!o.Toggle && (o.Step == 0 || o.Choices != "") || o.action == "") {
+			readoutX = r.Min.X + r.Dx()*43/100
+			titleWidth = readoutX - x - 16
+		}
 	}
 	titleY := y + choose(portrait, 43, choose(o.note == "", 45, 26))
-	label(v, x, titleY, choose(portrait, 33, 28), titleWidth, true, false, softInk, o.Title)
+	titleSize := choose(portrait, 33, 28)
+	if o.note == "" {
+		first, rest := softWrap(o.Title, titleSize, titleWidth, true)
+		if rest != "" {
+			label(v, x, titleY-16, titleSize, titleWidth, true, false, softInk, first)
+			label(v, x, titleY+16, titleSize, titleWidth, true, false, softInk, rest)
+		} else {
+			label(v, x, titleY, titleSize, titleWidth, true, false, softInk, first)
+		}
+	} else {
+		label(v, x, titleY, titleSize, titleWidth, true, false, softInk, o.Title)
+	}
 	if o.note != "" {
-		softLines(v, x, titleY+30, 21, titleWidth, softNav, o.note)
+		softParagraph(v, rect(x, titleY+14, titleWidth, choose(portrait, 50, 49)), 21, softNav, false, o.note)
 	}
 
 	width := r.Max.X - readoutX - choose(o.action != "", 49, 24)
@@ -215,7 +237,14 @@ func (v *View) softSettingsRow(r image.Rectangle, o settingsDetailRow, portrait 
 		label(v, readoutX, readoutY, 23, 87, true, false, softInk, o.Value)
 		v.softSlider(rect(readoutX+92, readoutY-18, width-106, 36), o.Option, o.Level)
 	default:
-		softLines(v, readoutX, readoutY, 23, width, softInk, o.Value)
+		// Give measured readouts their own inset and center short values in
+		// the same space that can contain longer diagnostic output.
+		first, rest := softWrap(o.Value, 23, width, false)
+		if rest == "" {
+			label(v, readoutX, readoutY, 23, width, false, false, softInk, first)
+		} else {
+			softParagraph(v, rect(readoutX, readoutY-choose(portrait, 25, 23), width, choose(portrait, 79, 51)), 23, softInk, false, o.Value)
+		}
 	}
 	if o.action != "" {
 		softChevron(v, r.Max.X-24, readoutY)

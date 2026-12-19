@@ -95,11 +95,14 @@ func (m *Model) applicationAction(a string) (string, bool) {
 			return m.dailyAction(a), true
 		}
 	}
-	if m.Prefs.Native && (m.Page == "" || m.Page == "Apps" || m.SoftformApp()) {
+	if m.Prefs.Native && (m.Page == "" || m.Page == "Apps" || m.SoftformApp() || m.KitchenMusic()) {
 		if id, ok := strings.CutPrefix(a, "soft/open/"); ok {
 			for _, t := range m.tiles() {
 				if t.id == id && t.enabled {
-					if m.SoftformApp() {
+					if m.KitchenMusic() && id == "media" {
+						return m.musicAction("shelf/0")
+					}
+					if m.SoftformApp() || m.KitchenMusic() {
 						m.Nav, m.UI = Navigation{}, SettingsUI{}
 					}
 					m.Page = "Apps"
@@ -117,6 +120,13 @@ func (m *Model) applicationAction(a string) (string, bool) {
 			return "", true
 		}
 	}
+	if m.KitchenMusic() {
+		switch a {
+		case "Conversation", "System", "Microphone":
+			m.Page, m.Nav = a, Navigation{}
+			return "", true
+		}
+	}
 
 	if m.Prefs.Enabled {
 		if m.Page == "Settings" {
@@ -129,7 +139,7 @@ func (m *Model) applicationAction(a string) (string, bool) {
 			}
 			return m.prefAction(a), true
 		}
-		if a == "Settings" && (m.Page == "" || m.Page == "Apps" || m.Page == "System" || m.Page == "Conversation" || m.Page == "Enrollment" || m.Page == "Recovery" || m.Page == "Microphone") {
+		if a == "Settings" && (m.Page == "" || m.Page == "Apps" || m.Page == "System" || m.Page == "Conversation" || m.Page == "Enrollment" || m.Page == "Recovery" || m.Page == "Microphone" || m.KitchenMusic()) {
 			m.SettingsReturn = m.Page
 			m.Page = "Settings"
 			m.Nav = Navigation{}

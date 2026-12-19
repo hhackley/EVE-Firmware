@@ -51,7 +51,7 @@ func (m Model) MusicLoad() string {
 	return ""
 }
 
-func (m Model) musicCount() int {
+func (m Model) legacyMusicCount() int {
 	r := m.Nav.route()
 	if r == "" {
 		return choose(m.Portrait, 7, 8)
@@ -70,11 +70,13 @@ func (m *Model) musicAction(a string) (string, bool) {
 			copy(n.Stack[:], n.Stack[1:])
 			copy(n.Offsets[1:], n.Offsets[2:])
 			copy(h.MusicTitles[:], h.MusicTitles[1:])
+			copy(h.MusicCollections[:], h.MusicCollections[1:])
 			copy(h.MusicPages[1:], h.MusicPages[2:])
 			n.Depth--
 		}
 		if route != "" {
 			h.MusicTitles[n.Depth] = title
+			h.MusicCollections[n.Depth] = MusicItem{}
 			n.push(route)
 		}
 		h.MusicPages[n.Depth] = 0
@@ -83,6 +85,7 @@ func (m *Model) musicAction(a string) (string, bool) {
 	}
 	if i, ok := everydayIndex(a, "shelf/", 0, len(shelves)); ok {
 		*n = Navigation{}
+		h.MusicCollections = [8]MusicItem{}
 		if i == 0 {
 			return open("", "")
 		}
@@ -104,13 +107,13 @@ func (m *Model) musicAction(a string) (string, bool) {
 			return "", false
 		}
 		n.MusicRemainder = 0
-		count := m.musicCount()
+		count := m.musicLayout().count()
 		page := &h.MusicPages[n.Depth]
 		if a == "More" && h.MusicList == nil {
 			return "", true
 		}
 		if a == "More" {
-			if n.Offset+count < len(h.MusicList.MusicItems) {
+			if n.Offset+count+m.musicListStart() < len(h.MusicList.MusicItems) {
 				n.Offset += count
 				return "", true
 			}
@@ -155,7 +158,9 @@ func (m *Model) musicAction(a string) (string, bool) {
 			}
 			switch item.Kind {
 			case "album", "artist", "playlist", "folder":
-				return open("Music folder/"+item.ID, item.Name)
+				effect, handled := open("Music folder/"+item.ID, item.Name)
+				h.MusicCollections[n.Depth-1] = item
+				return effect, handled
 			case "queue":
 				return "app/music-jump/" + h.Player + "/" + item.ID, true
 			default:
@@ -385,10 +390,14 @@ func command(p AppPlayer, busy bool, op string) string {
 	return "app/music-control/" + p.ID + "/" + op + "/"
 }
 func (v *View) deck(p AppPlayer, busy bool, c, y int, full bool, tone int) {
+	v.musicTransport(p, c, y, full, tone, func(op string) string { return command(p, busy, op) })
+}
+
+func (v *View) musicTransport(p AppPlayer, c, y int, full bool, tone int, actionFor func(string) string) {
 	step := choose(full, 107, 92)
 	for i, op := range []string{"previous_track", choose(p.State == "playing", "pause", "play"), "next_track"} {
 		x := c + (i-1)*step
-		action := command(p, busy, op)
+		action := actionFor(op)
 		col := choose(action == "", 0x969bb8, ink)
 		if i == 1 {
 			r := choose(full, 46, 35)
@@ -441,7 +450,7 @@ func (v *View) deck(p AppPlayer, busy bool, c, y int, full bool, tone int) {
 			v.text(x, y, 16, col, 15, true, "1")
 		}
 		val := choose(i == 0, choose(p.Shuffle, 0, 1), choose(p.Repeat == "all", 2, choose(p.Repeat == "one", 0, 1)))
-		if a := command(p, busy, op); a != "" {
+		if a := actionFor(op); a != "" {
 			v.hit(x-35, y-35, 70, 70, a+strconv.Itoa(val))
 		}
 	}
@@ -562,7 +571,7 @@ func (v *View) musicKeys(h HouseApps, x, y, w, end int, prompt string) {
 func (v *View) musicRows(m Model, p AppPlayer, x, y, w, end int, title string, devices bool) {
 	h, n := m.HouseApps, m.Nav
 	list := h.MusicList
-	count := m.musicCount()
+	count := m.legacyMusicCount()
 	r := n.route()
 	if devices {
 		list = &AppReply{}
@@ -601,20 +610,6 @@ func (v *View) musicRows(m Model, p AppPlayer, x, y, w, end int, title string, d
 		return
 	}
 	items := list.MusicItems
-	if v.layered && !devices && m.LayeredMusic() {
-		v.viewport = musicViewport(m, p, x, y, w, end)
-		for i, action := range []string{"Earlier", "More"} {
-			xx := x + w - 130 + i*72
-			tile := viewportTile(rect(xx-30, y+11, 60, 60), func(v *View) {
-				v.box(xx-28, y+13, 56, 56, 26, white, .64, false)
-				v.arrow(xx, y+41, 2*i-1, violet)
-				v.hit(xx-30, y+11, 60, 60, action)
-			})
-			v.viewport.Overlays = append(v.viewport.Overlays, ViewportOverlay{ViewportTile: tile})
-		}
-		musicPagination(v.viewport, m)
-		return
-	}
 
 	start := min(n.Offset, len(items)-1)
 	last := min(start+count, len(items))
@@ -744,18 +739,22 @@ func (m Model) MusicWindow() (int, int) {
 		return 0, 0
 	}
 	end := len(m.HouseApps.MusicList.MusicItems)
-	prefetch := 2
-	if m.musicCount() == choose(m.Portrait, 9, 10) {
-		prefetch = choose(m.Portrait, 3, 5)
+	layout := m.musicLayout()
+	start := m.Nav.Offset + m.musicListStart()
+	if m.Nav.Offset == 0 {
+		start = 0 // Fetch the featured item's artwork along with the first shelf.
 	}
-	return min(end, m.Nav.Offset), min(end, m.Nav.Offset+m.musicCount()+prefetch)
+	return min(end, start), min(end, start+layout.count()+2*layout.columns+1)
+}
+
+func (m Model) musicListStart() int {
+	return choose(m.Nav.route() == "" && m.HouseApps.MusicList != nil && len(m.HouseApps.MusicList.MusicItems) > 0, 1, 0)
 }
 
 // LayeredMusic reports whether the native Music projection has a scrolling
 // list. Special presentations (including calls and alerts) keep their own UI.
 func (m Model) LayeredMusic() bool {
-	if !m.Prefs.Native || m.Media.Enabled || m.Line.busy() || m.alerting() ||
-		m.Nav.Result != "" || m.Nav.route() == "" {
+	if !m.KitchenMusic() || m.Line.busy() || m.alerting() || m.Nav.Result != "" {
 		return false
 	}
 	list := m.HouseApps.MusicList
@@ -763,18 +762,8 @@ func (m Model) LayeredMusic() bool {
 }
 
 func (m Model) musicScrollGeometry() (row, columns, limit int) {
-	height, y := H, 100
-	if m.Portrait {
-		height, y = W, 246
-	}
-	count := m.musicCount()
-	row, columns = (height-132-y-88)/count, 1
-	if count == choose(m.Portrait, 9, 10) {
-		columns = choose(m.Portrait, 3, 5)
-		row = (height - 132 - y - 80) / (count / columns)
-	}
-	overflow := max(0, len(m.HouseApps.MusicList.MusicItems)-count)
-	return row, columns, ((overflow + columns - 1) / columns) * row
+	l := m.musicLayout()
+	return l.row, l.columns, l.limit(len(m.HouseApps.MusicList.MusicItems) - m.musicListStart())
 }
 
 func (m Model) MusicPosition() int {
@@ -796,90 +785,56 @@ func (m *Model) ScrollMusic(delta int) bool {
 	return true
 }
 
-func musicViewport(m Model, p AppPlayer, x, y, w, end int) *Viewport {
-	h := m.HouseApps
-	items := h.MusicList.MusicItems
-	row, columns, limit := m.musicScrollGeometry()
-	top, rowsPerBand := y+78, 2
-	if columns > 1 {
-		top, rowsPerBand = y+80, 1
-	}
-	perBand := columns * rowsPerBand
-	visibleRows := m.musicCount() / columns
-	vp := &Viewport{
-		Bounds:     image.Rect(x, top, x+w, min(end-10, top+visibleRows*row)),
-		BandHeight: rowsPerBand * row,
-		Bands:      (len(items) + perBand - 1) / perBand,
-		MaxOffset:  limit,
-	}
-	// Artwork, labels and button permissions can change independently of the
-	// stationary shell. Continuation pages preserve keys for existing bands.
-	type revision struct {
-		Items          [5]MusicItem
-		Count          int
-		Queue, Enqueue string
-	}
-	queue := ""
-	if !h.Busy && slices.Contains(p.Controls, "queue") {
-		queue = p.ID
-	}
-	add := enqueue(p, h, "", 2)
-	band := func(index int) revision {
-		first := index * perBand
-		k := revision{Count: min(perBand, len(items)-first), Queue: queue, Enqueue: add}
-		copy(k.Items[:], items[first:first+k.Count])
-		return k
-	}
-	vp.key = func(index int) any { return band(index) }
-	vp.identity = func(index int) any {
-		key := band(index)
-		for i := range key.Items {
-			key.Items[i].Image = nil
-			key.Items[i].ArtKey = ""
-		}
-		return key
-	}
-	vp.paint = func(v *View, index int) {
-		first := index * perBand
-		for j, it := range items[first:min(first+perBand, len(items))] {
-			act := "music-item/" + strconv.Itoa(first+j)
-			yy := v.Rect.Min.Y + j/columns*row
-			if columns == 1 {
-				v.musicListRow(h, p, it, act, x, yy, w, row, false, first+j > 0)
-			} else {
-				cw := (w - 30) / columns
-				v.musicTile(it, act, x+15+j%columns*cw, yy, cw, row, min(cw-22, row-65))
-			}
-		}
-	}
-	return vp
+// KitchenMusic is the native Music presentation, including authorized HA outputs.
+func (m Model) KitchenMusic() bool {
+	return m.Page == "media" && m.Prefs.Native && !m.Media.Enabled
 }
 
-// MusicViewportContent updates the moving list and its paging controls using
-// an already prepared shell. Artwork and continuation data bypass full paints.
-func (m Model) MusicViewportContent(shell *Viewport) *Viewport {
-	x, y, width, end := 269, 100, W-293, H-132
-	if m.Portrait {
-		x, y, width, end = 24, 246, H-48, W-132
-	}
-	vp := musicViewport(m, m.MusicOutput(), x, y, width, end)
-	vp.Overlays = append(vp.Overlays, shell.Overlays...)
-	musicPagination(vp, m)
-	return vp
+type musicLayout struct {
+	list         image.Rectangle
+	row, columns int
 }
 
-func musicPagination(v *Viewport, m Model) {
-	row, _, _ := m.musicScrollGeometry()
-	earlier, more := &v.Overlays[0], &v.Overlays[1]
-	earlier.Through = v.MaxOffset
-	if m.HouseApps.MusicPages[m.Nav.Depth] == 0 {
-		earlier.From = row
+func (l musicLayout) count() int {
+	return max(1, l.list.Dy()/l.row) * l.columns
+}
+
+func (l musicLayout) limit(items int) int {
+	rows := (items + l.columns - 1) / l.columns
+	return max(0, (rows-l.count()/l.columns)*l.row)
+}
+
+func (m Model) musicCollection() bool {
+	path, folder := strings.CutPrefix(m.Nav.route(), "Music folder/")
+	return folder && (strings.Contains(path, "://album/") || strings.Contains(path, "://playlist/") ||
+		m.Nav.Depth > 0 && (m.HouseApps.MusicCollections[m.Nav.Depth-1].Kind == "album" || m.HouseApps.MusicCollections[m.Nav.Depth-1].Kind == "playlist"))
+}
+
+func (m Model) musicLayout() musicLayout {
+	p := m.Portrait
+	r := m.Nav.route()
+	l := musicLayout{list: rect(32, 236, 1216, 360), row: 78, columns: 1}
+	if p {
+		l = musicLayout{list: rect(28, 246, 744, 816), row: 90, columns: 1}
 	}
-	more.Through = v.MaxOffset
-	if !m.HouseApps.MusicList.MoreMusic {
-		more.Through--
+	switch {
+	case r == "":
+		l = musicLayout{list: rect(32, 506, 824, 182), row: 182, columns: 4}
+		if p {
+			l = musicLayout{list: rect(28, 606, 744, 456), row: 228, columns: 3}
+		}
+	case r == "Music queue" || r == "Destinations" || r == "Playback device":
+		l.list.Min.Y = 300
+	case m.musicCollection():
+		l.list = rect(408, 176, 840, 420)
+		if p {
+			l.list = rect(28, 496, 744, 566)
+		}
+	case r == "Music library" || strings.HasPrefix(r, "Music folder/shelf://") && !strings.HasSuffix(r, "tracks"):
+		l.row, l.columns = choose(p, 190, 155), choose(p, 3, 5)
 	}
-	for i := 2; i < len(v.Overlays); i++ {
-		v.Overlays[i].Through = v.MaxOffset
+	if r != "" && r != "Destinations" && r != "Playback device" {
+		l.list.Min.Y += 50
 	}
+	return l
 }

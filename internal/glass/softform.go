@@ -143,15 +143,41 @@ func softFace(size int, bold bool) xfont.Face {
 
 // Split short card text using the same glyph advances used to paint it.
 func softWrap(text string, size, width int, bold bool) (string, string) {
-	words := strings.Fields(text)
-	d := xfont.Drawer{Face: softFace(size, bold)}
-	for i := 1; i < len(words); i++ {
-		if d.MeasureString(strings.Join(words[:i+1], " ")).Ceil() > width {
-			return strings.Join(words[:i], " "), strings.Join(words[i:], " ")
-		}
+	text = strings.TrimSpace(text)
+	line, rest, _ := strings.Cut(text, "\n")
+	f := softFace(size, bold)
+	if softWidth(f, line) <= width {
+		return line, rest
 	}
-	return text, ""
+	// Break at whitespace when possible and inside a single long token when
+	// needed. The remaining text keeps its explicit paragraph breaks.
+	end := softPrefix(f, line, "", width)
+	head := strings.TrimRight(line[:end], " ")
+	if i := strings.LastIndexByte(head, ' '); i > 0 && end < len(line) && line[end] != ' ' && line[end-1] != ' ' {
+		end = i
+	}
+	return strings.TrimSpace(line[:end]), strings.TrimSpace(text[end:])
 }
+
+func softWidth(f xfont.Face, text string) int {
+	b, advance := xfont.BoundString(f, text)
+	return max(advance, b.Max.X).Ceil() - min(0, b.Min.X).Floor()
+}
+
+func softPrefix(f xfont.Face, text, suffix string, width int) int {
+	last := 0
+	for i := range text {
+		if softWidth(f, text[:i]+suffix) > width {
+			return last
+		}
+		last = i
+	}
+	if softWidth(f, text+suffix) <= width {
+		return len(text)
+	}
+	return last
+}
+
 func softLines(v *View, x, y, size, width, tone int, text string) {
 	first, rest := softWrap(text, size, width, false)
 	label(v, x, y, size, width, false, false, tone, first)
@@ -159,19 +185,48 @@ func softLines(v *View, x, y, size, width, tone int, text string) {
 		label(v, x, y+size+5, size, width, false, false, tone, rest)
 	}
 }
+
+// softParagraph wraps to the available width and ellipsizes only its last
+// visible line. The rectangle also clips the actual glyph ink vertically.
+func softParagraph(v *View, r image.Rectangle, size, tone int, bold bool, text string) {
+	clip := r.Intersect(v.Rect)
+	if clip.Empty() {
+		return
+	}
+	dst := View{canvas: canvas{v.RGBA.SubImage(clip).(*image.RGBA)}}
+	step := size + 5
+	for y := r.Min.Y + size/2; y+size/2 <= r.Max.Y && text != ""; y += step {
+		line, rest := text, ""
+		if y+step+size/2 <= r.Max.Y {
+			line, rest = softWrap(text, size, r.Dx(), bold)
+		}
+		label(&dst, r.Min.X, y, size, r.Dx(), bold, false, tone, line)
+		text = rest
+	}
+}
 func label(v *View, x, y, size, width int, bold, center bool, tone int, s string) {
 	f := softFace(size, bold)
-	d := xfont.Drawer{Dst: v.RGBA, Face: f, Src: image.NewUniform(softColor(tone))}
-	if d.MeasureString(s).Ceil() > width {
-		rs := []rune(s)
-		for len(rs) > 0 && d.MeasureString(string(rs)+"…").Ceil() > width {
-			rs = rs[:len(rs)-1]
+	if width < 1 || s == "" {
+		return
+	}
+	if first, _, split := strings.Cut(s, "\n"); split {
+		s = first + "…"
+	}
+	if softWidth(f, s) > width {
+		if softWidth(f, "…") > width {
+			return
 		}
-		s = string(rs) + "…"
+		s = strings.TrimRight(s[:softPrefix(f, s, "…", width)], " ") + "…"
 	}
+	left := x
 	if center {
-		x -= d.MeasureString(s).Round() / 2
+		left -= width / 2
+		x -= softWidth(f, s) / 2
 	}
+	b, _ := xfont.BoundString(f, s)
+	x -= min(0, b.Min.X.Floor())
+	clip := image.Rect(left, v.Rect.Min.Y, left+width, v.Rect.Max.Y).Intersect(v.Rect)
+	d := xfont.Drawer{Dst: v.RGBA.SubImage(clip).(*image.RGBA), Face: f, Src: image.NewUniform(softColor(tone))}
 	d.Dot = fixed.P(x, y+(f.Metrics().Ascent-f.Metrics().Descent).Round()/2)
 	d.DrawString(s)
 }
@@ -288,6 +343,12 @@ func softLinks(m Model, ids []string) []softLink {
 		switch id {
 		case "Home", "Apps", "Conversation", "Settings":
 		default:
+			// Music's frame omits daily data, while the live model still
+			// verifies that Weather is available when the dock is tapped.
+			if id == "weather" && m.KitchenMusic() && m.Day == nil {
+				list = append(list, softLink{id, "Weather", "", "soft/open/weather"})
+				continue
+			}
 			i := slices.IndexFunc(ts, func(t tile) bool { return t.id == id })
 			if i < 0 {
 				continue
@@ -348,10 +409,12 @@ func (s *softScene) navigation(w, h int) {
 func (s *softScene) header(w int) {
 	m := s.m
 	_, count := m.Tools.Inbox.pending("")
-	voiceStop := !m.SoftformApp() && m.Phase != "" && m.Voice && !m.Muted && m.Known
+	voiceStop := !m.SoftformApp() && !m.KitchenMusic() && m.Phase != "" && m.Voice && !m.Muted && m.Known
 	page := ""
 	if m.SoftformApp() {
 		page = m.Page
+	} else if m.KitchenMusic() {
+		page = "media"
 	}
 	key := struct {
 		count       int
@@ -372,7 +435,9 @@ func (s *softScene) header(w int) {
 		}
 		if page != "" {
 			softChip(v, rect(147, 23, 80, 54), "‹ Back", "Back", 19, false)
-			label(v, 240, 49, choose(m.Portrait, 29, 32), w-598, true, false, softInk, page)
+			if page != "media" {
+				label(v, 240, 49, choose(m.Portrait, 29, 32), w-598, true, false, softInk, page)
+			}
 		}
 		for i, id := range []string{"System", "Conversation", "Notifications", "Microphone", "Settings"} {
 			x := w - 324 + i*68

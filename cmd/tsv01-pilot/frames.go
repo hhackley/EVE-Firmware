@@ -392,7 +392,7 @@ func (p *page) accept(f *screen, action string) bool {
 			}
 		}
 	}
-	if k.model == f.model && k.layeredMusic == f.layeredMusic && k.musicHeading == f.musicHeading ||
+	if k.model == f.model && k.layeredMusic == f.layeredMusic && k.musicHeading == f.musicHeading && k.musicHero == f.musicHero ||
 		p.model.SameDailyTarget(f.model, action) || live.SameNavigationTarget(f.model, action) {
 		return true
 	}

@@ -13,7 +13,7 @@ import (
 	xd "golang.org/x/image/draw"
 )
 
-var primaryLayers [2][4]softLayerCache // orientation, then Home, Apps, Conversation or Settings
+var primaryLayers [2][5]softLayerCache // orientation, then Home, Apps, Conversation, Settings or Music
 
 var softAtlas [2]*image.RGBA
 var launcherLoading [2]*ViewportTile
@@ -77,12 +77,22 @@ func (s *softScene) home(v *View, w, h int, now time.Time) {
 			if temp == "—" {
 				label(v, 113, 317, 24, 258, false, false, softInk, condition)
 			} else {
-				label(v, 110, 317, 40, 118, true, false, softInk, temp)
-				label(v, 226, 317, 21, 154, false, false, softInk, condition)
+				size := 40
+				for size > 23 && softWidth(softFace(size, true), temp) > 118 {
+					size--
+				}
+				label(v, 110, 317, size, 118, true, false, softInk, temp)
+				first, rest := softWrap(condition, 21, 146, false)
+				label(v, 231, choose(rest == "", 317, 307), 21, 146, false, false, softInk, first)
+				label(v, 231, 332, 21, 146, false, false, softInk, rest)
 			}
 		} else {
-			label(v, 365, 240, 54, 159, true, false, softInk, temp)
-			label(v, 365, 291, 22, 159, false, false, softInk, condition)
+			size := 54
+			for size > 28 && softWidth(softFace(size, true), temp) > 145 {
+				size--
+			}
+			label(v, 365, 240, size, 145, true, false, softInk, temp)
+			softLines(v, 365, 281, 22, 145, softInk, condition)
 		}
 		if m.Day != nil {
 			v.hit(weather.Min.X, weather.Min.Y, weather.Dx(), weather.Dy(), "weather")
@@ -142,8 +152,15 @@ func (s *softScene) home(v *View, w, h int, now time.Time) {
 	s.layer(rect(gx, gy, w-gx-margin, choose(p, 135, 198)), [3]string{greet, summary, status}, func(v *View) {
 		label(v, gx, gy+36, choose(p, 48, 52), w-gx-margin, true, false, softInk, greet+".")
 		v.box(gx+2, gy+78, 5, 50, 2, 0xc1a0e8, 1, false)
-		label(v, gx+19, gy+88, 24, w-gx-margin-19, false, false, softInk, summary)
-		label(v, gx+19, gy+118, 22, w-gx-margin-19, false, false, softNav, status)
+		first, rest := softWrap(summary, 24, w-gx-margin-19, false)
+		if rest == "" {
+			label(v, gx+19, gy+88, 24, w-gx-margin-19, false, false, softInk, first)
+			label(v, gx+19, gy+118, 22, w-gx-margin-19, false, false, softNav, status)
+		} else {
+			label(v, gx+19, gy+74, 24, w-gx-margin-19, false, false, softInk, first)
+			label(v, gx+19, gy+100, 24, w-gx-margin-19, false, false, softInk, rest)
+			label(v, gx+19, gy+124, 22, w-gx-margin-19, false, false, softNav, status)
+		}
 	})
 	timer := "View timers"
 	if m.Day != nil && m.Day.Count > 0 {
@@ -375,8 +392,10 @@ func (s *softScene) launcher(w, h int) {
 				cy := y + r.Dy()/2 - 4
 				softArt(v, t.id, x+66, cy, 113)
 				tx := x + 130
-				width := r.Dx() - 160
-				label(v, tx, cy-29, 32, width, true, false, softInk, name)
+				width := r.Dx() - 166
+				first, rest := softWrap(name, 32, width, true)
+				label(v, tx, cy-choose(rest == "", 29, 51), 32, width, true, false, softInk, first)
+				label(v, tx, cy-16, 32, width, true, false, softInk, rest)
 				detail := appDescription(t.id)
 				switch state {
 				case "Unavailable", "Offline", "Restricted", "Stale", "Disconnected":
@@ -385,7 +404,7 @@ func (s *softScene) launcher(w, h int) {
 				if detail == "" {
 					detail = fallback(state, t.status)
 				}
-				softLines(v, tx, cy+13, 22, width, softInk, detail)
+				softLines(v, tx, cy+choose(rest == "", 13, 23), 22, width, softInk, detail)
 				if t.enabled {
 					cx := r.Max.X - 22
 					v.line(cx-5, cy-9, cx+3, cy, 4, softInk)
@@ -432,6 +451,8 @@ func (v *View) softPrimary(m Model, now time.Time) {
 		page = 2
 	case "Settings":
 		page = 3
+	case "media":
+		page = 4
 	}
 	scene := softScene{m: m, vp: vp, cache: &primaryLayers[choose(m.Portrait, 1, 0)][page]}
 	scene.header(w)
@@ -443,6 +464,8 @@ func (v *View) softPrimary(m Model, now time.Time) {
 		scene.conversation(v, now)
 	case "Settings":
 		scene.settings(v)
+	case "media":
+		scene.music(v, now)
 	default:
 		scene.home(v, w, h, now)
 	}

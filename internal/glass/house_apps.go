@@ -82,6 +82,7 @@ type HouseApps struct {
 	MusicList                    *AppReply
 	MusicPick                    MusicItem
 	MusicTitles                  [8]string
+	MusicCollections             [8]MusicItem
 	MusicPages                   [9]int
 }
 
@@ -172,6 +173,9 @@ func (m *Model) houseAppAction(a string) string {
 		n.pop()
 		h.Draft, h.Status, h.Shift = "", "", false
 		if m.Page == "media" {
+			if previous != "" {
+				h.MusicCollections[n.Depth] = MusicItem{}
+			}
 			if n.route() == "Music search" {
 				h.Draft, _ = strings.CutPrefix(previous, "Music results/")
 			}

@@ -72,7 +72,7 @@ func pilotDraw(m Model, now time.Time, previous *View, cancel *atomic.Bool, time
 	if m.Prefs.Native && (m.Page == "" || m.Page == "Conversation") {
 		m.Management.Config.Indicator = "static"
 	}
-	if layered && m.Prefs.Native && (m.Page == "" || m.Page == "Apps" || m.SoftformApp()) && !m.Line.busy() && !m.alerting() && m.Nav.Result == "" && m.bannerAt(now).key == 0 && m.bulletinTitle(now) == "" && !softUrgent(m) {
+	if layered && m.Prefs.Native && (m.Page == "" || m.Page == "Apps" || m.SoftformApp() || m.KitchenMusic()) && !m.Line.busy() && !m.alerting() && m.Nav.Result == "" && m.bannerAt(now).key == 0 && m.bulletinTitle(now) == "" && !softUrgent(m) {
 		v.softPrimary(m, now)
 	} else if previous != nil && previous.clockBase != nil {
 		v = *previous

@@ -427,14 +427,14 @@ func TestPlaylistContactMovesBeforeRelease(t *testing.T) {
 			p.viewport.source != nil && p.viewport.next() < 0
 	})
 	wait(func() bool {
-		if p.viewport.source.Bounds.Min.X != 24 || p.viewport.source.Bounds.Min.Y != 324 {
+		if p.viewport.source.Bounds.Min.X != 28 || p.viewport.source.Bounds.Min.Y != 296 {
 			t.Error("rotated viewport has landscape coordinates")
 		}
 		return true
 	})
-	send(touch.Contact{ID: 3, Phase: touch.Down, X: 740, Y: 52})
+	send(touch.Contact{ID: 3, Phase: touch.Down, X: 77, Y: 1215})
 	wait(func() bool { return p.holding })
-	send(touch.Contact{ID: 3, Phase: touch.Up, X: 740, Y: 52})
+	send(touch.Contact{ID: 3, Phase: touch.Up, X: 77, Y: 1215})
 	wait(func() bool {
 		return p.navReady && p.current.route() == "Home" && p.current.view.Soft && p.viewport.source.Bands == 0
 	})

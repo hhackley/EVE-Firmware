@@ -31,6 +31,7 @@ type frameKey struct {
 	minute        int64
 	layeredMusic  bool
 	musicHeading  string
+	musicHero     glass.MusicItem
 }
 
 func keyFor(m glass.Model, w, h int, t time.Time) frameKey {
@@ -53,9 +54,13 @@ func keyFor(m glass.Model, w, h int, t time.Time) frameKey {
 	}
 	apps := m.HouseApps
 	layeredMusic, musicHeading := m.LayeredMusic(), ""
+	var musicHero glass.MusicItem
 	if layeredMusic {
 		m.Nav.Offset, m.Nav.MusicRemainder = 0, 0
 		musicHeading = apps.MusicList.Heading
+		if m.HouseAppRoute() == "" {
+			musicHero = apps.MusicList.MusicItems[0]
+		}
 		m.HouseApps.MusicList = nil
 		if m.Bulletins.Health == "" {
 			minute = 0
@@ -72,7 +77,8 @@ func keyFor(m glass.Model, w, h int, t time.Time) frameKey {
 			case "reminders":
 				m.HouseApps = glass.HouseApps{Lists: apps.Lists, Detail: apps.Detail, Draft: apps.Draft, Shift: apps.Shift, Status: apps.Status, Busy: apps.Busy}
 			case "media":
-				if m.HouseAppRoute() == "Music playing" && m.MusicOutput().State == "playing" {
+				out := m.MusicOutput()
+				if (m.HouseAppRoute() == "Music playing" || !out.MusicAssistant && out.ID != "" && m.HouseAppRoute() == "") && out.State == "playing" && out.Duration > 0 {
 					minute = t.Unix()
 				}
 			case "intercom":
@@ -94,7 +100,7 @@ func keyFor(m glass.Model, w, h int, t time.Time) frameKey {
 	default:
 		m.HouseApps = glass.HouseApps{}
 	}
-	return frameKey{m, w, h, field, minute, layeredMusic, musicHeading}
+	return frameKey{m, w, h, field, minute, layeredMusic, musicHeading, musicHero}
 }
 
 func (k *frameKey) route() string {
