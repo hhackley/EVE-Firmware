@@ -91,14 +91,14 @@
     <path d="M35 45H37V47H35Z" fill="#5e418e" stroke="none" />
   </g>
   <g id="litter" transform="translate(640,0) scale(2)" stroke="#211639" stroke-width="3.1" stroke-linejoin="round" stroke-linecap="round" clip-path="url(#spriteBounds)">
-    <ellipse cx="33" cy="56" rx="23" ry="4" fill="#846695" opacity=".22" stroke="none" />
-    <path d="M15 44Q17 38 22 34Q31 19 39 32Q43 39 49 42C60 57 45 59 35 53C23 50 19 61 12 54Q9 49 15 44Z" fill="url(#tone4)" stroke-width="3" />
-    <ellipse transform="rotate(-25 13 29)" cx="13" cy="29" rx="6" ry="9" fill="url(#tone1)" />
-    <ellipse transform="rotate(-12 25 17)" cx="25" cy="17" rx="6" ry="9" fill="url(#tone4)" />
-    <ellipse transform="rotate(13 40 16)" cx="40" cy="16" rx="6" ry="9" fill="url(#tone4)" />
-    <ellipse transform="rotate(22 53 28)" cx="53" cy="28" rx="6" ry="9" fill="url(#tone1)" />
-    <path d="M15 47Q18 40 24 38 M11 25L12 22 M23 13L24 10 M39 13L40 10 M51 25L52 23" fill="none" stroke="#fff1f7" stroke-width="2.4" />
-    <path d="M15 52Q20 54 25 50Q30 47 36 50Q44 54 50 50Q49 58 39 53Q29 48 22 54Q17 56 15 52Z" fill="#b65d8d" stroke="none" />
+    <g fill="url(#tone4)" stroke-width="2.8">
+      <ellipse cx="10.5" cy="29" rx="5.9" ry="8" transform="rotate(-27 10.5 29)" />
+      <ellipse cx="23" cy="16" rx="5.8" ry="8.6" transform="rotate(-9 23 16)" />
+      <ellipse cx="41" cy="15.4" rx="5.8" ry="8.6" transform="rotate(10 41 15.4)" />
+      <ellipse cx="53.8" cy="28.8" rx="5.9" ry="8" transform="rotate(27 53.8 28.8)" />
+      <path d="M32 32 C37 32 40 35 43.5 39 C48 44 51 47 50 51.5 C49 56.5 44 58 39.5 56.5 C36 55.5 34 54.5 31.8 54.5 C29.4 54.5 27 55.8 23.5 56.7 C18.6 58 14 56 13 51.7 C12 47.5 15 44 19.5 39.7 C24 35.5 26.8 32 32 32 Z" />
+    </g>
+    <path d="M23.7 40.6 Q26.2 37.6 28.8 36" stroke="#ffdfeb" stroke-width="2" fill="none" />
   </g>
   <g id="weather" transform="translate(768,0) scale(2)" stroke="#211639" stroke-width="3.1" stroke-linejoin="round" stroke-linecap="round" clip-path="url(#spriteBounds)">
     <ellipse cx="33" cy="56" rx="23" ry="4" fill="#846695" opacity=".22" stroke="none" />
@@ -140,11 +140,12 @@
     <path d="M48 44H55 M48 47H54" fill="none" stroke="#5784ae" stroke-width="1.4" />
   </g>
   <g id="Conversation" transform="translate(128,128) scale(2)" stroke="#211639" stroke-width="3.1" stroke-linejoin="round" stroke-linecap="round" clip-path="url(#spriteBounds)">
-    <ellipse cx="33" cy="56" rx="23" ry="4" fill="#846695" opacity=".22" stroke="none" />
-    <path d="M8 41C-1 12 36 7 49 22C62 40 43 52 25 48L11 55L14 44Z" fill="url(#tone1)" stroke-width="3" />
-    <path d="M33 19Q51 15 56 30Q60 39 56 45L59 52L48 49Q45 52 37 51" fill="none" stroke-width="3" />
-    <path d="M17 32H22L25 25L30 39L34 29L37 33H42" fill="none" stroke-width="3" />
-    <path d="M11 27Q12 21 19 19" fill="none" stroke="#fff9ee" stroke-width="1.8" />
+    <path d="M20 11 H44 C52 11 58 17 58 25 V32 C58 40 52 46 44 46 H30 L16 55 V45 C10 44 6 39 6 32 V25 C6 17 12 11 20 11 Z" fill="url(#tone1)" stroke-width="3.25" />
+    <g fill="#38254f" stroke="none">
+      <circle cx="20" cy="28.5" r="2.6" />
+      <circle cx="32" cy="28.5" r="2.6" />
+      <circle cx="44" cy="28.5" r="2.6" />
+    </g>
   </g>
   <g id="Settings" transform="translate(256,128) scale(2)" stroke="#211639" stroke-width="3.1" stroke-linejoin="round" stroke-linecap="round" clip-path="url(#spriteBounds)">
     <ellipse cx="33" cy="56" rx="23" ry="4" fill="#846695" opacity=".22" stroke="none" />
@@ -298,11 +299,13 @@
     <path d="M18 23Q18 18 23 17" fill="none" stroke="#fff9ee" stroke-width="1.8" />
   </g>
   <g id="System" transform="translate(768,384) scale(2)" stroke="#211639" stroke-width="3.1" stroke-linejoin="round" stroke-linecap="round" clip-path="url(#spriteBounds)">
-    <ellipse cx="33" cy="56" rx="23" ry="4" fill="#846695" opacity=".22" stroke="none" />
-    <path d="M9 19Q32 1 55 19L49 27Q32 14 15 27Z" fill="url(#tone3)" stroke-width="3" />
-    <path d="M18 32Q32 22 46 32L40 40Q32 35 24 40Z" fill="url(#tone1)" stroke-width="3" />
-    <circle cx="32" cy="49" r="6" fill="url(#tone2)" />
-    <path d="M14 19Q22 14 28 14" fill="none" stroke="#fff9ee" stroke-width="1.8" />
+    <path d="M5.1 23.1 A38 38 0 0 1 58.9 23.1" fill="none" stroke="#312040" stroke-width="7.5" />
+    <path d="M5.1 23.1 A38 38 0 0 1 58.9 23.1" fill="none" stroke="#75c9fc" stroke-width="4.5" />
+    <path d="M13.6 31.6 A26 26 0 0 1 50.4 31.6" fill="none" stroke="#312040" stroke-width="7.5" />
+    <path d="M13.6 31.6 A26 26 0 0 1 50.4 31.6" fill="none" stroke="#9c92f7" stroke-width="4.5" />
+    <path d="M22.1 40.1 A14 14 0 0 1 41.9 40.1" fill="none" stroke="#312040" stroke-width="7.5" />
+    <path d="M22.1 40.1 A14 14 0 0 1 41.9 40.1" fill="none" stroke="#c894f3" stroke-width="4.5" />
+    <circle cx="32" cy="51" r="4.4" fill="url(#tone2)" stroke="#312040" stroke-width="2" />
   </g>
   <g id="everyday" transform="translate(896,384) scale(2)" stroke="#211639" stroke-width="3.1" stroke-linejoin="round" stroke-linecap="round" clip-path="url(#spriteBounds)">
     <ellipse cx="33" cy="56" rx="23" ry="4" fill="#846695" opacity=".22" stroke="none" />
