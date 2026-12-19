@@ -45,6 +45,11 @@ func keyFor(m glass.Model, w, h int, t time.Time) frameKey {
 		m.House = glass.Household{}
 		m.Media = glass.Playback{}
 	}
+	switch m.Page {
+	case "recipes", "browser", "calendar", "media", "intercom", "litter":
+	default:
+		m.HouseApps = glass.HouseApps{}
+	}
 	return frameKey{m, w, h, field, minute}
 }
 func (k *frameKey) route() string {

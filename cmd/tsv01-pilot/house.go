@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/ygelfand/LANovo/internal/glass"
@@ -149,7 +150,10 @@ func (h *household) update(m *glass.Model, now time.Time, connected, awake bool)
 		if !connected || v.Version == "" {
 			m.HouseApps.Inbox = nil
 		} else {
-			m.HouseApps.Inbox = &h.view.Content
+			if m.HouseApps.Inbox == nil || !slices.EqualFunc(*m.HouseApps.Inbox, v.Content, sameInboxEntry) {
+				content := v.Content
+				m.HouseApps.Inbox = &content
+			}
 			if h.seenContent == nil {
 				h.seenContent = make(map[string]int64)
 			}
@@ -161,6 +165,15 @@ func (h *household) update(m *glass.Model, now time.Time, connected, awake bool)
 			for i := len(v.Content) - 1; i >= 0; i-- {
 				item := v.Content[i]
 				if (item.Status == "Announcement" || item.Status == "Device notification") && h.seenContent[item.ID] == 0 && now.Unix()-item.At <= 7*86400 {
+					if len(h.seenContent) >= 96 {
+						oldest := ""
+						for id, at := range h.seenContent {
+							if oldest == "" || at < h.seenContent[oldest] {
+								oldest = id
+							}
+						}
+						delete(h.seenContent, oldest)
+					}
 					h.seenContent[item.ID] = item.At
 					m.ObserveAppNotice(time.Unix(item.At, 0).In(now.Location()), item)
 				}
@@ -255,4 +268,9 @@ func (h *household) update(m *glass.Model, now time.Time, connected, awake bool)
 		}
 		m.Advance(h)
 	}
+}
+
+func sameInboxEntry(a, b glass.AppContent) bool {
+	return a.ID == b.ID && a.At == b.At && a.Saved == b.Saved &&
+		a.Name == b.Name && a.Status == b.Status && a.Description == b.Description
 }
