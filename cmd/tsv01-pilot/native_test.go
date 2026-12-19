@@ -218,3 +218,64 @@ func TestMicSwitchEvents(t *testing.T) {
 	n.state.Store(&kitchen.State{})
 	check(micSwitch{false, true}, true, false)
 }
+
+func TestPlaylistContactMovesBeforeRelease(t *testing.T) {
+	sh := shell.New()
+	var settings schema.Screen
+	gg.SetTheme(appearance.Look("", "", "medium", settings.Font, settings.Custom))
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	w := gg.SimpleWindow("Music", 1280, 800, sh, func(w *gg.Window) { w.SetView(home(sh, cancel)) })
+	p := &page{wall: time.Now}
+	p.model.Prefs.Native = true
+	p.model.Reduced = true
+	p.model.OpenHouseApp("media")
+	h := &p.model.HouseApps
+	h.Player = "kitchen"
+	h.Reply = &glass.AppReply{Players: []glass.AppPlayer{{AppSource: glass.AppSource{ID: "kitchen"}, MusicAssistant: true}}}
+	p.model.Apply("shelf/4")
+	h.MusicList = &glass.AppReply{MusicItems: make([]glass.MusicItem, 60)}
+	for i := range h.MusicList.MusicItems {
+		h.MusicList.MusicItems[i] = glass.MusicItem{Name: "Song", Kind: "track"}
+	}
+	sh.Push(p)
+	r, err := newRenderer(&submission{Sink: new(nativeSink), sh: sh}, w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx, w) }()
+	defer func() { cancel(); <-done; p.close() }()
+	wait := func(check func() bool) {
+		t.Helper()
+		for ctx.Err() == nil {
+			result := make(chan bool, 1)
+			w.QueueCommand(func(*gg.Window) { result <- check() })
+			select {
+			case ok := <-result:
+				if ok {
+					return
+				}
+			case <-ctx.Done():
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("touch or presentation timed out")
+	}
+	wait(func() bool { return p.navReady })
+	var width atomic.Int32
+	width.Store(1280)
+	send := contacts(sh, w, r, &width, new(atomic.Uint32))
+	send(touch.Contact{ID: 1, Phase: touch.Down, X: 500, Y: 450})
+	wait(func() bool { return p.holding })
+	for _, y := range []int{430, 412, 397, 385} {
+		send(touch.Contact{ID: 1, Phase: touch.Move, X: 500, Y: y})
+		time.Sleep(30 * time.Millisecond)
+	}
+	wait(func() bool { return p.current.model.Nav.MusicRemainder > 0 && p.holding })
+	send(touch.Contact{ID: 1, Phase: touch.Up, X: 500, Y: 385})
+	wait(func() bool { return !p.holding && p.navReady })
+	if p.model.Nav.Offset != 0 || p.model.Nav.MusicRemainder != 65 || p.model.HouseAppRoute() != "Music folder/shelf://tracks" {
+		t.Fatal("drag selected or paged")
+	}
+}

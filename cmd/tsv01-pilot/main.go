@@ -51,6 +51,14 @@ var panel interface {
 }
 
 type page struct {
+	musicSurface  *backend.Live
+	musicFrame    *screen
+	musicDrag     bool
+	musicLastY    int
+	musicFingerY  int
+	musicVelocity int
+	musicMotion   uint64
+	musicMoveAt   time.Time
 	wall          func() time.Time
 	model         glass.Model
 	lab           *house.Lab

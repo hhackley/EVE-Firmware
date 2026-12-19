@@ -12,6 +12,7 @@ type Navigation struct {
 	Offsets                 [8]int
 	Depth                   int
 	Sheet, Selected, Result string
+	MusicRemainder          int
 	Offset                  int
 }
 
@@ -20,6 +21,7 @@ func (n *Navigation) push(route string) {
 		n.Offsets[n.Depth] = n.Offset
 		n.Stack[n.Depth] = route
 		n.Depth++
+		n.MusicRemainder = 0
 		n.Offset = 0
 	}
 }
@@ -31,6 +33,7 @@ func (n *Navigation) route() string {
 }
 func (n *Navigation) pop() {
 	if n.Depth > 0 {
+		n.MusicRemainder = 0
 		n.Depth--
 		n.Stack[n.Depth] = ""
 		n.Offset = n.Offsets[n.Depth]

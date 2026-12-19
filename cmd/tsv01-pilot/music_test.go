@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -240,5 +241,69 @@ func TestIdleKitchenToQueue(t *testing.T) {
 	}
 	if len(commands) != 0 || m.Page != "" {
 		t.Fatal("unexpected transport on exit")
+	}
+}
+
+func TestPlaylistDragWindow(t *testing.T) {
+	for _, portrait := range []bool{false, true} {
+		m := glass.Model{Page: "media", Portrait: portrait}
+		m.Prefs.Native = true
+		h := &m.HouseApps
+		h.Player = "kitchen"
+		h.Reply = &glass.AppReply{Players: []glass.AppPlayer{{AppSource: glass.AppSource{ID: "kitchen", Name: "Kitchen"}, MusicAssistant: true}}}
+		m.Apply("shelf/4")
+		list := &glass.AppReply{}
+		for i := 0; i < 60; i++ {
+			list.MusicItems = append(list.MusicItems, glass.MusicItem{Kind: "track", Name: "Playlist track", Detail: "Artist"})
+		}
+		h.MusicList = list
+		var previous *glass.View
+		var total time.Duration
+		for i := 0; i < 10; i++ {
+			if !m.ScrollMusic(7) {
+				t.Fatal("scroll ignored")
+			}
+			if i == 0 && (m.Nav.Offset != 0 || m.Nav.MusicRemainder != 7) {
+				t.Fatal("sub-row drag lost")
+			}
+			times := map[string]time.Duration{}
+			start := time.Now()
+			v := glass.PilotDraw(m, start, previous, new(atomic.Bool), times)
+			previous = v
+			if i > 0 {
+				total += time.Since(start)
+			}
+			x, y := 400, 179
+			if portrait {
+				x, y = 100, 325
+			}
+			first, _ := m.MusicWindow()
+			if got := v.Tap(x, y); got != "music-item/"+strconv.Itoa(first) {
+				t.Fatalf("hit %q at first visible row %d", got, first)
+			}
+		}
+		t.Logf("portrait=%t warm mean frame preparation %v", portrait, total/9)
+		m.ScrollMusic(999999)
+		first, end := m.MusicWindow()
+		if end != 60 || first < 48 || m.Nav.MusicRemainder != 0 {
+			t.Fatal("bottom clamp")
+		}
+	}
+}
+
+func TestPlaylistContinuationKeepsScroll(t *testing.T) {
+	m := glass.Model{}
+	h := &m.HouseApps
+	m.Nav.Offset, m.Nav.MusicRemainder = 53, 12
+	h.MusicList = &glass.AppReply{NextMusicOffset: 60, MoreMusic: true, MusicItems: make([]glass.MusicItem, 60)}
+	a := new(kitchenApps)
+	r := appResult{request: "music-browse", extend: true, ok: true, option: 60, reply: &glass.AppReply{MusicItems: []glass.MusicItem{{Name: "Next page"}}}}
+	a.apply(&m, r)
+	if len(h.MusicList.MusicItems) != 61 || h.MusicList.MusicItems[60].Name != "Next page" || m.Nav.Offset != 53 || m.Nav.MusicRemainder != 12 {
+		t.Fatal("continuation replaced viewport")
+	}
+	a.apply(&m, r)
+	if len(h.MusicList.MusicItems) != 61 {
+		t.Fatal("duplicate continuation")
 	}
 }

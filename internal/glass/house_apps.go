@@ -57,6 +57,7 @@ type AppReply struct {
 	Now, Problem, MusicProblem string
 	MusicItems                 []MusicItem
 	Heading                    string
+	NextMusicOffset            int
 	MoreMusic                  bool
 	Calendars                  []AgendaCalendar
 	Lists                      []AppSource

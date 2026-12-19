@@ -56,7 +56,9 @@ func PilotDraw(m Model, now time.Time, previous *View, cancel *atomic.Bool, time
 	if m.Prefs.Native && (m.Page == "" || m.Page == "Conversation") {
 		m.Management.Config.Indicator = "static"
 	}
-	if previous != nil && previous.clockBase != nil {
+	if v.scrollFrame(m, previous) {
+		v.lastDraw = now
+	} else if previous != nil && previous.clockBase != nil {
 		v = *previous
 		v.RGBA = image.NewRGBA(previous.Rect)
 		copy(v.Pix, previous.Pix)

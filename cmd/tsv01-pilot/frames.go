@@ -3,9 +3,11 @@
 package main
 
 import (
+	"bytes"
 	"image"
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	gg "github.com/go-gui-org/go-gui/gui"
@@ -56,6 +58,11 @@ func (p *page) build(w *gg.Window) gg.View {
 		return gg.Column(gg.ContainerCfg{Sizing: gg.FillFill, Color: gg.CurrentTheme().Cfg.ColorPanel})
 	}
 	p.navReady = f.frameKey == keyFor(p.model, width, height, wall)
+	if p.musicDrag && p.holding && p.navReady && p.musicLastY != p.musicFingerY {
+		p.model.ScrollMusic(p.musicLastY - p.musicFingerY)
+		p.musicLastY = p.musicFingerY
+		w.QueueCommand(func(w *gg.Window) { w.InvalidateLayout() })
+	}
 	if p.navReady {
 		p.cached = hit
 	}
@@ -87,7 +94,7 @@ func (p *page) build(w *gg.Window) gg.View {
 	}
 	v := f.view
 	sx, sy := float32(width)/float32(v.Rect.Dx()), float32(height)/float32(v.Rect.Dy())
-	content := []gg.View{gg.Image(gg.ImageCfg{Src: f.src, Width: float32(width), Height: float32(height)})}
+	content := []gg.View{gg.Image(gg.ImageCfg{Src: p.musicSource(f), Width: float32(width), Height: float32(height)})}
 	if p.outgoing != nil {
 		step := p.step
 		elapsed := now.Sub(p.fadeStart)
@@ -150,6 +157,11 @@ func (p *page) build(w *gg.Window) gg.View {
 			}
 			pt := point(e)
 			p.origin = pt
+			p.musicDrag = false
+			p.musicMotion++
+			p.musicLastY, p.musicFingerY = pt.Y, pt.Y
+			p.musicVelocity = 0
+			p.musicMoveAt = time.Now()
 			p.action = v.Tap(pt.X, pt.Y)
 			p.pressed = v.ButtonBounds(pt)
 			p.flash = p.action != "" && !p.pressed.Empty()
@@ -161,8 +173,53 @@ func (p *page) build(w *gg.Window) gg.View {
 			e.Consume()
 			w.InvalidateLayout()
 		},
+		OnMouseMove: func(e gg.EventCtx) {
+			if !p.holding {
+				return
+			}
+			pt := point(e)
+			if !p.musicDrag {
+				a := v.Tap(p.origin.X, p.origin.Y)
+				dy := pt.Y - p.origin.Y
+				dx := pt.X - p.origin.X
+				if !strings.HasPrefix(a, "music-item/") && !strings.HasPrefix(a, "app/music-enqueue/") || dy*dy < 64 || dy*dy < dx*dx || !p.model.ScrollMusic(0) {
+					return
+				}
+				p.musicDrag = true
+				w.InvalidateLayout()
+				p.action = ""
+				p.flash = false
+				p.pressed = image.Rectangle{}
+			}
+			p.musicFingerY = pt.Y
+			if p.job == nil && p.navReady {
+				delta := p.musicLastY - pt.Y
+				elapsed := max(8, time.Since(p.musicMoveAt).Milliseconds())
+				p.musicVelocity = min(80, max(-80, delta*33/int(elapsed)))
+				p.musicMoveAt = time.Now()
+				p.model.ScrollMusic(delta)
+				p.musicLastY = pt.Y
+				w.InvalidateLayout()
+			}
+			e.Consume()
+		},
 		OnMouseUp: func(e gg.EventCtx) {
 			pt := point(e)
+			dy, dx := pt.Y-p.origin.Y, pt.X-p.origin.X
+			beganOnRow := strings.HasPrefix(v.Tap(p.origin.X, p.origin.Y), "music-item/")
+			coalesced := p.holding && beganOnRow && dy*dy >= 64 && dy*dy > dx*dx && p.model.ScrollMusic(0)
+			if p.musicDrag || coalesced {
+				p.model.ScrollMusic(p.musicLastY - pt.Y)
+				p.musicDrag, p.holding, p.flash = false, false, false
+				p.action = ""
+				p.pressed = image.Rectangle{}
+				if time.Since(p.musicMoveAt) < 100*time.Millisecond && !p.model.Reduced {
+					p.coastMusic(w, p.musicMotion, p.model.HouseAppRoute(), p.musicVelocity)
+				}
+				e.Consume()
+				w.InvalidateLayout()
+				return
+			}
 			held := p.holding
 			p.holding = false
 			p.lastInput = time.Now()
@@ -329,4 +386,60 @@ func (p *page) accept(f *screen, action string) bool {
 		}
 	}
 	return false
+}
+
+func (p *page) coastMusic(w *gg.Window, motion uint64, route string, speed int) {
+	if speed == 0 {
+		return
+	}
+	time.AfterFunc(time.Second/30, func() {
+		w.QueueCommand(func(w *gg.Window) {
+			if p.musicMotion != motion || p.model.Page != "media" || p.model.HouseAppRoute() != route {
+				return
+			}
+			if p.job == nil && p.navReady {
+				p.model.ScrollMusic(speed)
+				w.InvalidateLayout()
+			}
+			p.coastMusic(w, motion, route, speed*4/5)
+		})
+	})
+}
+
+// Keep the playlist texture resident. The renderer accepts tightly packed
+// full-width scanlines and uploads only the changed vertical band.
+func (p *page) musicSource(f *screen) string {
+	if !f.view.HasMusicViewport() {
+		p.musicFrame = nil
+		return f.src
+	}
+	if p.musicSurface == nil {
+		p.musicSurface = backend.NewLive("eve-music")
+	}
+	if p.musicFrame != f {
+		v := f.view
+		r := v.Rect
+		if old := p.musicFrame; old != nil && old.view.Rect == r {
+			stride := v.Stride
+			for r.Min.Y < r.Max.Y {
+				i := r.Min.Y * stride
+				if !bytes.Equal(v.Pix[i:i+stride], old.view.Pix[i:i+stride]) {
+					break
+				}
+				r.Min.Y++
+			}
+			for r.Max.Y > r.Min.Y {
+				i := (r.Max.Y - 1) * stride
+				if !bytes.Equal(v.Pix[i:i+stride], old.view.Pix[i:i+stride]) {
+					break
+				}
+				r.Max.Y--
+			}
+		}
+		if !r.Empty() {
+			p.musicSurface.Write(v.Rect.Dx(), v.Rect.Dy(), r, v.Pix[r.Min.Y*v.Stride:r.Max.Y*v.Stride])
+		}
+		p.musicFrame = f
+	}
+	return p.musicSurface.Src()
 }

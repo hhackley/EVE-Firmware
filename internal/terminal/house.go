@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"time"
 )
 
 // House uses the installed identity read-only. Only the supervisor enrolls,
@@ -62,6 +63,9 @@ func (c *Client) houseRequest(ctx context.Context, action, id, since string, rev
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	client := *c.http
+	if action == "music-browse" {
+		client.Timeout = 35 * time.Second
+	}
 	if action == "live" {
 		client.Timeout = 0
 	}

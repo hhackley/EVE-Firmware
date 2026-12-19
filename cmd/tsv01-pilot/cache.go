@@ -263,6 +263,9 @@ func (p *page) prepare(w *gg.Window, k frameKey, now time.Time, idle bool) {
 		return
 	}
 	reason, base := p.reason(&k)
+	if !idle && k.model.Page == "media" && p.current != nil && p.current.model.Page == "media" && p.current.width == k.width && p.current.height == k.height {
+		base = p.current.view
+	}
 	p.serial++
 	origin := keyFor(p.model, k.width, k.height, now)
 	j := &request{frameKey: k, id: p.serial, idle: idle}
@@ -358,7 +361,7 @@ func (p *page) resolve(w *gg.Window, width, height int, now time.Time) (*screen,
 	if j := p.job; j != nil && j.frameKey != k && (!j.idle || f == nil || p.holding) {
 		p.cancelWork("superseded")
 	}
-	if (p.holding || p.flash) && p.current != nil {
+	if (p.holding && !p.musicDrag || p.flash) && p.current != nil {
 		return p.current, true
 	}
 	if f == nil {

@@ -22,6 +22,7 @@ import (
 
 type appResult struct {
 	request, id, page, route, artKey, thumb string
+	extend                                  bool
 	option                                  int
 	reply                                   *glass.AppReply
 	art                                     *image.RGBA
@@ -126,6 +127,10 @@ func (a *kitchenApps) request(ctx context.Context, m *glass.Model, effect string
 	if len(parts) == 3 {
 		item = parts[2]
 	}
+	extend := action == "music-extend"
+	if extend {
+		action = "music-browse"
+	}
 	switch action {
 	case "task-add", "announce":
 		item = strings.TrimSpace(m.HouseApps.Draft)
@@ -139,6 +144,9 @@ func (a *kitchenApps) request(ctx context.Context, m *glass.Model, effect string
 		}
 	case "music-queue", "music-browse":
 		value = m.HouseApps.MusicPages[m.Nav.Depth]
+		if extend {
+			value = m.HouseApps.MusicList.NextMusicOffset
+		}
 	case "music-enqueue":
 		var option string
 		option, item, _ = strings.Cut(item, "/")
@@ -180,10 +188,10 @@ func (a *kitchenApps) request(ctx context.Context, m *glass.Model, effect string
 		m.HouseApps.Busy = a.mutating
 	}
 	h := &m.HouseApps
-	if action == "music-browse" || action == "music-search" || action == "music-queue" {
+	if !extend && (action == "music-browse" || action == "music-search" || action == "music-queue") {
 		h.MusicList = nil
 	}
-	if !isArt && action != "media" && action != "agenda" && action != "directory" && !(action == "tasks" && id == "") {
+	if !extend && !isArt && action != "media" && action != "agenda" && action != "directory" && !(action == "tasks" && id == "") {
 		h.Status = "Loading..."
 		if a.mutating {
 			h.Status = "Sending..."
@@ -193,7 +201,7 @@ func (a *kitchenApps) request(ctx context.Context, m *glass.Model, effect string
 	client, native := a.client, a.nativeMusic
 	selected := h.Player
 	go func() {
-		r := appResult{request: action, id: id, page: page, route: route, artKey: key, option: value}
+		r := appResult{extend: extend, request: action, id: id, page: page, route: route, artKey: key, option: value}
 		if action == "music-art" && strings.Contains(item, ".") {
 			r.thumb = item
 		}
@@ -364,6 +372,12 @@ func (a *kitchenApps) update(ctx context.Context, m *glass.Model, now time.Time,
 	if a.pending == nil && h.MusicList == nil && h.Status == "" && m.MusicLoad() != "" {
 		a.request(ctx, m, m.MusicLoad())
 	}
+	if a.pending == nil && h.MusicList != nil && h.MusicList.MoreMusic && h.MusicList.NextMusicOffset > 0 && h.Status == "" && strings.HasPrefix(m.MusicLoad(), "app/music-browse/") && m.Nav.Offset > 0 {
+		_, end := m.MusicWindow()
+		if end+3 >= len(h.MusicList.MusicItems) {
+			a.request(ctx, m, strings.Replace(m.MusicLoad(), "app/music-browse/", "app/music-extend/", 1))
+		}
+	}
 	if a.pending == nil && now.Sub(a.lastMedia) >= 4*time.Second {
 		a.lastMedia = now
 		a.request(ctx, m, "app/media")
@@ -415,6 +429,23 @@ func (a *kitchenApps) thumbnail(ctx context.Context, m *glass.Model) {
 		return
 	}
 	start, end := m.MusicWindow()
+	if list := h.MusicList; list != nil {
+		var trimmed *glass.AppReply
+		for i, it := range list.MusicItems {
+			if it.Image == nil || i >= start-3 && i < end+3 {
+				continue
+			}
+			if trimmed == nil {
+				copyList := *list
+				trimmed = &copyList
+				trimmed.MusicItems = append([]glass.MusicItem(nil), list.MusicItems...)
+			}
+			trimmed.MusicItems[i].Image = nil
+		}
+		if trimmed != nil {
+			h.MusicList = trimmed
+		}
+	}
 outer:
 	for i := start; i < end; i++ {
 		item := h.MusicList.MusicItems[i]
@@ -544,6 +575,16 @@ func (a *kitchenApps) apply(m *glass.Model, r appResult) {
 			m.PopHouseApp()
 		}
 	case "music-browse", "music-search", "music-queue":
+		if r.extend {
+			if h.MusicList == nil || h.MusicList.NextMusicOffset != r.option {
+				return
+			}
+			if r.reply.Problem != "" {
+				h.Status = r.reply.Problem
+				return
+			}
+			r.reply.MusicItems = append(append([]glass.MusicItem(nil), h.MusicList.MusicItems...), r.reply.MusicItems...)
+		}
 		h.MusicList = r.reply
 		if m.Nav.Offset >= len(r.reply.MusicItems) {
 			m.Nav.Offset = 0
