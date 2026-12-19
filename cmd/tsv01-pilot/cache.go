@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -20,6 +21,7 @@ const (
 )
 
 var keys = [slots]string{"pilot-a", "pilot-b", "pilot-c", "pilot-d", "pilot-e", "pilot-f"}
+var softCanvasImage = sync.OnceValue(func() string { return gg.UseImage("pilot-soft-canvas", 1, 1, []byte{250, 245, 238, 255}) })
 var destinations = []string{"Home", "Apps", "Conversation", "Settings"}
 
 type frameKey struct {
@@ -231,7 +233,13 @@ func (p *page) store(j *request, v *glass.View) *screen {
 			continue
 		}
 		p.sequence++
-		s := &screen{j.frameKey, v, p.sequence, j.id, gg.UseImage(keys[i], v.Rect.Dx(), v.Rect.Dy(), v.Pix)}
+		var src string
+		if v.Soft {
+			src = softCanvasImage()
+		} else {
+			src = gg.UseImage(keys[i], v.Rect.Dx(), v.Rect.Dy(), v.Pix)
+		}
+		s := &screen{j.frameKey, v, p.sequence, j.id, src}
 		p.frames[i] = s
 		if profile {
 			log.Printf("cache route=%q key=%d slot=%s pixels_bytes=%d texture_ceiling_bytes=%d pressure=%t", s.route(), j.id, keys[i], p.count()*pixelBytes, slots*pixelBytes, p.low)

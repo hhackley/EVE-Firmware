@@ -113,17 +113,42 @@ func TestNativeBootAndTouch(t *testing.T) {
 	if !n.ready.Load() || !sink.orb.Load() {
 		t.Fatal("Home or GPU submission missing")
 	}
-	r.Touch(backend.Began, 1, 1172, 682)
-	r.Touch(backend.Ended, 1, 1172, 682)
-	var apps atomic.Bool
-	for ctx.Err() == nil {
-		w.QueueCommand(func(*gg.Window) { p := sh.Top().(*page); apps.Store(p.current != nil && p.current.route() == "Apps") })
-		time.Sleep(20 * time.Millisecond)
-		if apps.Load() {
-			return
+	r.Touch(backend.Began, 1, 273, 751)
+	r.Touch(backend.Ended, 1, 273, 751)
+	waitFor := func(check func(*page) bool) {
+		t.Helper()
+		for ctx.Err() == nil {
+			result := make(chan bool, 1)
+			w.QueueCommand(func(*gg.Window) { result <- check(sh.Top().(*page)) })
+			select {
+			case ok := <-result:
+				if ok {
+					return
+				}
+			case <-ctx.Done():
+			}
+			time.Sleep(5 * time.Millisecond)
 		}
+		t.Fatal("launcher touch or submission timed out")
 	}
-	t.Fatal("launcher geometry changed")
+	waitFor(func(p *page) bool { return p.navReady && p.current.route() == "Apps" && p.viewport.next() < 0 })
+	r.Touch(backend.Began, 2, 440, 500)
+	waitFor(func(p *page) bool { return p.holding })
+	r.Touch(backend.Moved, 2, 440, 456)
+	waitFor(func(p *page) bool { return p.holding && p.viewport.displayed == 44 && p.viewport.next() < 0 })
+	var bytes uint64
+	waitFor(func(p *page) bool { bytes = sink.uploaded; return true })
+	r.Touch(backend.Moved, 2, 440, 444)
+	waitFor(func(p *page) bool { return p.viewport.displayed == 56 })
+	waitFor(func(p *page) bool {
+		if bytes != sink.uploaded {
+			t.Error("warm Launcher movement uploaded texture data")
+		}
+		return true
+	})
+	r.Touch(backend.Ended, 2, 440, 444)
+	waitFor(func(p *page) bool { return !p.holding && p.model.Page == "Apps" })
+
 }
 
 func TestPanelSettings(t *testing.T) {
@@ -273,7 +298,7 @@ func TestPlaylistContactMovesBeforeRelease(t *testing.T) {
 			w.QueueCommand(func(*gg.Window) {
 				ok := check()
 				result <- status{ok, fmt.Sprintf("from=%t holding=%t drag=%t offset=%d displayed=%d lastY=%d canScroll=%t position=%d work=%t ready=%t nav=%t",
-					p.scrollFromViewport, p.holding, p.scrollGesture.dragging, p.viewport.offset, p.viewport.displayed, p.scrollGesture.lastY, p.canScrollMusic(), p.model.MusicPosition(), p.viewport.work != nil, p.viewport.ready.tile != nil, p.navReady)}
+					p.scrollFromViewport, p.holding, p.scrollGesture.dragging, p.viewport.offset, p.viewport.displayed, p.scrollGesture.lastY, p.canScrollViewport(), p.model.MusicPosition(), p.viewport.work != nil, p.viewport.ready.tile != nil, p.navReady)}
 			})
 			select {
 			case got := <-result:
@@ -372,5 +397,7 @@ func TestPlaylistContactMovesBeforeRelease(t *testing.T) {
 	send(touch.Contact{ID: 3, Phase: touch.Down, X: 740, Y: 52})
 	wait(func() bool { return p.holding })
 	send(touch.Contact{ID: 3, Phase: touch.Up, X: 740, Y: 52})
-	wait(func() bool { return p.navReady && p.current.route() == "Home" && p.viewport.source == nil })
+	wait(func() bool {
+		return p.navReady && p.current.route() == "Home" && p.current.view.Soft && p.viewport.source.Bands == 0
+	})
 }

@@ -17,7 +17,7 @@ const (
 	viewportProgram = 6
 	viewportTexture = orbTexture + 1
 	viewportSlots   = 12
-	viewportPatches = 3
+	viewportPatches = 12
 	viewportAhead   = 2
 )
 
@@ -191,9 +191,10 @@ func (v *nativeViewport) hit(pt image.Point) (string, image.Rectangle) {
 }
 
 type viewportBatch struct {
-	quads []float32
-	runs  []uint32
-	patch [viewportPatches]*glass.ViewportTile
+	quads       []float32
+	runs        []uint32
+	patch       [viewportPatches]*glass.ViewportTile
+	placeholder *glass.ViewportTile
 }
 
 func (s *submission) uploadTile(id uint32, tile *glass.ViewportTile) error {
@@ -250,15 +251,27 @@ func (s *submission) composeViewport(v *nativeViewport, width, height int, size 
 	b.runs = append(b.runs[:0], r[:base]...)
 	sx, sy := float32(width)/float32(size.X), float32(height)/float32(size.Y)
 	first, end := v.source.VisibleBands(v.offset)
+	hasContent := false
 	for n := first; n < end; n++ {
 		slot := v.slot(n)
 		if slot < 0 {
 			continue
 		}
+		hasContent = true
 		b.quad(viewportTexture+uint32(slot), v.source.BandBounds(n).Sub(image.Pt(0, v.offset)), v.source.Bounds, sx, sy)
 		if s.scroll != nil && slot != uploaded {
 			s.scroll.reused++
 		}
+	}
+	if tile := v.source.Placeholder; !hasContent && tile != nil {
+		const id = viewportTexture + viewportSlots + viewportPatches
+		if b.placeholder != tile {
+			if err := s.uploadTile(id, tile); err != nil {
+				return q, r, err
+			}
+			b.placeholder = tile
+		}
+		b.quad(id, tile.Rect, v.source.Bounds, sx, sy)
 	}
 	for i, layer := range v.source.Overlays {
 		id := viewportTexture + viewportSlots + uint32(i)

@@ -53,7 +53,19 @@ func newRenderer(s *submission, w *gg.Window) (*backend.Renderer, error) {
 	return backend.New(s, w)
 }
 
+func (p *page) displayAtlas() *image.RGBA {
+	if p.current != nil && p.current.view != nil && p.current.view.Soft {
+		if !p.model.PilotOrbVisible(p.wall()) {
+			return nil
+		}
+		return p.current.view.SoftAtlas
+	}
+	return p.model.PilotOrbAtlas(p.wall())
+}
 func (p *page) orbActive(now time.Time) bool {
+	if cpuOrb && p.current != nil && p.current.view != nil && p.current.view.Soft {
+		return false
+	}
 	if p.model.Prefs.Native && !cpuOrb && p.current != nil {
 		shown := p.current.model
 		// Keep the GPU layer on the displayed page during label/clock paints.
@@ -65,7 +77,7 @@ func (p *page) orbActive(now time.Time) bool {
 			(shown.Page == "" || shown.Page == "Conversation") && shown.Page == p.model.Page &&
 			shown.Portrait == p.model.Portrait && shown.Muted == p.model.Muted && shown.Voice == p.model.Voice && shown.Known == p.model.Known &&
 			(shown.Day == nil || !shown.Day.TimerRinging && !shown.Day.AlarmRinging) &&
-			p.model.PilotOrbAtlas(p.wall()) != nil
+			p.displayAtlas() != nil
 	}
 	return p.navReady && !p.holding && !p.flash && p.outgoing == nil && !p.returning.Load() && !p.model.Reduced &&
 		(p.model.Page == "" || p.model.Page == "Conversation") && now.Sub(p.lastInput) < orbIdle
@@ -131,7 +143,7 @@ func (p *page) tickOrb(now time.Time) bool {
 	if cpuOrb {
 		p.orb = p.model.PilotOrbFrame(p.wall())
 	} else {
-		p.orb = p.model.PilotOrbAtlas(p.wall())
+		p.orb = p.displayAtlas()
 	}
 	return old != nil || p.orb != nil
 }
@@ -212,6 +224,10 @@ func (s *submission) compose(p *page, now time.Time, q []float32, r []uint32) ([
 	rect := glass.AnimationBounds(p.model.Portrait)
 	for _, xy := range [4]image.Point{{0, 0}, {glass.OrbWidth, 0}, {glass.OrbWidth, glass.OrbHeight}, {0, glass.OrbHeight}} {
 		pt := rect.Min.Add(xy)
+		if p.current != nil && p.current.view != nil && p.current.view.Soft {
+			dst := p.current.view.SoftOrbBounds
+			pt = dst.Min.Add(image.Pt(xy.X*dst.Dx()/glass.OrbWidth, xy.Y*dst.Dy()/glass.OrbHeight))
+		}
 		// VsGLSL passes texcoord0 through unchanged. The atlas shader
 		// deforms each shell around (0,0), in pixels relative to the center.
 		u, v := float32(xy.X-glass.OrbWidth/2), float32(xy.Y-glass.OrbHeight/2)

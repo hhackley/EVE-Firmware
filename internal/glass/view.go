@@ -22,7 +22,7 @@ type Model struct {
 	everyday                         *everydayReview
 	HouseApps                        HouseApps
 	Tools                            Tools
-	Launcher                         int
+	Launcher, AppCategory            int
 	Nav                              Navigation
 	Line                             Line
 	Portrait                         bool
@@ -105,6 +105,9 @@ type target struct {
 	action string
 }
 type View struct {
+	Soft                    bool
+	SoftOrbBounds           image.Rectangle
+	SoftAtlas               *image.RGBA
 	layered                 bool
 	viewport                *Viewport
 	motion                  orbMotion

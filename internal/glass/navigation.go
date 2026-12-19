@@ -2,6 +2,8 @@ package glass
 
 import (
 	"slices"
+	"strconv"
+	"strings"
 )
 
 // Navigation stays on the GUI thread. A system event suspends, rather than
@@ -89,6 +91,26 @@ func (m *Model) applicationAction(a string) (string, bool) {
 			return m.dailyAction(a), true
 		}
 	}
+	if m.Prefs.Native && (m.Page == "" || m.Page == "Apps") {
+		if id, ok := strings.CutPrefix(a, "soft/open/"); ok {
+			for _, t := range m.tiles() {
+				if t.id == id && t.enabled {
+					m.Page = "Apps"
+					return m.Apply(id), true
+				}
+			}
+			return "", true
+		}
+		if f, ok := strings.CutPrefix(a, "soft/filter/"); ok && m.Page == "Apps" {
+			i, err := strconv.Atoi(f)
+			if err == nil && i >= 0 && i < 4 {
+				m.AppCategory = i
+				m.Launcher = 0
+			}
+			return "", true
+		}
+	}
+
 	if m.Prefs.Enabled {
 		if m.Page == "Settings" {
 			return m.prefAction(a), true

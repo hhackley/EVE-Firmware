@@ -6,14 +6,15 @@ import "image"
 // View. Bands use logical pixel coordinates before scrolling. Painting and hits
 // share the same bounds. Band keys are comparable and cover pixels and actions.
 type Viewport struct {
-	Bounds     image.Rectangle
-	BandHeight int
-	Bands      int
-	MaxOffset  int
-	key        func(int) any
-	identity   func(int) any
-	paint      func(*View, int)
-	Overlays   []ViewportOverlay
+	Bounds      image.Rectangle
+	BandHeight  int
+	Bands       int
+	MaxOffset   int
+	key         func(int) any
+	identity    func(int) any
+	paint       func(*View, int)
+	Overlays    []ViewportOverlay
+	Placeholder *ViewportTile // optional while visible bands are being prepared
 }
 
 // ViewportOverlay is a stationary patch with optional scroll-dependent visibility.

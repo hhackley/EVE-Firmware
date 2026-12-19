@@ -69,6 +69,16 @@ func (p *page) updateViewport(f *screen) {
 		p.viewportScreen, p.viewportList = nil, nil
 		return
 	}
+	if f.view.Soft {
+		reset := p.viewportScreen == nil || p.viewportScreen.model.Page != f.model.Page || p.viewportScreen.model.AppCategory != f.model.AppCategory || p.viewportScreen.model.Portrait != f.model.Portrait
+		p.viewport.setSource(f.view.Viewport())
+		p.viewport.offset = min(p.viewport.offset, p.viewport.source.MaxOffset)
+		if reset {
+			p.viewport.offset = 0
+		}
+		p.viewportScreen, p.viewportList = f, nil
+		return
+	}
 	list := p.model.HouseApps.MusicList
 	if p.model.LayeredMusic() && p.model.MusicLoad() == f.model.MusicLoad() && list.Heading == f.musicHeading {
 		if p.viewportScreen != f || p.viewportList != list {
@@ -86,14 +96,25 @@ func (p *page) updateViewport(f *screen) {
 	}
 }
 
-func (p *page) canScrollMusic() bool {
+func (p *page) canScrollViewport() bool {
+	if p.current != nil && p.current.view.Soft {
+		return !p.returning.Load() && p.viewport.source != nil && p.current.model.Portrait == p.model.Portrait && p.current.model.Page == "Apps" && p.model.Page == "Apps" && p.current.model.AppCategory == p.model.AppCategory
+	}
+
 	return !p.returning.Load() && p.current != nil && p.viewport.source != nil &&
 		p.model.LayeredMusic() && p.model.Portrait == p.current.model.Portrait &&
 		p.model.MusicLoad() == p.current.model.MusicLoad()
 }
 
-func (p *page) moveMusic(w *gg.Window, delta int, touch time.Time) bool {
-	if !p.canScrollMusic() || delta == 0 {
+func (p *page) moveViewport(w *gg.Window, delta int, touch time.Time) bool {
+	if !p.canScrollViewport() || delta == 0 {
+		return false
+	}
+	if p.current.view.Soft {
+		if p.viewport.move(max(0, min(p.viewport.offset+delta, p.viewport.source.MaxOffset)), touch) {
+			w.InvalidateRender()
+			return true
+		}
 		return false
 	}
 	p.model.ScrollMusic(delta)
@@ -106,9 +127,10 @@ func (p *page) moveMusic(w *gg.Window, delta int, touch time.Time) bool {
 	return false
 }
 
-func (p *page) coastMusic(w *gg.Window) {
+func (p *page) coastViewport(w *gg.Window) {
 	motion := p.scrollGesture.motion
 	route := p.model.MusicLoad()
+	page, category := p.model.Page, p.model.AppCategory
 	var tick func(int)
 	tick = func(speed int) {
 		if speed == 0 {
@@ -116,8 +138,8 @@ func (p *page) coastMusic(w *gg.Window) {
 		}
 		time.AfterFunc(coastStep, func() {
 			w.QueueCommand(func(w *gg.Window) {
-				if p.scrollGesture.motion == motion && !p.model.Reduced && p.model.MusicLoad() == route &&
-					p.moveMusic(w, speed, time.Time{}) {
+				if p.scrollGesture.motion == motion && !p.model.Reduced && p.model.Page == page && p.model.AppCategory == category && p.model.MusicLoad() == route &&
+					p.moveViewport(w, speed, time.Time{}) {
 					tick(speed * 4 / 5)
 				}
 			})

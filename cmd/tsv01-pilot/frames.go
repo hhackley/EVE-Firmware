@@ -144,7 +144,7 @@ func (p *page) build(w *gg.Window) gg.View {
 		return image.Pt(int((x-e.Layout.Shape.X)/sx), int((y-e.Layout.Shape.Y)/sy))
 	}
 	drag := func(e gg.EventCtx, x, y float32) {
-		if !p.holding || !p.scrollFromViewport || !p.canScrollMusic() {
+		if !p.holding || !p.scrollFromViewport || !p.canScrollViewport() {
 			return
 		}
 		pt := point(e, x, y)
@@ -160,7 +160,7 @@ func (p *page) build(w *gg.Window) gg.View {
 			}
 		}
 		delta := p.scrollGesture.move(pt.Y, time.Now())
-		p.moveMusic(w, delta, scrollTime(x, y, false))
+		p.moveViewport(w, delta, scrollTime(x, y, false))
 		e.Consume()
 	}
 
@@ -175,7 +175,7 @@ func (p *page) build(w *gg.Window) gg.View {
 			pt := point(e, e.Event.MouseX, e.Event.MouseY)
 			p.origin = pt
 			p.scrollGesture.begin(pt.Y, p.lastInput)
-			p.scrollFromViewport = p.canScrollMusic() && pt.In(p.viewport.source.Bounds)
+			p.scrollFromViewport = p.canScrollViewport() && pt.In(p.viewport.source.Bounds)
 			p.action, p.pressed = p.hitAt(f, pt)
 			p.flash = p.action != "" && !p.pressed.Empty()
 			if profile {
@@ -198,10 +198,10 @@ func (p *page) build(w *gg.Window) gg.View {
 		OnMouseUp: func(e gg.EventCtx) {
 			pt := point(e, e.Event.MouseX, e.Event.MouseY)
 			if p.scrollGesture.dragging || p.holding && p.scrollFromViewport && verticalDrag(p.origin, pt) {
-				if p.holding && p.canScrollMusic() {
+				if p.holding && p.canScrollViewport() {
 					delta := p.scrollGesture.move(pt.Y, time.Now())
-					p.moveMusic(w, delta, scrollTime(e.Event.MouseX, e.Event.MouseY, true))
-					p.coastMusic(w)
+					p.moveViewport(w, delta, scrollTime(e.Event.MouseX, e.Event.MouseY, true))
+					p.coastViewport(w)
 				}
 				p.scrollGesture.dragging, p.holding = false, false
 				p.clearScrollPress()

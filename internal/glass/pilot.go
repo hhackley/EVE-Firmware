@@ -72,7 +72,9 @@ func pilotDraw(m Model, now time.Time, previous *View, cancel *atomic.Bool, time
 	if m.Prefs.Native && (m.Page == "" || m.Page == "Conversation") {
 		m.Management.Config.Indicator = "static"
 	}
-	if previous != nil && previous.clockBase != nil {
+	if layered && m.Prefs.Native && (m.Page == "" || m.Page == "Apps") && !m.Line.busy() && !m.alerting() && m.Nav.Result == "" && m.bannerAt(now).key == 0 && m.bulletinTitle(now) == "" && !softUrgent(m) {
+		v.softPrimary(m, now)
+	} else if previous != nil && previous.clockBase != nil {
 		v = *previous
 		v.RGBA = image.NewRGBA(previous.Rect)
 		copy(v.Pix, previous.Pix)
@@ -253,8 +255,7 @@ func pilotAtlas(sky *image.RGBA, portrait bool) *image.RGBA {
 
 // PilotOrbAtlas never waits for a foreground or speculative draw.
 func (m Model) PilotOrbAtlas(now time.Time) *image.RGBA {
-	if (!m.Prefs.Native && (!m.Muted || m.Voice)) || m.Reduced || m.alerting() || m.Line.busy() || m.Nav.Result != "" ||
-		(m.Page != "" && m.Page != "Conversation") || m.bannerAt(now).key != 0 || m.bulletinTitle(now) != "" {
+	if !m.PilotOrbVisible(now) {
 		return nil
 	}
 	a := publishedOrb.Load()
@@ -293,4 +294,10 @@ func (c canvas) pilotCrest(k layerKey, x, y, r int) bool {
 		offset += row * (2*r + 1)
 	}
 	return false
+}
+
+// PilotOrbVisible applies the same presentation and alert boundaries to both palettes.
+func (m Model) PilotOrbVisible(now time.Time) bool {
+	return !((!m.Prefs.Native && (!m.Muted || m.Voice)) || m.Reduced || m.alerting() || m.Line.busy() || m.Nav.Result != "" ||
+		(m.Page != "" && m.Page != "Conversation") || m.bannerAt(now).key != 0 || m.bulletinTitle(now) != "")
 }
