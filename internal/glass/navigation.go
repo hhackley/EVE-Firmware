@@ -76,6 +76,10 @@ func (m Model) SoftformApp() bool {
 
 func (m Model) KitchenHouse() bool { return m.Prefs.Native && m.Page == "house" }
 
+func (m Model) KitchenPetsWeather() bool {
+	return m.Prefs.Native && (m.Page == "litter" || m.Page == "weather" && m.Day != nil)
+}
+
 func (m Model) KitchenContent() bool {
 	return m.Prefs.Native && (m.Page == "browser" || m.Page == "recipes")
 }
@@ -97,11 +101,12 @@ func (m *Model) applicationAction(a string) (string, bool) {
 			m.showDay(a)
 			return "", true
 		}
-		if dailyPage(m.Page) {
+		if dailyPage(m.Page) && !(m.KitchenPetsWeather() && m.Nav.Sheet == "" &&
+			(strings.HasPrefix(a, "soft/open/") || a == "System" || a == "Settings" || a == "Conversation" || a == "Microphone")) {
 			return m.dailyAction(a), true
 		}
 	}
-	if m.Prefs.Native && (m.Page == "" || m.Page == "Apps" || m.SoftformApp() || m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent()) {
+	if m.Prefs.Native && (m.Page == "" || m.Page == "Apps" || m.SoftformApp() || m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent() || m.KitchenPetsWeather()) {
 		if id, ok := strings.CutPrefix(a, "soft/open/"); ok {
 			for _, t := range m.tiles() {
 				if t.id == id && t.enabled {
@@ -111,7 +116,7 @@ func (m *Model) applicationAction(a string) (string, bool) {
 					if m.KitchenHouse() && id == "house" {
 						return m.houseAction("Overview"), true
 					}
-					if m.SoftformApp() || m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent() {
+					if m.SoftformApp() || m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent() || m.KitchenPetsWeather() {
 						m.Nav, m.UI = Navigation{}, SettingsUI{}
 					}
 					m.Page = "Apps"
@@ -129,7 +134,7 @@ func (m *Model) applicationAction(a string) (string, bool) {
 			return "", true
 		}
 	}
-	if m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent() {
+	if m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent() || m.KitchenPetsWeather() {
 		switch a {
 		case "Conversation", "System", "Microphone":
 			m.Page, m.Nav = a, Navigation{}
@@ -148,7 +153,7 @@ func (m *Model) applicationAction(a string) (string, bool) {
 			}
 			return m.prefAction(a), true
 		}
-		if a == "Settings" && (m.Page == "" || m.Page == "Apps" || m.Page == "System" || m.Page == "Conversation" || m.Page == "Enrollment" || m.Page == "Recovery" || m.Page == "Microphone" || m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent()) {
+		if a == "Settings" && (m.Page == "" || m.Page == "Apps" || m.Page == "System" || m.Page == "Conversation" || m.Page == "Enrollment" || m.Page == "Recovery" || m.Page == "Microphone" || m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent() || m.KitchenPetsWeather()) {
 			m.SettingsReturn = m.Page
 			m.Page = "Settings"
 			m.Nav = Navigation{}

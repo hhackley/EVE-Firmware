@@ -23,7 +23,7 @@ func (m *Model) careAction(d house.LitterObservation, a string) string {
 		}
 		return ""
 	}
-	if d.Details == nil || h.Message == "Pending" {
+	if d.Details == nil || robotPending(h.Message) {
 		return ""
 	}
 	for _, c := range d.Details.Settings {

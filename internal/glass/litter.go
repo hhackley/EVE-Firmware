@@ -2,13 +2,76 @@ package glass
 
 import (
 	"image"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ygelfand/LANovo/internal/house"
 )
 
 const litterInk = 0x454582
+
+func robotPending(message string) bool { return message == "Pending" || message == "Awaiting HA" }
+
+func (d Model) robotSettingStable(old Model, id string) bool {
+	a, b := d.currentRobot().Details, old.currentRobot().Details
+	if a == nil || b == nil {
+		return false
+	}
+	before := slices.IndexFunc(b.Settings, func(c house.Setting) bool { return c.ID == id })
+	after := slices.IndexFunc(a.Settings, func(c house.Setting) bool { return c.ID == id })
+	if before < 0 || after < 0 {
+		return false
+	}
+	p, q := b.Settings[before], a.Settings[after]
+	return p.Revision == q.Revision && p.Current == q.Current && slices.Equal(p.Options, q.Options)
+}
+
+func (m Model) currentRobot() house.LitterObservation {
+	h := m.House
+	if h.Restricted {
+		return house.LitterObservation{}
+	}
+	count, _ := h.Catalog.LitterCount()
+	for i := range count {
+		d := h.Catalog.LitterAt(i)
+		if count == 1 && m.Nav.Depth == 0 || m.Nav.route() == "appliance/"+d.ID ||
+			m.Nav.route() == "Controls" && m.Nav.Selected == d.ID {
+			return d
+		}
+	}
+	return house.LitterObservation{}
+}
+
+func (m Model) SamePetTarget(old Model, action string) bool {
+	if m.Page != "litter" || old.Page != m.Page || m.Portrait != old.Portrait || m.Nav != old.Nav ||
+		m.House.Restricted || old.House.Restricted || m.alerting() || old.alerting() || m.Line.busy() || old.Line.busy() {
+		return false
+	}
+	if action == "Profiles" {
+		return m.House.Catalog != nil && m.House.Catalog.Pets != nil
+	}
+	if action == "Controls" || action == "cycle" || action == "confirm-cycle" ||
+		action == "cancel-cycle" || action == "apply-option" || action == "cancel-option" || strings.HasPrefix(action, "option/") {
+		d, prior := m.currentRobot(), old.currentRobot()
+		a, b := m.House, old.House
+		if d.ID == "" || d.ID != prior.ID || a.Message != b.Message || a.CycleID != b.CycleID ||
+			a.CycleRevision != b.CycleRevision || a.Choice != b.Choice || a.Desired != b.Desired {
+			return false
+		}
+		if raw, ok := strings.CutPrefix(action, "option/"); ok {
+			id, _, _ := strings.Cut(raw, "/")
+			return m.robotSettingStable(old, id)
+		}
+		if action == "apply-option" {
+			return m.robotSettingStable(old, a.CycleID)
+		}
+		return d.Revision == prior.Revision && d.Start == prior.Start && d.Stop == prior.Stop &&
+			d.Offline == prior.Offline && (d.Details != nil && d.Details.Stale) == (prior.Details != nil && prior.Details.Stale)
+	}
+	return false
+}
 
 type litterLayout struct {
 	hero, drawer, level, maintenance, controls image.Rectangle
@@ -70,7 +133,9 @@ func (m *Model) litterAction(action string) string {
 		if m.Nav.route() == "Controls" {
 			if action == "Back" {
 				m.Nav.pop()
-				h.Message = ""
+				if !robotPending(h.Message) {
+					h.Message = ""
+				}
 				return ""
 			}
 			for i := range count {
@@ -89,10 +154,15 @@ func (m *Model) litterAction(action string) string {
 			if action == "Profiles" || action == "Controls" {
 				m.Nav.Selected = d.ID
 				m.Nav.push(action)
-				h.Message = ""
+				if !robotPending(h.Message) {
+					h.Message = ""
+				}
 				return ""
 			}
-			if action == "cycle" && (d.Start || d.Stop) && h.Message != "Pending" {
+			if d.Offline || d.Details != nil && d.Details.Stale {
+				continue
+			}
+			if action == "cycle" && (d.Start || d.Stop) && !robotPending(h.Message) {
 				h.CycleID, h.CycleRevision, h.CycleAction = d.ID, d.Revision, choose(d.Start, "start", "stop")
 				h.Choice = 0
 				h.Message = "Confirm"
@@ -103,7 +173,9 @@ func (m *Model) litterAction(action string) string {
 				return h.CycleAction
 			}
 		}
-		h.Message = ""
+		if !robotPending(h.Message) {
+			h.Message = ""
+		}
 	}
 	if m.House.Restricted || count < 2 {
 		return ""

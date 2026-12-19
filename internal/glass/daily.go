@@ -19,6 +19,7 @@ type Conditions struct {
 	HourCount                                                          int
 	State, Title, Temperature, Feels, Humidity, Wind, Entity, Forecast string
 	WarningID, Warning, Headline, Instruction, Area                    string
+	Severity, Effective, Expires                                       string
 	Alerts                                                             bool
 	Days                                                               [10]ForecastDay
 	DayCount                                                           int

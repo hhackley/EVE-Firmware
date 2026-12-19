@@ -13,7 +13,7 @@ import (
 	xd "golang.org/x/image/draw"
 )
 
-var primaryLayers [2][8]softLayerCache // orientation, then Home, Launcher and migrated apps
+var primaryLayers [2][10]softLayerCache // orientation, then Home, Launcher and migrated apps
 
 var softAtlas [2]*image.RGBA
 var launcherLoading [2]*ViewportTile
@@ -459,10 +459,21 @@ func (v *View) softPrimary(m Model, now time.Time) {
 		page = 6
 	case "recipes":
 		page = 7
+	case "litter":
+		page = 8
+	case "weather":
+		page = 9
 	}
 	scene := softScene{m: m, vp: vp, cache: &primaryLayers[choose(m.Portrait, 1, 0)][page]}
 	if m.KitchenContent() && m.Nav.Sheet == "Remove shared page" {
 		scene.contentRemoval(w, h)
+		return
+	}
+	if m.Page == "weather" && m.Nav.Sheet == "Dismiss warning" {
+		scene.weatherAcknowledgment(w, h)
+		return
+	}
+	if m.Page == "litter" && m.Nav.route() == "Controls" && scene.robotSettingConfirmation(w, h) {
 		return
 	}
 	scene.header(w)
@@ -480,6 +491,10 @@ func (v *View) softPrimary(m Model, now time.Time) {
 		scene.smartHome(v)
 	case "browser", "recipes":
 		scene.sharedContent(v)
+	case "litter":
+		scene.pets()
+	case "weather":
+		scene.weatherSoft(now)
 	default:
 		scene.home(v, w, h, now)
 	}

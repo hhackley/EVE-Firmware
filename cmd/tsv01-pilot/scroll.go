@@ -117,11 +117,17 @@ func (p *page) updateViewport(f *screen) {
 		if !reset && f.model.KitchenContent() {
 			reset = p.viewportScreen.model.Nav != f.model.Nav
 		}
+		if !reset && f.model.KitchenPetsWeather() {
+			reset = !samePetsWeatherPane(p.viewportScreen.model, f.model)
+		}
 		offset := p.viewport.offset
 		if reset {
 			offset = 0
 			if f.model.KitchenContent() {
 				offset = p.contentViewportOffset(f)
+			}
+			if f.model.Page == "weather" && f.model.HouseAppRoute() == "Hourly" {
+				offset = f.model.Nav.Offset * glass.WeatherForecastRowHeight
 			}
 		}
 		p.viewport.setSource(f.view.Viewport())
@@ -169,6 +175,8 @@ func (p *page) canScrollViewport() bool {
 			return shown.Nav == live.Nav && !live.House.Restricted
 		case "browser", "recipes":
 			return shown.Nav == live.Nav && live.Nav.Sheet == ""
+		case "litter", "weather":
+			return samePetsWeatherPane(shown, live) && live.Nav.Sheet == ""
 		}
 		return false
 	}
@@ -176,6 +184,19 @@ func (p *page) canScrollViewport() bool {
 	return !p.returning.Load() && p.current != nil && p.viewport.source != nil &&
 		p.model.LayeredMusic() && p.model.Portrait == p.current.model.Portrait &&
 		p.model.MusicLoad() == p.current.model.MusicLoad()
+}
+
+func samePetsWeatherPane(a, b glass.Model) bool {
+	if a.Nav != b.Nav {
+		return false
+	}
+	if b.Page == "weather" && b.HouseAppRoute() == "Warning" {
+		return a.Day != nil && b.Day != nil && a.Day.Weather.WarningID == b.Day.Weather.WarningID
+	}
+	if b.Page == "litter" {
+		return !b.House.Restricted && !(b.HouseAppRoute() == "Controls" && b.House.Message == "Confirm")
+	}
+	return true
 }
 
 func (p *page) moveViewport(w *gg.Window, delta int, touch time.Time) bool {
@@ -211,7 +232,7 @@ func (p *page) coastViewport(w *gg.Window) {
 		time.AfterFunc(coastStep, func() {
 			w.QueueCommand(func(w *gg.Window) {
 				if p.scrollGesture.motion == motion && !p.model.Reduced && p.model.Page == page && p.model.AppCategory == category && p.model.MusicLoad() == route &&
-					(!p.model.KitchenContent() || p.model.Nav == contentPane) &&
+					(!(p.model.KitchenContent() || p.model.KitchenPetsWeather()) || p.model.Nav == contentPane) &&
 					p.moveViewport(w, speed, time.Time{}) {
 					tick(speed * 4 / 5)
 				}
