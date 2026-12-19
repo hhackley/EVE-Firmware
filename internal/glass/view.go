@@ -175,6 +175,15 @@ func (v *View) SliderRelease(start, end image.Point) string {
 	}
 	return ""
 }
+
+func (v *View) MusicSliderAt(pt image.Point) image.Rectangle {
+	for i, track := range v.sliders[:v.sliderCount] {
+		if v.musicSliders[i] != "" && pt.In(track.Rectangle) {
+			return track.Rectangle
+		}
+	}
+	return image.Rectangle{}
+}
 func (m *Model) Apply(a string) string {
 	m.EnforceAdministrationBoundary()
 	if protectedAdministrationRoute(a) {

@@ -277,7 +277,7 @@ func (n *nativePanel) apply(p *page, action string) {
 	}
 	if before != m.Page {
 		n.apps.open(n.home.ctx, m)
-	} else if action == "Back" && route != m.HouseAppRoute() && n.apps.pending != nil && !n.apps.mutating {
+	} else if (action == "Back" || before == "media") && route != m.HouseAppRoute() && n.apps.pending != nil && !n.apps.mutating {
 		n.apps.cancel()
 		n.apps.pending = nil
 		m.HouseApps.Busy = false

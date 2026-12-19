@@ -81,6 +81,7 @@ func (m *Model) musicAction(a string) (string, bool) {
 		}
 		h.MusicPages[n.Depth] = 0
 		h.MusicList, h.Status, h.Draft, h.Shift = nil, "", "", false
+		h.MusicEditing = route == "Music search" || route == "Station search"
 		return m.MusicLoad(), true
 	}
 	if i, ok := everydayIndex(a, "shelf/", 0, len(shelves)); ok {
@@ -97,8 +98,11 @@ func (m *Model) musicAction(a string) (string, bool) {
 	switch a {
 	case "Music retry":
 		return m.MusicLoad(), true
-	case "Music playing", "Music queue", "Music search", "Music library":
+	case "Music playing", "Music queue", "Music search", "Station search", "Music library":
 		if n.route() == a {
+			if a == "Music search" || a == "Station search" {
+				h.MusicEditing = true
+			}
 			return "", true
 		}
 		return open(a, strings.TrimPrefix(a, "Music "))
@@ -138,16 +142,34 @@ func (m *Model) musicAction(a string) (string, bool) {
 		n.Offset = 0
 		return m.MusicLoad(), true
 	}
-	if n.route() == "Music search" || n.route() == "Station search" {
+	if m.MusicSearch() {
+		switch a {
+		case "Music edit":
+			if h.Draft == "" {
+				_, h.Draft, _ = strings.Cut(n.route(), "/")
+			}
+			h.MusicEditing = true
+			return "", true
+		case "Music dismiss":
+			h.MusicEditing = false
+			return "", true
+		}
 		if k, ok := strings.CutPrefix(a, "key/"); ok && len(k) == 1 && len(h.Draft) < 64 {
 			h.Draft += choose(h.Shift, strings.ToUpper(k), k)
 			return "", true
 		}
 		if a == "Send" && strings.TrimSpace(h.Draft) != "" {
-			if n.route() == "Station search" {
-				return open("Station results/"+strings.TrimSpace(h.Draft), "Radio stations")
+			query := strings.TrimSpace(h.Draft)
+			station := strings.HasPrefix(n.route(), "Station ")
+			route := choose(station, "Station results/", "Music results/") + query
+			if n.route() == route {
+				h.MusicEditing = false
+				return "", true
 			}
-			return open("Music results/"+strings.TrimSpace(h.Draft), "Results for "+strings.TrimSpace(h.Draft))
+			if strings.Contains(n.route(), " results/") {
+				n.pop()
+			}
+			return open(route, choose(station, "Radio stations", "Results for "+query))
 		}
 	}
 	if h.MusicList != nil && !h.Busy {
@@ -171,6 +193,14 @@ func (m *Model) musicAction(a string) (string, bool) {
 	}
 	return "", false
 }
+
+func (m Model) MusicSearch() bool {
+	r := m.Nav.route()
+	return r == "Music search" || r == "Station search" ||
+		strings.HasPrefix(r, "Music results/") || strings.HasPrefix(r, "Station results/")
+}
+
+func (m Model) MusicKeyboard() bool { return m.MusicSearch() && m.HouseApps.MusicEditing }
 
 func (v *View) note(x, y, c int) {
 	v.line(x-6, y+8, x-6, y-8, 3, c)
@@ -390,17 +420,17 @@ func command(p AppPlayer, busy bool, op string) string {
 	return "app/music-control/" + p.ID + "/" + op + "/"
 }
 func (v *View) deck(p AppPlayer, busy bool, c, y int, full bool, tone int) {
-	v.musicTransport(p, c, y, full, tone, func(op string) string { return command(p, busy, op) })
+	v.musicTransport(p, c, y, full, choose(full, 46, 35), tone, func(op string) string { return command(p, busy, op) })
 }
 
-func (v *View) musicTransport(p AppPlayer, c, y int, full bool, tone int, actionFor func(string) string) {
+func (v *View) musicTransport(p AppPlayer, c, y int, full bool, primaryRadius, tone int, actionFor func(string) string) {
 	step := choose(full, 107, 92)
 	for i, op := range []string{"previous_track", choose(p.State == "playing", "pause", "play"), "next_track"} {
 		x := c + (i-1)*step
 		action := actionFor(op)
 		col := choose(action == "", 0x969bb8, ink)
 		if i == 1 {
-			r := choose(full, 46, 35)
+			r := primaryRadius
 			v.box(x-r, y-r, 2*r, 2*r, r, choose(action == "", 0x969bb8, tone), 1, false)
 			col = white
 		}
@@ -419,7 +449,8 @@ func (v *View) musicTransport(p AppPlayer, c, y int, full bool, tone int, action
 			}
 		}
 		if action != "" {
-			v.hit(x-39, y-39, 78, 78, action+"0")
+			target := choose(i == 1, max(24, primaryRadius), 26)
+			v.hit(x-target, y-target, 2*target, 2*target, action+"0")
 		}
 	}
 	if !full {
@@ -810,31 +841,38 @@ func (m Model) musicCollection() bool {
 		m.Nav.Depth > 0 && (m.HouseApps.MusicCollections[m.Nav.Depth-1].Kind == "album" || m.HouseApps.MusicCollections[m.Nav.Depth-1].Kind == "playlist"))
 }
 
+func (m *Model) MusicCollectionCover() *MusicItem {
+	if m.musicCollection() && m.Nav.Depth > 0 {
+		return &m.HouseApps.MusicCollections[m.Nav.Depth-1]
+	}
+	return nil
+}
+
 func (m Model) musicLayout() musicLayout {
-	p := m.Portrait
-	r := m.Nav.route()
-	l := musicLayout{list: rect(32, 236, 1216, 360), row: 78, columns: 1}
-	if p {
-		l = musicLayout{list: rect(28, 246, 744, 816), row: 90, columns: 1}
-	}
+	p, route := m.Portrait, m.Nav.route()
+	x, width, end := choose(p, 28, 32), choose(p, 744, 1216), choose(p, 1068, 602)
+	l := musicLayout{list: rect(x, 222, width, end-222), row: 80, columns: 1}
 	switch {
-	case r == "":
-		l = musicLayout{list: rect(32, 506, 824, 182), row: 182, columns: 4}
+	case route == "":
+		l.list = rect(668, 270, 580, 332)
 		if p {
-			l = musicLayout{list: rect(28, 606, 744, 456), row: 228, columns: 3}
+			l = musicLayout{list: rect(28, 584, 744, 484), row: 80, columns: 1}
 		}
-	case r == "Music queue" || r == "Destinations" || r == "Playback device":
-		l.list.Min.Y = 300
+	case route == "Music queue" || route == "Destinations" || route == "Playback device":
+		l.list.Min.Y = 250
 	case m.musicCollection():
-		l.list = rect(408, 176, 840, 420)
+		l.list = rect(388, 158, 860, 444)
 		if p {
-			l.list = rect(28, 496, 744, 566)
+			l.list = rect(28, 428, 744, 640)
 		}
-	case r == "Music library" || strings.HasPrefix(r, "Music folder/shelf://") && !strings.HasSuffix(r, "tracks"):
-		l.row, l.columns = choose(p, 190, 155), choose(p, 3, 5)
-	}
-	if r != "" && r != "Destinations" && r != "Playback device" {
-		l.list.Min.Y += 50
+	case m.MusicSearch():
+		l.list.Min.Y = 282
+		if m.MusicKeyboard() {
+			l.list.Min.Y = 222
+			l.list.Max.Y = choose(p, 552, 322)
+		}
+	case route == "Music library" || strings.HasPrefix(route, "Music folder/shelf://") && !strings.HasSuffix(route, "tracks"):
+		l.columns, l.row = choose(p, 2, 4), choose(p, 207, 188)
 	}
 	return l
 }

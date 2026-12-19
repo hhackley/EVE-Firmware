@@ -379,9 +379,9 @@ func TestMusicViewportLibraryPaging(t *testing.T) {
 		m.HouseApps.MusicList = list
 		view := glass.PilotDrawLayered(m, time.Now(), nil, new(atomic.Bool), nil)
 		src := view.Viewport()
-		columns := 5
+		columns := 4
 		if portrait {
-			columns = 3
+			columns = 2
 		}
 		v := nativeViewport{source: src}
 		v.ready = viewportBand{tile: glass.PilotViewportBand(src, 1), index: 1, key: src.BandKey(1)}
@@ -466,26 +466,28 @@ func TestSoftformMusicControls(t *testing.T) {
 		}
 		m.Apply("Music playing")
 		if portrait {
-			check(400, 983, "app/music-control/kitchen/pause/0")
-			check(392, 883, "app/music-control/kitchen/seek/100")
-			check(700, 1100, "Destinations")
+			check(400, 907, "app/music-control/kitchen/pause/0")
+			check(392, 825, "app/music-control/kitchen/seek/100")
+			check(710, 120, "Destinations")
+			check(428, 994, "app/music-control/kitchen/volume/50")
 		} else {
-			check(884, 471, "app/music-control/kitchen/pause/0")
-			check(876, 363, "app/music-control/kitchen/seek/100")
-			check(1140, 592, "Destinations")
+			check(874, 421, "app/music-control/kitchen/pause/0")
+			check(866, 337, "app/music-control/kitchen/seek/100")
+			check(1180, 120, "Destinations")
+			check(902, 520, "app/music-control/kitchen/volume/50")
 		}
 		m.Apply("Destinations")
-		check(150, 408, "player/ha")
+		check(150, 360, "player/ha")
 		m.Apply("player/ha")
 		if portrait {
-			check(400, 983, "app/media-control/ha/play/0")
-			check(500, 1100, "Playback device")
+			check(400, 907, "app/media-control/ha/play/0")
+			check(650, 994, "Playback device")
 		} else {
-			check(884, 471, "app/media-control/ha/play/0")
-			check(960, 592, "Playback device")
+			check(874, 421, "app/media-control/ha/play/0")
+			check(1160, 520, "Playback device")
 		}
 		m.Apply("Playback device")
-		check(150, 334, "app/media-control/ha/source/Aux")
+		check(150, 280, "app/media-control/ha/source/Aux")
 	}
 }
 
@@ -505,5 +507,101 @@ func TestSoftformMusicProgressLayer(t *testing.T) {
 	}
 	if changed != 1 || len(second.Pix) != 0 {
 		t.Fatalf("one progress tick replaced %d layers or created a full-screen image", changed)
+	}
+}
+
+func TestMusicKeyboardAndControlsSurviveUpdates(t *testing.T) {
+	m := playlistFixture(false)
+	m.Apply("Music search")
+	at := time.Now()
+	f := &screen{frameKey: keyFor(m, 1280, 800, at), view: glass.PilotDrawLayered(m, at, nil, new(atomic.Bool), nil)}
+	page := &page{model: m}
+	page.model.Apply("key/a")
+	updated := *m.HouseApps.Reply
+	updated.Players = append([]glass.AppPlayer(nil), updated.Players...)
+	updated.Players[0].Position = 15
+	page.model.HouseApps.Reply = &updated
+	if !page.accept(f, "key/b") || !page.accept(f, "Send") {
+		t.Fatal("a draft or output poll rejected a stationary keyboard action")
+	}
+	m = page.model
+	m.Apply("key/b")
+	if effect := m.Apply("Send"); effect != "app/music-search/kitchen/ab" || m.MusicKeyboard() {
+		t.Fatalf("search submitted incorrectly: %q", effect)
+	}
+	list := &glass.AppReply{MusicItems: []glass.MusicItem{{ID: "library://track/3", Kind: "track", Name: "Fixture track"}}}
+	m.HouseApps.MusicList = list
+	m.Apply("Music edit")
+	if !m.MusicKeyboard() || m.HouseApps.MusicList != list || m.HouseApps.Draft != "ab" {
+		t.Fatal("opening the keyboard cleared the last search results")
+	}
+	m.Apply("Music dismiss")
+	if m.MusicKeyboard() || m.HouseApps.MusicList != list {
+		t.Fatal("dismissing the keyboard cleared the last search results")
+	}
+	m.Apply("Music edit")
+	if effect := m.Apply("Send"); effect != "" || m.MusicKeyboard() || m.HouseApps.MusicList != list {
+		t.Fatal("submitting the same search restarted it")
+	}
+	m.Apply("Music playing")
+	p := &updated.Players[0]
+	p.State, p.Title, p.Duration, p.Volume = "playing", "Fixture track", 200, 30
+	p.Controls = []string{"pause", "seek", "volume"}
+	f = &screen{frameKey: keyFor(m, 1280, 800, at), view: glass.PilotDrawLayered(m, at, nil, new(atomic.Bool), nil)}
+	page.model = m
+	poll := updated
+	poll.Players = append([]glass.AppPlayer(nil), updated.Players...)
+	poll.Players[0].Position++
+	page.model.HouseApps.Reply = &poll
+	if !page.accept(f, "app/music-control/kitchen/pause/0") || !page.accept(f, "app/music-control/kitchen/seek/80") {
+		t.Fatal("position poll rejected a current playback control")
+	}
+	poll.Players[0].Title = "Different track"
+	if page.accept(f, "app/music-control/kitchen/seek/80") {
+		t.Fatal("seek applied to a different track")
+	}
+}
+
+func TestMusicNavigationDuringProviderLoad(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	started, cancelled := make(chan struct{}), make(chan struct{})
+	n := projection()
+	n.home.ctx = ctx
+	n.apps.client = appFixture(func(ctx context.Context, action, id, item string, value int) ([]byte, error) {
+		if action != "music-browse" || id != "kitchen" || item != "shelf://albums" {
+			return nil, terminal.Invalid
+		}
+		close(started)
+		<-ctx.Done()
+		close(cancelled)
+		return nil, ctx.Err()
+	})
+	p := &page{model: playlistFixture(false)}
+	p.model.Management.State = terminal.Connected
+	p.model.FPS = n.settings.FPS
+	list := &glass.AppReply{Heading: "Cached albums", MusicItems: []glass.MusicItem{{Kind: "album", Name: "Previously fetched"}}}
+	n.apps.catalogs[0].key, n.apps.catalogs[0].list = "app/music-browse/kitchen/shelf://albums", list
+	n.apply(p, "shelf/2")
+	if p.model.HouseApps.MusicList != list || p.model.HouseApps.Status != "Refreshing..." {
+		t.Fatal("the cached catalog did not appear while the provider refreshed")
+	}
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("mock provider did not start")
+	}
+	n.apply(p, "Music playing")
+	if p.model.HouseAppRoute() != "Music playing" || n.apps.pending != nil {
+		t.Fatalf("Now Playing route = %q, request pending = %t", p.model.HouseAppRoute(), n.apps.pending != nil)
+	}
+	select {
+	case <-cancelled:
+	case <-ctx.Done():
+		t.Fatal("obsolete browse was not cancelled")
+	}
+	n.apply(p, "Home")
+	if p.model.Page != "" {
+		t.Fatal("Home did not leave Music")
 	}
 }

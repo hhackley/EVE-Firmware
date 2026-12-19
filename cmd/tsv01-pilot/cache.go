@@ -416,6 +416,10 @@ func (p *page) preparePressed() {
 	}
 	switch p.action {
 	case "Home", "Apps", "Conversation", "Settings", "weather", "house", "timers", "alarms", "show/timers", "show/alarms":
+	case "Music playing", "Music search", "Destinations":
+		if !p.current.model.KitchenMusic() {
+			return
+		}
 	default:
 		return
 	}

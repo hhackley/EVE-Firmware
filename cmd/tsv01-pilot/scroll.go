@@ -52,6 +52,7 @@ func (p *page) clearScrollPress() {
 
 func (p *page) resetScroll() {
 	p.scrollFromViewport = false
+	p.musicSlider = image.Rectangle{}
 	p.scrollGesture.begin(0, time.Time{})
 }
 

@@ -140,10 +140,22 @@ func (p *page) build(w *gg.Window) gg.View {
 		content = append(content, gg.Column(gg.ContainerCfg{Float: true, FloatZIndex: 2, FloatOffsetX: float32(r.Min.X) * sx, FloatOffsetY: float32(r.Min.Y) * sy,
 			Sizing: gg.FixedFixed, Width: float32(r.Dx()) * sx, Height: float32(r.Dy()) * sy, Radius: gg.RadiusPx(radius), Color: gg.Color{R: 98, G: 70, B: 234, A: 38}}))
 	}
+	if r := p.musicSlider; p.holding && !r.Empty() && f.model.KitchenMusic() {
+		content = append(content, musicSliderPreview(r, p.musicSliderX, sx, sy)...)
+	}
 	point := func(e gg.EventCtx, x, y float32) image.Point {
 		return image.Pt(int((x-e.Layout.Shape.X)/sx), int((y-e.Layout.Shape.Y)/sy))
 	}
 	drag := func(e gg.EventCtx, x, y float32) {
+		if p.holding && !p.musicSlider.Empty() {
+			next := point(e, x, y).X
+			if next != p.musicSliderX {
+				p.musicSliderX = next
+				w.InvalidateLayout()
+			}
+			e.Consume()
+			return
+		}
 		if !p.holding || !p.scrollFromViewport || !p.canScrollViewport() {
 			return
 		}
@@ -174,6 +186,9 @@ func (p *page) build(w *gg.Window) gg.View {
 			}
 			pt := point(e, e.Event.MouseX, e.Event.MouseY)
 			p.origin = pt
+			if f.view.Soft && f.model.KitchenMusic() {
+				p.musicSlider, p.musicSliderX = v.MusicSliderAt(pt), pt.X
+			}
 			p.scrollGesture.begin(pt.Y, p.lastInput)
 			p.scrollFromViewport = p.canScrollViewport() && pt.In(p.viewport.source.Bounds)
 			p.action, p.pressed = p.hitAt(f, pt)
@@ -211,6 +226,7 @@ func (p *page) build(w *gg.Window) gg.View {
 			}
 			held := p.holding
 			p.holding = false
+			p.musicSlider = image.Rectangle{}
 			p.lastInput = time.Now()
 			action := p.action
 			p.action = ""
@@ -379,6 +395,9 @@ func (p *page) transitionStep() time.Duration {
 // While the requested page is still painting, only allow another primary
 // navigation choice from the visible rail. Never replay a stale control.
 func (p *page) accept(f *screen, action string) bool {
+	if p.acceptMusicControl(f, action) {
+		return true
+	}
 	k := keyFor(p.model, f.width, f.height, time.Now())
 	live := p.model
 	if f.layeredMusic && k.layeredMusic {

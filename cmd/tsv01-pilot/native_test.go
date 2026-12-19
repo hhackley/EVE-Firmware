@@ -427,7 +427,7 @@ func TestPlaylistContactMovesBeforeRelease(t *testing.T) {
 			p.viewport.source != nil && p.viewport.next() < 0
 	})
 	wait(func() bool {
-		if p.viewport.source.Bounds.Min.X != 28 || p.viewport.source.Bounds.Min.Y != 296 {
+		if p.viewport.source.Bounds.Min.X != 28 || p.viewport.source.Bounds.Min.Y != 222 {
 			t.Error("rotated viewport has landscape coordinates")
 		}
 		return true
@@ -438,4 +438,77 @@ func TestPlaylistContactMovesBeforeRelease(t *testing.T) {
 	wait(func() bool {
 		return p.navReady && p.current.route() == "Home" && p.current.view.Soft && p.viewport.source.Bands == 0
 	})
+}
+
+func TestMusicSeekPreviewsUntilRelease(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	n := projection()
+	n.home.ctx = ctx
+	previous := panel
+	panel = n
+	defer func() { panel = previous }()
+	seeks := make(chan int, 2)
+	n.apps.client = appFixture(func(_ context.Context, action, id, item string, value int) ([]byte, error) {
+		if action == "music-control" && id == "kitchen" && item == "seek" {
+			seeks <- value
+		}
+		return []byte(`{"Accepted":true}`), nil
+	})
+	p := &page{model: playlistFixture(false), wall: time.Now}
+	p.model.Management.State = terminal.Connected
+	p.model.FPS = n.settings.FPS
+	p.model.Apply("Music playing")
+	player := &p.model.HouseApps.Reply.Players[0]
+	player.Duration, player.Position, player.State, player.Title = 200, 10, "paused", "Fixture track"
+	player.Controls = append(player.Controls, "seek")
+	sh := shell.New()
+	sh.Push(p)
+	var settings schema.Screen
+	gg.SetTheme(appearance.Look("", "", "medium", settings.Font, settings.Custom))
+	w := gg.SimpleWindow("Music", 1280, 800, sh, func(w *gg.Window) { w.SetView(home(sh, cancel)) })
+	sink := new(nativeSink)
+	r, err := newRenderer(&submission{Sink: sink, sh: sh}, w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx, w) }()
+	defer func() { cancel(); <-done; p.close() }()
+	wait := func(check func() bool) {
+		t.Helper()
+		for ctx.Err() == nil {
+			result := make(chan bool, 1)
+			w.QueueCommand(func(*gg.Window) { result <- check() })
+			select {
+			case valid := <-result:
+				if valid {
+					return
+				}
+			case <-ctx.Done():
+			}
+			time.Sleep(time.Millisecond)
+		}
+		t.Fatal("slider preview did not reach the window")
+	}
+	wait(func() bool { return p.navReady })
+	r.Touch(backend.Began, 1, 725, 337)
+	wait(func() bool { return p.holding && !p.musicSlider.Empty() })
+	r.Touch(backend.Moved, 1, 950, 337)
+	wait(func() bool { return p.musicSliderX == 950 && p.model.MusicOutput().Position == 10 })
+	select {
+	case <-seeks:
+		t.Fatal("drag sent a request before release")
+	default:
+	}
+	r.Touch(backend.Ended, 1, 950, 337)
+	select {
+	case got := <-seeks:
+		if got != 130 {
+			t.Fatalf("released at %d seconds, want 130", got)
+		}
+	case <-ctx.Done():
+		t.Fatal("release did not send a seek")
+	}
+	wait(func() bool { return !p.holding && p.musicSlider.Empty() })
 }

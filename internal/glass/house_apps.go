@@ -79,6 +79,7 @@ type HouseApps struct {
 	Scale                        int
 	StepPage, CalendarDay        int
 	Shift, Busy                  bool
+	MusicEditing                 bool
 	MusicList                    *AppReply
 	MusicPick                    MusicItem
 	MusicTitles                  [8]string
@@ -176,8 +177,9 @@ func (m *Model) houseAppAction(a string) string {
 			if previous != "" {
 				h.MusicCollections[n.Depth] = MusicItem{}
 			}
-			if n.route() == "Music search" {
-				h.Draft, _ = strings.CutPrefix(previous, "Music results/")
+			h.MusicEditing = n.route() == "Music search" || n.route() == "Station search"
+			if h.MusicEditing {
+				_, h.Draft, _ = strings.Cut(previous, "/")
 			}
 			h.MusicList = nil
 			return m.MusicLoad()

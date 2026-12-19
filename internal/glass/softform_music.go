@@ -4,6 +4,8 @@ package glass
 
 import (
 	"image"
+	"image/draw"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,19 +37,23 @@ func (s *softScene) music(root *View, now time.Time) {
 		title = choose(m.HouseApps.MusicCollections[m.Nav.Depth-1].Kind == "playlist" || strings.Contains(route, "://playlist/"), "Playlist", "Album")
 	case route != "":
 		title = "Library"
+		if m.Nav.Depth > 0 && strings.HasPrefix(route, "Music folder/") && !strings.HasPrefix(route, "Music folder/shelf://") {
+			title = fallback(m.HouseApps.MusicTitles[m.Nav.Depth-1], title)
+		}
 	}
-	s.layer(rect(x, 98, width, 62), [3]any{title, route, p.MusicAssistant}, func(v *View) {
+	showBrowse := p.MusicAssistant || p.ID == ""
+	s.layer(rect(x, 96, width, 48), [4]any{title, showBrowse, route == "Music queue", route == "Destinations"}, func(v *View) {
 		actions := []softLink{{name: "Search", action: "Music search"}, {name: "Queue", action: "Music queue"}, {name: "Play on", action: "Destinations"}}
-		if !p.MusicAssistant && p.ID != "" {
+		if !showBrowse {
 			actions = actions[2:]
 		}
 		if route == "Destinations" {
 			actions = slices.DeleteFunc(actions, func(l softLink) bool { return l.action == "Destinations" })
 		}
-		label(v, x, 125, 48, width-len(actions)*118-16, true, false, softInk, title)
+		label(v, x, 120, 46, width-len(actions)*118-16, true, false, softInk, title)
 		for i, a := range actions {
 			left := x + width - (len(actions)-i)*118
-			softChip(v, rect(left, 104, 110, 52), a.name, a.action, 21, a.action == route)
+			softChip(v, rect(left, 96, 110, 48), a.name, a.action, 21, a.action == "Music queue" && route == "Music queue")
 		}
 	})
 
@@ -56,43 +62,33 @@ func (s *softScene) music(root *View, now time.Time) {
 		return
 	}
 
-	mini := rect(x, choose(port, 1078, 612), width, 76)
-	if route == "" && !port {
-		s.musicPlayerCard(rect(880, 236, 368, 452))
-	} else {
-		s.musicMini(mini)
-	}
-
+	s.musicMini(rect(x, choose(port, 1084, 618), width, 60))
 	switch {
-	case route == "Music search" || route == "Station search":
-		s.musicKeyboard(rect(x, 166, width, mini.Min.Y-182))
-		return
+	case m.MusicSearch():
+		s.musicSearchField(rect(x, 154, width, 56))
+		if m.MusicKeyboard() {
+			s.musicKeyboard(rect(x, choose(port, 568, 334), width, choose(port, 500, 268)))
+		} else {
+			s.musicSearchScope(rect(x, 222, width, 48))
+		}
 	case route == "Music selection":
-		s.musicCollectionCard(rect(x, 176, width, mini.Min.Y-192), m.HouseApps.MusicPick, "", true)
+		s.musicCollectionCard(rect(x, 158, width, choose(port, 1068, 602)-158), m.HouseApps.MusicPick, "", true)
 		return
-	case route == "Destinations", route == "Playback device":
-		s.musicCurrent(rect(x, 176, width, 108), route)
+	case route == "Destinations" || route == "Playback device":
+		s.musicCurrent(rect(x, 158, width, 76), route)
 		s.musicDestinations(l, route)
 		return
 	case route == "Music queue":
-		s.musicCurrent(rect(x, 176, width, 108), route)
+		s.musicCurrent(rect(x, 158, width, 76), route)
 	case m.musicCollection():
 		collection := m.HouseApps.MusicCollections[m.Nav.Depth-1]
 		collection.Name = fallback(collection.Name, m.HouseApps.MusicTitles[m.Nav.Depth-1])
 		path, _ := strings.CutPrefix(route, "Music folder/")
-		s.musicCollectionCard(rect(x, 176, choose(port, width, 352), choose(port, 304, 420)), collection, path, false)
-	case strings.HasPrefix(route, "Music results/") || strings.HasPrefix(route, "Station results/"):
-		query := strings.SplitN(route, "/", 2)[1]
-		s.layer(rect(x, 166, width, 64), [2]string{route, query}, func(v *View) {
-			softCard(v, v.Rect, softPeach)
-			softArt(v, "research", x+44, 196, 52)
-			label(v, x+80, 195, 25, width-255, true, false, softInk, query)
-			softChip(v, rect(x+width-153, 173, 130, 48), "Edit search", "Back", 19, false)
-		})
+		s.musicCollectionCard(rect(x, 158, choose(port, width, 340), choose(port, 254, 444)), collection, path, false)
 	default:
-		s.musicTabs(rect(x, 166, width, 56))
+		s.musicTabs(rect(x, 154, width, 52))
 		if route == "" {
-			s.musicHero(rect(x, 236, choose(port, width, 824), choose(port, 310, 218)))
+			s.musicHero(rect(x, 222, choose(port, width, 620), choose(port, 300, 380)))
 		}
 	}
 	s.musicResults(l)
@@ -115,7 +111,7 @@ func (s *softScene) musicTabs(r image.Rectangle) {
 		for i, title := range titles {
 			selected := route == "" && i == 0 || i == 7 && route == "Music library" || i > 0 && i < 7 && route == "Music folder/"+shelves[i].path
 			w := widths[i] + extra
-			softChip(v, rect(left, r.Min.Y, w, 54), title, "shelf/"+strconv.Itoa(i), size, selected)
+			softChip(v, rect(left, r.Min.Y, w, 52), title, "shelf/"+strconv.Itoa(i), size, selected)
 			left += w + 6
 		}
 	})
@@ -148,6 +144,35 @@ func (m Model) softMusicCommand(op string) string {
 	return "app/media-control/" + p.ID + "/" + op + "/"
 }
 
+func (m Model) MusicInputAvailable() bool {
+	return !m.Line.busy() && m.Nav.Result == "" && !m.alerting()
+}
+
+func (m Model) MusicControlCurrent(shown Model, action string) bool {
+	p, was := m.MusicOutput(), shown.MusicOutput()
+	for _, op := range []string{"play", "pause", "previous_track", "next_track", "seek", "volume", "shuffle", "repeat", "source", "stop"} {
+		prefix := m.softMusicCommand(op)
+		if prefix == "" || !strings.HasPrefix(action, prefix) {
+			continue
+		}
+		switch op {
+		case "seek":
+			return p.Title == was.Title && p.Artist == was.Artist && p.Album == was.Album && p.Duration == was.Duration
+		case "source":
+			return slices.Contains(p.Sources, strings.TrimPrefix(action, prefix))
+		case "play", "pause":
+			return p.State == was.State
+		case "shuffle":
+			return p.Shuffle == was.Shuffle
+		case "repeat":
+			return p.Repeat == was.Repeat
+		default:
+			return true
+		}
+	}
+	return false
+}
+
 func musicCommandValue(prefix string, value int) string {
 	if prefix == "" {
 		return ""
@@ -167,13 +192,13 @@ func (s *softScene) musicHero(r image.Rectangle) {
 		play string
 	}{item, enqueue(p, h, item.ID, 0)}
 	s.layer(r, key, func(v *View) {
-		softCard(v, r, softMint)
+		musicCard(v, r, softMint)
 		x, y := r.Min.X, r.Min.Y
 		side := r.Dy() - 34
 		if item.ID == "" {
 			softArt(v, "media", x+side/2+16, y+r.Dy()/2, min(side, 180))
 		} else {
-			v.sleeve(x+16, y+14, side, item.Image, item.Name)
+			v.musicCover(x+16, y+14, side, item.Image)
 		}
 		tx, w := x+side+38, r.Dx()-side-62
 		if item.ID == "" {
@@ -201,18 +226,18 @@ func (s *softScene) musicHero(r image.Rectangle) {
 func (s *softScene) musicMini(r image.Rectangle) {
 	m, p := s.m, s.m.MusicOutput()
 	s.layer(r, m.musicPlayerKey(), func(v *View) {
-		softCard(v, r, softRose)
+		musicCard(v, r, softRose)
 		x, y := r.Min.X, r.Min.Y
 		if p.Title != "" {
-			v.sleeve(x+12, y+8, 54, m.HouseApps.Art, p.Title)
+			v.sleeve(x+12, y+5, 44, m.HouseApps.Art, p.Title)
 		} else {
-			softArt(v, "media", x+40, y+35, 54)
+			softArt(v, "media", x+38, y+27, 48)
 		}
 		width := r.Dx() - 120
 		if p.ID != "" {
 			width -= 248
 		}
-		label(v, x+80, y+23, 24, width, true, false, softInk, fallback(p.Title, "Nothing playing"))
+		label(v, x+72, y+16, 23, width, true, false, softInk, fallback(p.Title, "Nothing playing"))
 		subtitle := fallback(p.Artist, fallback(p.Name, "Choose a playback destination"))
 		if p.Grouped {
 			subtitle += " · Group"
@@ -220,39 +245,13 @@ func (s *softScene) musicMini(r image.Rectangle) {
 		if m.HouseApps.Status != "" && m.HouseApps.Status != "Loading..." {
 			subtitle = m.HouseApps.Status
 		}
-		label(v, x+80, y+50, 19, width, false, false, softNav, subtitle)
+		label(v, x+72, y+40, 18, width, false, false, softNav, subtitle)
 		if p.ID != "" {
 			center := r.Max.X - 143
-			v.musicTransport(p, center, y+35, false, violet, m.softMusicCommand)
+			v.musicTransport(p, center, y+28, false, 26, violet, m.softMusicCommand)
 			v.hit(x, y, r.Dx()-285, r.Dy(), "Music playing")
 		} else {
 			v.hit(x, y, r.Dx(), r.Dy(), "Destinations")
-		}
-	})
-}
-
-func (s *softScene) musicPlayerCard(r image.Rectangle) {
-	m, p := s.m, s.m.MusicOutput()
-	s.layer(r, m.musicPlayerKey(), func(v *View) {
-		softCard(v, r, softLavender)
-		c, y := r.Min.X+r.Dx()/2, r.Min.Y
-		label(v, c, y+31, 28, r.Dx()-44, true, true, softInk, "Now playing")
-		if p.Title != "" {
-			v.sleeve(c-106, y+62, 212, m.HouseApps.Art, p.Title)
-		} else {
-			softArt(v, "media", c, y+161, 150)
-		}
-		label(v, c, y+300, 29, r.Dx()-42, true, true, softInk, fallback(p.Title, "Nothing playing"))
-		detail := fallback(p.Artist, fallback(p.Name, "Choose a destination"))
-		if m.HouseApps.Status != "" && m.HouseApps.Status != "Loading..." {
-			detail = m.HouseApps.Status
-		}
-		label(v, c, y+331, 21, r.Dx()-42, false, true, softNav, detail)
-		if p.ID != "" {
-			v.musicTransport(p, c, y+392, false, violet, m.softMusicCommand)
-			v.hit(r.Min.X, r.Min.Y, r.Dx(), r.Dy()-100, "Music playing")
-		} else {
-			softChip(v, rect(c-86, y+363, 172, 54), "Play on", "Destinations", 21, true)
 		}
 	})
 }
@@ -263,19 +262,19 @@ func (s *softScene) musicCurrent(r image.Rectangle, route string) {
 		player musicPlayerKey
 		route  string
 	}{m.musicPlayerKey(), route}, func(v *View) {
-		softCard(v, r, softPeach)
+		musicCard(v, r, softPeach)
 		x, y := r.Min.X, r.Min.Y
 		if route == "Music queue" && p.Title != "" {
-			v.sleeve(x+12, y+9, 81, m.HouseApps.Art, p.Title)
+			v.sleeve(x+12, y+5, 60, m.HouseApps.Art, p.Title)
 		} else {
-			softArt(v, "media", x+54, y+50, 82)
+			softArt(v, "media", x+49, y+35, 65)
 		}
 		title, note := p.Title, fallback(p.Artist, "Current track")
 		if route != "Music queue" {
-			title, note = fallback(p.Name, "No destination selected"), choose(p.Offline, "Unavailable", fallback(p.State, "Current destination"))
+			title, note = fallback(p.Name, "No destination selected"), choose(p.Offline, "Unavailable", musicPlaybackState(p))
 		}
-		label(v, x+115, y+35, 30, r.Dx()-144, true, false, softInk, fallback(title, "Nothing playing"))
-		label(v, x+115, y+73, 22, r.Dx()-144, false, false, softNav, note)
+		label(v, x+96, y+21, 27, r.Dx()-144, true, false, softInk, fallback(title, "Nothing playing"))
+		label(v, x+96, y+49, 20, r.Dx()-144, false, false, softNav, note)
 	})
 }
 
@@ -292,13 +291,13 @@ func (s *softScene) musicCollectionCard(r image.Rectangle, item MusicItem, path 
 		actions [3]string
 		group   bool
 	}{item, actions, p.Grouped}, func(v *View) {
-		softCard(v, r, softPeach)
+		musicCard(v, r, softPeach)
 		x, y := r.Min.X, r.Min.Y
 		side := min(292, r.Dy()-42)
 		if r.Dx() < 400 {
 			side = 208
 		}
-		v.sleeve(x+18, y+14, side, item.Image, item.Name)
+		v.musicCover(x+18, y+14, side, item.Image)
 		tx, ty, w := x+side+40, y+46, r.Dx()-side-66
 		if r.Dx() < 400 {
 			tx, ty, w = x+22, y+246, r.Dx()-48
@@ -326,27 +325,67 @@ func (s *softScene) musicCollectionCard(r image.Rectangle, item MusicItem, path 
 	})
 }
 
+// Keep the query patch independent from the keyboard. Typing changes this
+// small texture; only Shift changes the keycaps.
+func (s *softScene) musicSearchField(r image.Rectangle) {
+	m := s.m
+	_, submitted, _ := strings.Cut(m.Nav.route(), "/")
+	query := fallback(m.HouseApps.Draft, submitted)
+	if !m.MusicKeyboard() && submitted != "" {
+		query = submitted
+	}
+	station := strings.HasPrefix(m.Nav.route(), "Station ")
+	s.layer(r, [3]any{query, station, m.MusicKeyboard()}, func(v *View) {
+		musicCard(v, r, softPeach)
+		x, y := r.Min.X, r.Min.Y
+		softArt(v, "research", x+37, y+25, 47)
+		prompt := choose(station, "Search stations", "Search songs, artists, albums or playlists")
+		text, width := fallback(query, prompt), r.Dx()-230
+		if m.MusicKeyboard() && query != "" && softWidth(softFace(25, true), query) > width {
+			for i := range query {
+				tail := "…" + query[i:]
+				if softWidth(softFace(25, true), tail) <= width {
+					text = tail
+					break
+				}
+			}
+		}
+		label(v, x+70, y+26, 25, width, true, false, softInk, text)
+		softChip(v, rect(r.Max.X-146, y+3, 128, 48), choose(m.MusicKeyboard(), "Hide keys", "Edit search"), choose(m.MusicKeyboard(), "Music dismiss", "Music edit"), 19, false)
+		if !m.MusicKeyboard() {
+			v.hit(x, y, r.Dx()-149, r.Dy(), "Music edit")
+		}
+	})
+}
+
+func (s *softScene) musicSearchScope(r image.Rectangle) {
+	station := strings.HasPrefix(s.m.Nav.route(), "Station ")
+	s.layer(r, station, func(v *View) {
+		softChip(v, rect(r.Min.X, r.Min.Y, 144, 48), "Music", "Music search", 22, !station)
+		softChip(v, rect(r.Min.X+154, r.Min.Y, 175, 48), "Radio stations", "Station search", 22, station)
+	})
+}
+
 func (s *softScene) musicKeyboard(r image.Rectangle) {
-	h := s.m.HouseApps
-	s.layer(r, [3]any{h.Draft, h.Shift, s.m.Nav.route()}, func(v *View) {
-		softCard(v, r, softPeach)
+	shift := s.m.HouseApps.Shift
+	s.layer(r, shift, func(v *View) {
 		x, y, w := r.Min.X, r.Min.Y, r.Dx()
-		softArt(v, "research", x+39, y+32, 53)
-		prompt := choose(s.m.Nav.route() == "Station search", "Station name", "Song, artist, album or playlist")
-		label(v, x+76, y+32, 26, w-102, true, false, softInk, fallback(h.Draft, prompt))
-		step := min(88, (w-34)/10)
-		pitch := min(92, (r.Dy()-80)/5)
-		top := y + 66
+		step := w / 10
+		pitch := r.Dy() / 5
+		keycap := func(r image.Rectangle, text, action string, selected bool) {
+			v.musicRounded(r, 13, choose(selected, violet, 0xf0e7f5))
+			label(v, r.Min.X+r.Dx()/2, r.Min.Y+r.Dy()/2, 25, r.Dx()-10, true, true, choose(selected, white, softInk), text)
+			v.hit(r.Min.X, r.Min.Y, r.Dx(), r.Dy(), action)
+		}
 		for i, row := range []string{"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm'-"} {
 			for j, ch := range row {
-				left := x + w/2 - len(row)*step/2 + j*step
 				key := string(ch)
-				softChip(v, rect(left, top+i*pitch, step-6, pitch-6), choose(h.Shift, strings.ToUpper(key), key), "key/"+key, 25, false)
+				keycap(rect(x+w/2-len(row)*step/2+j*step, y+i*pitch, step-5, pitch-5), choose(shift, strings.ToUpper(key), key), "key/"+key, false)
 			}
 		}
 		for i, title := range []string{"Shift", "Space", "Erase", "Search"} {
-			b := step * 10 / 4
-			softChip(v, rect(x+w/2-5*step+i*b, top+4*pitch, b-6, pitch-6), title, []string{"Shift", "key/ ", "Erase", "Send"}[i], 22, i == 3 || i == 0 && h.Shift)
+			step := w / 4
+			keycap(rect(x+i*step, y+4*pitch, step-5, pitch-5), title, []string{"Shift", "key/ ", "Erase", "Send"}[i], i == 3 || i == 0 && shift)
 		}
 	})
 }
@@ -354,35 +393,19 @@ func (s *softScene) musicKeyboard(r image.Rectangle) {
 func (s *softScene) musicResults(l musicLayout) {
 	m, h, p := s.m, s.m.HouseApps, s.m.MusicOutput()
 	r := m.Nav.route()
-	title := fallback(h.MusicTitles[max(0, m.Nav.Depth-1)], "Music library")
 	if r == "" {
-		title = "Recently played"
-	} else if r == "Music queue" {
-		title = "Up next"
-	} else if m.musicCollection() {
-		title = "Tracks"
+		heading := rect(l.list.Min.X, l.list.Min.Y-44, l.list.Dx(), 40)
+		s.layer(heading, nil, func(v *View) {
+			label(v, heading.Min.X+2, heading.Min.Y+20, 30, heading.Dx()-8, true, false, softInk, "Recently played")
+		})
 	}
-	if h.MusicList != nil && h.MusicList.Heading != "" && r != "" && r != "Music queue" && !m.musicCollection() {
-		title = h.MusicList.Heading
-	}
-	heading := l.list
-	if r == "" {
-		heading = rect(l.list.Min.X, l.list.Min.Y-38, l.list.Dx(), 36)
-	} else {
-		// Keep list headings above the rows and pagination outside the scissor.
-		heading.Min.Y -= 50
-		heading.Max.Y = heading.Min.Y + 50
-	}
-	s.layer(heading, title, func(v *View) {
-		label(v, heading.Min.X+8, heading.Min.Y+heading.Dy()/2, 28, heading.Dx()-158, true, false, softInk, title)
-	})
 	if m.LayeredMusic() {
 		overlays := s.vp.Overlays
 		*s.vp = *softMusicViewport(m)
 		s.vp.Overlays = overlays
 		for i, action := range []string{"Earlier", "More"} {
-			button := rect(heading.Max.X-120+i*60, heading.Min.Y, 54, 48)
-			s.layer(button, action, func(v *View) { softChip(v, button, choose(i == 0, "‹", "›"), action, 27, false) })
+			button := rect(249+i*91, 24, 86, 48)
+			s.layer(button, action, func(v *View) { softChip(v, button, action, action, 18, false) })
 		}
 		s.vp.Overlays = s.vp.Overlays[len(s.vp.Overlays)-2:]
 		// Paging is first so continuations can update its visibility independently.
@@ -391,6 +414,9 @@ func (s *softScene) musicResults(l musicLayout) {
 		return
 	}
 	note, action, button := fallback(h.Status, "Loading music…"), "Music retry", "Refresh"
+	if m.MusicSearch() && m.MusicLoad() == "" {
+		note, action = "Enter a search to find music.", ""
+	}
 	switch {
 	case p.ID == "":
 		note, action, button = fallback(h.Status, "Choose a playback destination to browse music."), "Reload", "Load speakers"
@@ -403,10 +429,11 @@ func (s *softScene) musicResults(l musicLayout) {
 		action, button = "Earlier", "Previous"
 	}
 	box := l.list
+	box.Max.Y = min(box.Min.Y+164, box.Max.Y)
 	s.layer(box, [3]string{note, action, button}, func(v *View) {
-		softCard(v, box, softSkyBlue)
-		softParagraph(v, rect(box.Min.X+26, box.Min.Y+19, box.Dx()-52, 78), 23, softInk, true, note)
-		if action != "" {
+		musicCard(v, box, softSkyBlue)
+		softParagraph(v, rect(box.Min.X+26, box.Min.Y+19, box.Dx()-52, min(78, box.Dy()-27)), 23, softInk, true, note)
+		if action != "" && box.Dy() >= 155 {
 			softChip(v, rect(box.Min.X+26, box.Min.Y+103, 198, 52), button, action, 22, true)
 		}
 	})
@@ -463,8 +490,8 @@ func softMusicViewport(m Model) *Viewport {
 				}
 				v.softMusicRow(rect(v.Rect.Min.X, y, v.Rect.Dx(), l.row-7), item, act, secondary, false)
 			} else {
-				step := (v.Rect.Dx() + 10) / l.columns
-				v.softMusicTile(rect(v.Rect.Min.X+j%l.columns*step, y, step-10, l.row-8), item, act)
+				step := (v.Rect.Dx() + 16) / l.columns
+				v.softMusicTile(rect(v.Rect.Min.X+j%l.columns*step, y, step-16, l.row-8), item, act)
 			}
 		}
 	}
@@ -492,10 +519,10 @@ func musicPagination(v *Viewport, m Model) {
 }
 
 func (v *View) softMusicTile(r image.Rectangle, it MusicItem, act string) {
-	softCard(v, r, softLavender)
-	side := min(r.Dx()-26, r.Dy()-59)
+	musicCard(v, r, softLavender)
+	side := min(r.Dx()-26, r.Dy()-59, choose(r.Dx() > 300, 144, 128))
 	c := r.Min.X + r.Dx()/2
-	v.sleeve(c-side/2, r.Min.Y+9, side, it.Image, it.Name)
+	v.musicCover(c-side/2, r.Min.Y+9, side, it.Image)
 	label(v, c, r.Max.Y-42, 23, r.Dx()-25, true, true, softInk, it.Name)
 	label(v, c, r.Max.Y-19, 18, r.Dx()-25, false, true, softNav, fallback(it.Detail, it.Kind))
 	v.hit(r.Min.X, r.Min.Y, r.Dx(), r.Dy(), act)
@@ -504,12 +531,12 @@ func (v *View) softMusicTile(r image.Rectangle, it MusicItem, act string) {
 func (v *View) softMusicRow(r image.Rectangle, it MusicItem, act, alt string, device bool) {
 	x, y := r.Min.X, r.Min.Y
 	cy := y + r.Dy()/2 - 2
-	softCard(v, r, choose(it.Current, softMint, softSkyBlue))
+	musicCard(v, r, choose(it.Current, softMint, softSkyBlue))
 	side := min(63, r.Dy()-15)
 	if device {
 		softArt(v, "System", x+46, cy, 60)
 	} else {
-		v.sleeve(x+12, cy-side/2, side, it.Image, it.Name)
+		v.musicCover(x+12, cy-side/2, side, it.Image)
 	}
 	tx := x + max(87, side+26)
 	w := r.Max.X - tx - choose(it.Seconds > 0, 181, 83)
@@ -559,7 +586,7 @@ func (s *softScene) musicDestinations(l musicLayout, route string) {
 			note = fallback(h.Reply.Problem, note)
 		}
 		s.layer(l.list, note, func(v *View) {
-			softCard(v, v.Rect, softSkyBlue)
+			musicCard(v, v.Rect, softSkyBlue)
 			softLines(v, v.Rect.Min.X+24, v.Rect.Min.Y+44, 24, v.Rect.Dx()-48, softInk, note)
 			softChip(v, rect(v.Rect.Min.X+24, v.Rect.Min.Y+109, 150, 52), "Refresh", "Reload", 22, true)
 		})
@@ -580,12 +607,12 @@ func (s *softScene) musicDestinations(l musicLayout, route string) {
 func (s *softScene) musicPlaying(root *View, now time.Time) {
 	m, p := s.m, s.m.MusicOutput()
 	h := m.HouseApps
-	art, meta, seek, controls, out := rect(32, 176, 456, 456), rect(520, 176, 728, 132), rect(520, 328, 728, 76), rect(520, 424, 728, 100), rect(520, 544, 728, 126)
+	art, meta, seek, controls, out := rect(32, 164, 440, 440), rect(500, 164, 748, 124), rect(500, 302, 748, 64), rect(500, 380, 748, 88), rect(500, 488, 748, 76)
 	if m.Portrait {
-		art, meta, seek, controls, out = rect(140, 176, 520, 520), rect(28, 716, 744, 116), rect(28, 848, 744, 72), rect(28, 936, 744, 100), rect(28, 1052, 744, 100)
+		art, meta, seek, controls, out = rect(150, 158, 500, 500), rect(28, 674, 744, 104), rect(28, 790, 744, 64), rect(28, 866, 744, 80), rect(28, 962, 744, 104)
 	}
 	s.layer(art, h.Art, func(v *View) {
-		softCard(v, art, softLavender)
+		musicCard(v, art, softLavender)
 		if h.Art != nil {
 			v.sleeve(art.Min.X+8, art.Min.Y+6, art.Dx()-20, h.Art, "")
 		} else {
@@ -593,12 +620,11 @@ func (s *softScene) musicPlaying(root *View, now time.Time) {
 		}
 	})
 	s.layer(meta, m.musicPlayerKey(), func(v *View) {
-		softCard(v, meta, softMint)
 		x, y := meta.Min.X+24, meta.Min.Y
 		label(v, x, y+31, 31, meta.Dx()-52, true, false, softInk, fallback(p.Title, "No track reported"))
 		info := strings.Trim(strings.Join([]string{p.Artist, p.Album}, " · "), " ·")
 		label(v, x, y+64, 22, meta.Dx()-52, false, false, softInk, info)
-		state := fallback(h.Status, fallback(p.State, "Choose music"))
+		state := fallback(h.Status, musicPlaybackState(p))
 		if p.Offline {
 			state = fallback(h.Status, "Output unavailable")
 		}
@@ -627,7 +653,6 @@ func (s *softScene) musicPlaying(root *View, now time.Time) {
 		pos, duration int
 		action        string
 	}{pos, p.Duration, seekAction}, func(v *View) {
-		softCard(v, seek, softRose)
 		if p.Duration <= 0 {
 			label(v, seek.Min.X+seek.Dx()/2, y, 22, seek.Dx()-48, true, true, softInk, choose(p.State == "playing", "Live audio", "Progress unavailable"))
 			return
@@ -647,21 +672,19 @@ func (s *softScene) musicPlaying(root *View, now time.Time) {
 		shuffled bool
 		repeat   string
 	}{m.musicPlayerKey(), p.Shuffle, p.Repeat}, func(v *View) {
-		softCard(v, controls, softLavender)
-		c, y := controls.Min.X+controls.Dx()/2, controls.Min.Y+47
-		v.musicTransport(p, c, y, p.MusicAssistant, violet, m.softMusicCommand)
+		c, y := controls.Min.X+controls.Dx()/2, controls.Min.Y+41
+		v.musicTransport(p, c, y, p.MusicAssistant, 34, violet, m.softMusicCommand)
 		if stop := m.softMusicCommand("stop"); !p.MusicAssistant && stop != "" {
 			softChip(v, rect(controls.Max.X-119, y-26, 93, 52), "Stop", stop+"0", 22, false)
 		}
 	})
 	volumeAction := m.softMusicCommand("volume")
-	volX, volY, volW := out.Min.X+109, out.Min.Y+48, out.Dx()-453
+	volX, volY, volW := out.Min.X+109, out.Min.Y+32, out.Dx()-162
 	s.layer(out, struct {
 		player         musicPlayerKey
 		volume         int
 		source, status string
 	}{m.musicPlayerKey(), p.Volume, p.Source, h.Status}, func(v *View) {
-		softCard(v, out, softSkyBlue)
 		label(v, out.Min.X+51, volY, 20, 85, true, true, softInk, choose(p.Volume < 0, "Volume", strconv.Itoa(p.Volume)+"%"))
 		if p.Volume >= 0 {
 			if p.MusicAssistant {
@@ -671,12 +694,9 @@ func (s *softScene) musicPlaying(root *View, now time.Time) {
 				softChip(v, rect(volX+64, volY-24, 56, 48), "+", musicCommandValue(volumeAction, min(100, p.Volume+5)), 24, false)
 			}
 		}
-		if p.MusicAssistant {
-			softChip(v, rect(out.Max.X-327, volY-26, 133, 52), "Queue", "Music queue", 21, false)
-		} else if len(p.Sources) > 0 && m.softMusicCommand("source") != "" {
-			softChip(v, rect(out.Max.X-327, volY-26, 133, 52), "Source", "Playback device", 21, false)
+		if !p.MusicAssistant && len(p.Sources) > 0 && m.softMusicCommand("source") != "" {
+			softChip(v, rect(out.Max.X-167, volY-26, 133, 52), "Source", "Playback device", 21, false)
 		}
-		softChip(v, rect(out.Max.X-183, volY-26, 157, 52), fallback(p.Name, "Play on"), "Destinations", 21, true)
 	})
 	if p.MusicAssistant && p.Volume >= 0 {
 		root.musicSliderRect(volX, volY, volW, 100, volumeAction)
@@ -690,4 +710,69 @@ func (v *View) musicSliderRect(x, y, w, total int, action string) {
 	v.sliders[v.sliderCount] = houseSlider{Rectangle: rect(x, y-28, w+1, 56), step: 1, steps: total}
 	v.musicSliders[v.sliderCount] = action
 	v.sliderCount++
+}
+
+func musicCard(v *View, r image.Rectangle, tone int) {
+	x, y, w, h := r.Min.X, r.Min.Y, r.Dx(), r.Dy()
+	v.musicRounded(rect(x+3, y+4, w-3, h-4), 22, 0xc4b4cc)
+	v.musicRounded(rect(x, y, w-3, h-4), 22, 0x594467)
+	v.musicRounded(rect(x+2, y+2, w-7, h-8), 20, tone)
+}
+
+// Music tiles use offset RGBA rectangles, where the legacy box painter
+// evaluates the rounded distance per pixel. Fill the large straight span
+// at once and calculate one inset for each pair of curved scanlines.
+func (v *View) musicRounded(r image.Rectangle, radius, tone int) {
+	d := min(radius, min(r.Dx(), r.Dy())/2)
+	if r.Empty() {
+		return
+	}
+	fill := image.NewUniform(softColor(tone))
+	middle := image.Rect(r.Min.X, r.Min.Y+d, r.Max.X, r.Max.Y-d)
+	draw.Draw(v.RGBA, middle, fill, image.Point{}, draw.Src)
+	for i := 0; i < d; i++ {
+		dy := float64(d-i) - .5
+		edge := float64(d) - math.Sqrt(float64(d*d)-dy*dy)
+		inset := int(math.Ceil(edge))
+		for _, y := range []int{r.Min.Y + i, r.Max.Y - 1 - i} {
+			draw.Draw(v.RGBA, rect(r.Min.X+inset, y, r.Dx()-2*inset, 1), fill, image.Point{}, draw.Src)
+			v.blend(r.Min.X+inset-1, y, col(tone), float64(inset)-edge)
+			v.blend(r.Max.X-inset, y, col(tone), float64(inset)-edge)
+		}
+	}
+}
+
+func (v *View) musicCover(x, y, d int, art *image.RGBA) {
+	if art != nil {
+		v.sleeve(x, y, d, art, "")
+		return
+	}
+	v.musicRounded(rect(x, y, d, d), min(16, d/5), 0xe5d7f4)
+	softArt(v, "media", x+d/2, y+d/2, d*2/3)
+}
+
+func musicPlaybackState(p AppPlayer) string {
+	if p.Offline {
+		return "Output unavailable"
+	}
+	switch p.State {
+	case "playing":
+		return "Playing"
+	case "paused":
+		return "Paused"
+	case "buffering":
+		return "Buffering"
+	case "idle":
+		return "Idle"
+	case "off":
+		return "Output off"
+	case "standby":
+		return "Standby"
+	case "joined":
+		return "Connected · waiting for audio"
+	case "waiting":
+		return "Waiting for connection"
+	default:
+		return "Playback status unavailable"
+	}
 }

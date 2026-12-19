@@ -22,6 +22,7 @@ import (
 
 type appResult struct {
 	request, id, page, route, artKey, thumb string
+	catalog                                 string
 	extend                                  bool
 	option                                  int
 	reply                                   *glass.AppReply
@@ -53,7 +54,12 @@ type kitchenApps struct {
 		key   string
 		image *image.RGBA
 	}
-	nextCover   int
+	nextCover int
+	catalogs  [4]struct {
+		key  string
+		list *glass.AppReply
+	}
+	nextCatalog int
 	noticeUntil time.Time
 }
 
@@ -188,20 +194,32 @@ func (a *kitchenApps) request(ctx context.Context, m *glass.Model, effect string
 		m.HouseApps.Busy = a.mutating
 	}
 	h := &m.HouseApps
+	catalog := ""
+	if !extend && value == 0 && (action == "music-browse" || action == "music-search") {
+		catalog = effect
+	}
 	if !extend && (action == "music-browse" || action == "music-search" || action == "music-queue") {
 		h.MusicList = nil
+		for _, cached := range a.catalogs {
+			if catalog != "" && cached.key == catalog {
+				h.MusicList = cached.list
+				break
+			}
+		}
 	}
 	if !extend && !isArt && action != "media" && action != "agenda" && action != "directory" && !(action == "tasks" && id == "") {
 		h.Status = "Loading..."
 		if a.mutating {
 			h.Status = "Sending..."
+		} else if catalog != "" && h.MusicList != nil {
+			h.Status = "Refreshing..."
 		}
 	}
 	page, route, key := m.Page, m.HouseAppRoute(), a.artKey
 	client, native := a.client, a.nativeMusic
 	selected := h.Player
 	go func() {
-		r := appResult{extend: extend, request: action, id: id, page: page, route: route, artKey: key, option: value}
+		r := appResult{extend: extend, request: action, id: id, page: page, route: route, artKey: key, option: value, catalog: catalog}
 		if action == "music-art" && strings.Contains(item, ".") {
 			r.thumb = item
 		}
@@ -350,6 +368,7 @@ func (a *kitchenApps) update(ctx context.Context, m *glass.Model, now time.Time,
 		a.artKey = ""
 		a.musicArt, a.petArt = nil, nil
 		clear(a.covers[:])
+		clear(a.catalogs[:])
 		a.musicArtKey, a.petArtID = "", ""
 		if m.HouseAppLoad() != "" || m.Page == "browser" || m.Page == "recipes" {
 			h.Status = "Core disconnected"
@@ -418,32 +437,46 @@ func (a *kitchenApps) update(ctx context.Context, m *glass.Model, now time.Time,
 // Publish an immutable replacement so the frame cache observes each cover.
 func (a *kitchenApps) thumbnail(ctx context.Context, m *glass.Model) {
 	h := &m.HouseApps
-	if m.HouseAppRoute() == "Music selection" && h.MusicPick.Image == nil && h.MusicPick.ArtKey != "" {
+	var cover *glass.MusicItem
+	if m.HouseAppRoute() == "Music selection" {
+		cover = &h.MusicPick
+	} else {
+		cover = m.MusicCollectionCover()
+	}
+	if cover != nil && cover.Image == nil && cover.ArtKey != "" {
+		found := false
 		for _, cached := range a.covers {
-			if cached.key == h.MusicPick.ArtKey {
-				h.MusicPick.Image = cached.image
-				return
+			if cached.key == cover.ArtKey {
+				cover.Image, found = cached.image, true
+				break
 			}
 		}
-		a.request(ctx, m, "app/music-art/"+h.Player+"/"+h.MusicPick.ArtKey)
-		return
+		if !found {
+			a.request(ctx, m, "app/music-art/"+h.Player+"/"+cover.ArtKey)
+			return
+		}
 	}
 	start, end := m.MusicWindow()
+	var replacement *glass.AppReply
+	replace := func(i int, image *image.RGBA) {
+		if replacement == nil {
+			next := *h.MusicList
+			next.MusicItems = append([]glass.MusicItem(nil), next.MusicItems...)
+			replacement = &next
+		}
+		replacement.MusicItems[i].Image = image
+	}
+	defer func() {
+		if replacement != nil {
+			h.MusicList = replacement
+		}
+	}()
 	if list := h.MusicList; list != nil {
-		var trimmed *glass.AppReply
 		for i, it := range list.MusicItems {
 			if it.Image == nil || i >= start-3 && i < end+3 {
 				continue
 			}
-			if trimmed == nil {
-				copyList := *list
-				trimmed = &copyList
-				trimmed.MusicItems = append([]glass.MusicItem(nil), list.MusicItems...)
-			}
-			trimmed.MusicItems[i].Image = nil
-		}
-		if trimmed != nil {
-			h.MusicList = trimmed
+			replace(i, nil)
 		}
 	}
 outer:
@@ -459,10 +492,7 @@ outer:
 			if cached.image == nil {
 				continue outer
 			}
-			list := *h.MusicList
-			list.MusicItems = append([]glass.MusicItem(nil), list.MusicItems...)
-			list.MusicItems[i].Image = cached.image
-			h.MusicList = &list
+			replace(i, cached.image)
 			continue outer
 		}
 		a.request(ctx, m, "app/music-art/"+h.Player+"/"+item.ArtKey)
@@ -586,6 +616,19 @@ func (a *kitchenApps) apply(m *glass.Model, r appResult) {
 			r.reply.MusicItems = append(append([]glass.MusicItem(nil), h.MusicList.MusicItems...), r.reply.MusicItems...)
 		}
 		h.MusicList = r.reply
+		if r.catalog != "" && r.reply.Problem == "" {
+			slot := a.nextCatalog
+			for i, cached := range a.catalogs {
+				if cached.key == r.catalog {
+					slot = i
+					break
+				}
+			}
+			a.catalogs[slot].key, a.catalogs[slot].list = r.catalog, r.reply
+			if slot == a.nextCatalog {
+				a.nextCatalog = (slot + 1) % len(a.catalogs)
+			}
+		}
 		if m.Nav.Offset >= len(r.reply.MusicItems) {
 			m.Nav.Offset = 0
 		}
