@@ -2,6 +2,7 @@ package glass
 
 import (
 	"fmt"
+	"image"
 	"math"
 	"time"
 )
@@ -150,3 +151,30 @@ func (t Countdown) status(online bool) string {
 func (m Model) IgnoreCountdown() bool {
 	return everydayPage(m.Page) || m.Page == "alarms" || m.Page == "clock" && m.Nav.Depth > 0 || m.Page == "timers" && m.Nav.route() == "New timer"
 }
+
+type TimeWidget struct {
+	Digits, Progress image.Rectangle
+	Timer            int
+	ID               string
+	Dial             image.Point
+}
+
+func (t TimeWidget) Read(m Model, now time.Time) (string, float64) {
+	if m.Day == nil {
+		return "", 0
+	}
+	if t.Timer == -1 {
+		text, _ := m.localTime(now)
+		return text, 0
+	}
+	if t.Timer < 0 || t.Timer >= m.Day.Count {
+		return "", 0
+	}
+	item := m.Day.Times[t.Timer]
+	if item.ID != t.ID {
+		return "", 0
+	}
+	return remainingText(item.Seconds), clip(float64(item.Seconds) / float64(max(1, item.Total)))
+}
+
+func (v *View) TimeWidgets() []TimeWidget { return v.timeWidgets }

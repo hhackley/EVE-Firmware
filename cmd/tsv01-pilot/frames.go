@@ -286,6 +286,11 @@ func resolveRelease(f *screen, pressed string, start, end image.Point, hit func(
 		if f.view.Soft && (f.model.KitchenPetsWeather() || f.model.KitchenCalendar()) {
 			return ""
 		}
+		if f.layeredTime {
+			shown := f.model
+			shown.Day = &f.clock
+			return shown.DailySwipe(delta.Y)
+		}
 		return f.model.HouseSwipe(delta.Y)
 	}
 	if hit(end) == pressed {
@@ -300,6 +305,7 @@ type submission struct {
 	sh       *shell.Shell
 	batch    orbBatch
 	viewport viewportBatch
+	clock    timeBatch
 	scroll   *scrollProfile
 }
 
@@ -335,6 +341,13 @@ func (s *submission) Frame(rot int, c [4]float32, q []float32, r []uint32) (uint
 		var err error
 		f := p.current
 		q, r, err = s.composeViewport(&p.viewport, f.width, f.height, f.view.Rect.Size(), q, r)
+		if err != nil {
+			return 0, 0, err
+		}
+	}
+	if p != nil && p.current != nil && len(p.current.view.TimeWidgets()) != 0 {
+		var err error
+		q, r, err = s.composeTime(p, q, r)
 		if err != nil {
 			return 0, 0, err
 		}
@@ -407,19 +420,20 @@ func (p *page) transitionStep() time.Duration {
 // While the requested page is still painting, only allow another primary
 // navigation choice from the visible rail. Never replay a stale control.
 func (p *page) accept(f *screen, action string) bool {
-	if p.acceptMusicControl(f, action) || f.view.Soft && p.model.SameAnnouncementKey(f.model, action) {
+	soft := f.view != nil && f.view.Soft
+	if p.acceptMusicControl(f, action) || soft && p.model.SameAnnouncementKey(f.model, action) {
 		return true
 	}
 	if f.model.KitchenHouse() && p.model.SameHouseTarget(f.model, action) {
 		return true
 	}
-	if f.view.Soft && f.model.KitchenContent() && p.model.SameContentTarget(f.model, action) {
+	if soft && f.model.KitchenContent() && p.model.SameContentTarget(f.model, action) {
 		return true
 	}
-	if f.view.Soft && f.model.Page == "litter" && p.model.SamePetTarget(f.model, action) {
+	if soft && f.model.Page == "litter" && p.model.SamePetTarget(f.model, action) {
 		return true
 	}
-	if f.view.Soft && p.model.SameCalendarTarget(f.model, action) {
+	if soft && p.model.SameCalendarTarget(f.model, action) {
 		return true
 	}
 	k := keyFor(p.model, f.width, f.height, time.Now())
@@ -435,8 +449,12 @@ func (p *page) accept(f *screen, action string) bool {
 			}
 		}
 	}
-	if k.model == f.model && k.layeredMusic == f.layeredMusic && k.musicHeading == f.musicHeading && k.musicHero == f.musicHero ||
-		p.model.SameDailyTarget(f.model, action) || live.SameNavigationTarget(f.model, action) {
+	shown := f.model
+	if f.layeredTime {
+		shown.Day = &f.clock
+	}
+	if k.model == f.model && k.clock == f.clock && k.layeredTime == f.layeredTime && k.layeredMusic == f.layeredMusic && k.musicHeading == f.musicHeading && k.musicHero == f.musicHero ||
+		p.model.SameDailyTarget(shown, action) || live.SameNavigationTarget(f.model, action) {
 		return true
 	}
 	// The same snapshot controls stay in place while image age, pixels or

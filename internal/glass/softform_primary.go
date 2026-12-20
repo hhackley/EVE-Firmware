@@ -13,7 +13,7 @@ import (
 	xd "golang.org/x/image/draw"
 )
 
-var primaryLayers [2][14]softLayerCache // orientation, then Home, Launcher and migrated apps
+var primaryLayers [2][18]softLayerCache // orientation, then Home, Launcher and migrated apps
 
 var softAtlas [2]*image.RGBA
 var launcherLoading [2]*ViewportTile
@@ -471,8 +471,25 @@ func (v *View) softPrimary(m Model, now time.Time) {
 		page = 12
 	case "intercom":
 		page = 13
+	case "clock":
+		page = 14
+	case "timers":
+		page = 15
+	case "alarms":
+		page = 16
+	}
+	if m.alerting() {
+		page = 17
 	}
 	scene := softScene{m: m, vp: vp, cache: &primaryLayers[choose(m.Portrait, 1, 0)][page]}
+	if m.alerting() {
+		scene.timeAlert()
+		return
+	}
+	if m.KitchenTime() && m.Nav.Sheet != "" {
+		scene.timeConfirmation(w, h)
+		return
+	}
 	if m.KitchenContent() && m.Nav.Sheet == "Remove shared page" {
 		scene.contentRemoval(w, h)
 		return
@@ -509,6 +526,11 @@ func (v *View) softPrimary(m Model, now time.Time) {
 		scene.camerasSoft()
 	case "intercom":
 		scene.intercomSoft()
+	case "clock", "timers", "alarms":
+		scene.timepiece(v, now)
+		if len(v.timeWidgets) != 0 {
+			TimeAtlas()
+		}
 	default:
 		scene.home(v, w, h, now)
 	}

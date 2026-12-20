@@ -110,6 +110,7 @@ type View struct {
 	SoftAtlas               *image.RGBA
 	layered                 bool
 	viewport                *Viewport
+	timeWidgets             []TimeWidget
 	contentSwipes           [2]string
 	motion                  orbMotion
 	shellDrive, circulation orbMotion

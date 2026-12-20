@@ -72,7 +72,9 @@ func pilotDraw(m Model, now time.Time, previous *View, cancel *atomic.Bool, time
 	if m.Prefs.Native && (m.Page == "" || m.Page == "Conversation") {
 		m.Management.Config.Indicator = "static"
 	}
-	if layered && m.Prefs.Native && (m.Page == "" || m.Page == "Apps" || m.SoftformApp() || m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent() || m.KitchenPetsWeather() || m.KitchenCalendar() || m.KitchenCommunication()) && !m.Line.busy() && !m.alerting() && m.Nav.Result == "" && m.bannerAt(now).key == 0 && m.bulletinTitle(now) == "" && !softUrgent(m) {
+	if layered && m.Prefs.Native && m.alerting() && m.Nav.Result == "" {
+		v.softPrimary(m, now)
+	} else if layered && m.Prefs.Native && (m.Page == "" || m.Page == "Apps" || m.SoftformApp() || m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent() || m.KitchenPetsWeather() || m.KitchenCalendar() || m.KitchenCommunication() || m.LayeredTime(now)) && !m.Line.busy() && !m.alerting() && m.Nav.Result == "" && m.bannerAt(now).key == 0 && m.bulletinTitle(now) == "" && !softUrgent(m) {
 		v.softPrimary(m, now)
 	} else if previous != nil && previous.clockBase != nil {
 		v = *previous
@@ -102,6 +104,11 @@ func (v *View) captureClock(x, y int) {
 	r := rect(x-208, y-48, 416, 130)
 	v.clockBase = image.NewRGBA(r)
 	draw.Draw(v.clockBase, r, v.RGBA, r.Min, draw.Src)
+}
+
+func (m Model) LayeredTime(now time.Time) bool {
+	return m.KitchenTime() && !m.alerting() && !m.Line.busy() && m.Nav.Result == "" &&
+		m.bannerAt(now).key == 0 && m.bulletinTitle(now) == ""
 }
 
 // Native pages use the configured local wall clock and immutable daily state.

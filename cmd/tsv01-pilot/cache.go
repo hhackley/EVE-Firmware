@@ -32,6 +32,8 @@ type frameKey struct {
 	layeredMusic  bool
 	musicHeading  string
 	musicHero     glass.MusicItem
+	clock         glass.Daily
+	layeredTime   bool
 }
 
 func keyFor(m glass.Model, w, h int, t time.Time) frameKey {
@@ -113,7 +115,22 @@ func keyFor(m glass.Model, w, h int, t time.Time) frameKey {
 	default:
 		m.HouseApps = glass.HouseApps{}
 	}
-	return frameKey{m, w, h, field, minute, layeredMusic, musicHeading, musicHero}
+	var clock glass.Daily
+	layeredTime := m.LayeredTime(t)
+	if layeredTime {
+		clock = *m.Day
+		clock.Weather = glass.Conditions{}
+		for i := range clock.Times {
+			clock.Times[i].Seconds = min(1, clock.Times[i].Seconds)
+		}
+		m.Day = nil
+		m.Tools.Timer.Seconds = 0
+		minute = 0
+		if m.Page == "clock" && m.Nav.Depth == 0 {
+			minute = int64(t.Year()*1000 + t.YearDay())
+		}
+	}
+	return frameKey{m, w, h, field, minute, layeredMusic, musicHeading, musicHero, clock, layeredTime}
 }
 
 func (k *frameKey) route() string {
@@ -308,6 +325,9 @@ func (p *page) prepare(w *gg.Window, k frameKey, now time.Time, idle bool) {
 	j := &request{frameKey: k, id: p.serial, idle: idle}
 	p.job = j
 	drawModel := k.model
+	if k.layeredTime {
+		drawModel.Day = &k.clock
+	}
 	if k.layeredMusic {
 		drawModel.HouseApps.MusicList = p.model.HouseApps.MusicList
 	}
@@ -335,7 +355,7 @@ func (p *page) prepare(w *gg.Window, k frameKey, now time.Time, idle bool) {
 			width, height := w.WindowSize()
 			t := p.wall()
 			want := keyFor(p.model, width, height, t)
-			if v != nil && !j.cancel.Load() && (want == k || idle && !p.low && want == origin && keyFor(k.model, width, height, t) == k) {
+			if v != nil && !j.cancel.Load() && (want == k || idle && !p.low && want == origin && keyFor(drawModel, width, height, t) == k) {
 				f := p.store(j, v)
 				if want == k {
 					p.fresh = f.id
