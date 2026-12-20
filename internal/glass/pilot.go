@@ -74,7 +74,7 @@ func pilotDraw(m Model, now time.Time, previous *View, cancel *atomic.Bool, time
 	}
 	if layered && m.Prefs.Native && m.alerting() && m.Nav.Result == "" {
 		v.softPrimary(m, now)
-	} else if layered && m.Prefs.Native && (m.Page == "" || m.Page == "Apps" || m.SoftformApp() || m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent() || m.KitchenPetsWeather() || m.KitchenCalendar() || m.KitchenCommunication() || m.KitchenAnnouncementDetail() || m.LayeredTime(now) || m.LayeredDevice(now)) && !m.Line.busy() && !m.alerting() && m.Nav.Result == "" && m.bannerAt(now).key == 0 && m.bulletinTitle(now) == "" && !softUrgent(m) {
+	} else if layered && m.Prefs.Native && (m.Page == "" || m.Page == "Apps" || m.SoftformApp() || m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent() || m.KitchenPetsWeather() || m.KitchenCalendar() || m.KitchenCommunication() || m.KitchenSecondary() || m.LayeredTime(now) || m.LayeredDevice(now)) && !m.Line.busy() && !m.alerting() && m.Nav.Result == "" && m.bannerAt(now).key == 0 && m.bulletinTitle(now) == "" && !softUrgent(m) {
 		v.softPrimary(m, now)
 	} else if previous != nil && previous.clockBase != nil {
 		v = *previous

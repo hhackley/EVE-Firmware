@@ -58,14 +58,7 @@ func (s *softScene) contentMessage(r image.Rectangle, title, status, retry strin
 }
 
 func (s *softScene) contentRemoval(w, h int) {
-	r := rect(w/2-319, h/2-151, 638, 302)
-	s.layer(r, nil, func(v *View) {
-		softSolidCard(v, r, softRose)
-		label(v, w/2, r.Min.Y+58, 35, r.Dx()-48, true, true, softInk, "Remove this shared page?")
-		label(v, w/2, r.Min.Y+116, 23, r.Dx()-48, false, true, softInk, "This removes it from this terminal’s library.")
-		softChip(v, rect(r.Min.X+30, r.Max.Y-97, 274, 64), "Keep", "Back", 25, false)
-		softChip(v, rect(r.Max.X-304, r.Max.Y-97, 274, 64), "Remove", "Confirm removal", 25, true)
-	})
+	s.confirmation(w, h, s.m.Page, "Remove this shared page?", "This removes it from this terminal’s library.", "Keep page", "Back", "Remove page", "Confirm removal", softRose)
 }
 
 func contentSource(raw string) string {

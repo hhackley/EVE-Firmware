@@ -57,7 +57,7 @@ func keyFor(m glass.Model, w, h int, t time.Time) frameKey {
 		m.House = glass.Household{}
 		m.Media = glass.Playback{}
 	}
-	if m.KitchenCommunication() && m.Bulletins.Health == "" {
+	if (m.KitchenCommunication() || m.KitchenSecondary()) && m.Bulletins.Health == "" {
 		minute = 0
 	}
 	apps := m.HouseApps
@@ -110,7 +110,7 @@ func keyFor(m glass.Model, w, h int, t time.Time) frameKey {
 				// The agenda consumes the zone and clock format. The other
 				// household apps only need a stable non-ringing daily model.
 				if m.Day != nil && !m.Day.AlarmRinging && !m.Day.TimerRinging && m.Bulletins.Health == "" &&
-					m.Page != "calendar" && m.Page != "calendar-view" {
+					m.Page != "calendar" && m.Page != "calendar-view" && !m.KitchenReminders() {
 					m.Day = nil
 				}
 			}

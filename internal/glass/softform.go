@@ -409,7 +409,7 @@ func (s *softScene) navigation(w, h int) {
 func (s *softScene) header(w int) {
 	m := s.m
 	_, count := m.Tools.Inbox.pending("")
-	voiceStop := !m.SoftformApp() && !m.KitchenMusic() && !m.KitchenHouse() && !m.KitchenContent() && !m.KitchenPetsWeather() && !m.KitchenCalendar() && !m.KitchenCommunication() && !m.KitchenTime() && !m.KitchenDevice() && !m.KitchenAnnouncementDetail() && m.Phase != "" && m.Voice && !m.Muted && m.Known
+	voiceStop := !m.SoftformApp() && !m.KitchenMusic() && !m.KitchenHouse() && !m.KitchenContent() && !m.KitchenPetsWeather() && !m.KitchenCalendar() && !m.KitchenCommunication() && !m.KitchenTime() && !m.KitchenDevice() && !m.KitchenSecondary() && m.Phase != "" && m.Voice && !m.Muted && m.Known
 	page := ""
 	if m.SoftformApp() {
 		page = m.Page
@@ -431,6 +431,13 @@ func (s *softScene) header(w int) {
 		page = choose(m.Page == "diagnostics", "Diagnostics", m.Page)
 	} else if m.KitchenAnnouncementDetail() {
 		page = "Intercom"
+	} else if m.KitchenSecondary() {
+		page = m.Page
+		if m.KitchenReminders() {
+			page = "Reminders"
+		} else if m.Page == "admin" {
+			page = "Administration"
+		}
 	}
 	key := struct {
 		count       int
@@ -452,7 +459,7 @@ func (s *softScene) header(w int) {
 		if page != "" {
 			softChip(v, rect(147, 23, 80, 54), "‹ Back", "Back", 19, false)
 			if page != "media" && page != "house" && !m.KitchenContent() {
-				label(v, 240, 49, choose(m.Portrait, 29, 32), w-598, true, false, softInk, page)
+				label(v, 240, 49, choose(m.Portrait, choose(page == "Administration", 24, 29), 32), w-598, true, false, softInk, page)
 			}
 		}
 		for i, id := range []string{"System", "Conversation", "Notifications", "Microphone", "Settings"} {

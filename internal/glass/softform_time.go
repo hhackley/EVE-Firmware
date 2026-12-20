@@ -177,13 +177,17 @@ func (s *softScene) timeEditor(main, side image.Rectangle) {
 			label(v, x, y+62, 21, w, false, false, softNav, "24-hour entry · "+t.Draft.Clock(d.Hours24))
 		}
 		step := w / len(values)
+		buttonWidth, buttonHeight := 112, 52
+		if !timer {
+			buttonWidth, buttonHeight = 158, 64
+		}
 		for i, value := range values {
 			name := []string{"Hour", "Minute", "Second"}[i]
 			cx := x + i*step + step/2
 			label(v, cx, y+108, 21, step-18, true, true, softNav, name+"s")
-			softChip(v, rect(cx-56, y+132, 112, 52), "+", name+" +", 31, false)
+			softChip(v, rect(cx-buttonWidth/2, y+choose(timer, 132, 125), buttonWidth, buttonHeight), "+", name+" +", 31, false)
 			label(v, cx, y+224, 69, step-12, true, true, softInk, fmt.Sprintf("%02d", value))
-			softChip(v, rect(cx-56, y+267, 112, 52), "−", name+" -", 31, false)
+			softChip(v, rect(cx-buttonWidth/2, y+choose(timer, 267, 263), buttonWidth, buttonHeight), "−", name+" -", 31, false)
 		}
 		if timer {
 			step = w / 4
@@ -201,8 +205,9 @@ func (s *softScene) timeEditor(main, side image.Rectangle) {
 		x, y, w := side.Min.X+19, side.Min.Y+18, side.Dx()-43
 		softSolidCard(v, side, softPeach)
 		label(v, x, y+20, 30, w, true, false, softInk, choose(timer, "Timer options", "Alarm options"))
+		pitch, height, size := choose(timer, 55, 57), choose(timer, 49, 53), choose(timer, 20, 22)
 		row := func(i int, title, action string, on bool) {
-			softChip(v, rect(x, y+52+i*55, w, 49), title, action, 20, on)
+			softChip(v, rect(x, y+52+i*pitch, w, height), title, action, size, on)
 		}
 		if timer {
 			row(0, "Label · "+fallback(t.TimerLabel, "None"), "Timer label", false)
@@ -224,10 +229,10 @@ func (s *softScene) timeEditor(main, side image.Rectangle) {
 		row(2, choose(a.Enabled, "Enabled", "Disabled"), "Enabled", a.Enabled)
 		row(3, "Volume · "+choose(a.Volume == "static", "louder", a.Volume), "Volume", false)
 		row(4, fmt.Sprintf("Snooze · %d min", a.Snooze), "Snooze length", false)
-		y0 := y + 52 + 5*55
+		y0 := y + 52 + 5*pitch
 		button := (w - 9) / 2
-		softChip(v, rect(x, y0, button, 49), choose(a.ID == "", "Cancel", "Delete"), choose(a.ID == "", "Back", "Delete alarm"), 20, false)
-		softChip(v, rect(x+button+9, y0, button, 49), "Save alarm", "Save alarm", 20, true)
+		softChip(v, rect(x, y0, button, height), choose(a.ID == "", "Cancel", "Delete"), choose(a.ID == "", "Back", "Delete alarm"), 20, false)
+		softChip(v, rect(x+button+9, y0, button, height), "Save alarm", "Save alarm", 23, true)
 	})
 }
 
@@ -391,12 +396,9 @@ func (s *softScene) timeAlert() {
 }
 
 func (s *softScene) timeConfirmation(w, h int) {
-	r := rect(w/2-334, h/2-147, 668, 294)
-	action := s.m.Nav.Sheet
-	s.layer(r, action, func(v *View) {
-		softSolidCard(v, r, softRose)
-		label(v, w/2, r.Min.Y+76, 41, r.Dx()-50, true, true, softInk, action+"?")
-		softChip(v, rect(r.Min.X+38, r.Max.Y-97, 278, 59), "Keep", "Back", 23, false)
-		softChip(v, rect(r.Min.X+348, r.Max.Y-97, 278, 59), "Confirm", "Confirm", 23, true)
-	})
+	if s.m.Nav.Sheet == "Delete alarm" {
+		s.confirmation(w, h, "alarms", "Delete this alarm?", "The alarm will be removed from this terminal.", "Keep alarm", "Back", "Delete alarm", "Confirm", softRose)
+	} else {
+		s.confirmation(w, h, "timers", "Cancel this timer?", "The countdown will stop and be removed.", "Keep timer", "Back", "Cancel timer", "Confirm", softRose)
+	}
 }

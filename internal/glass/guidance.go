@@ -18,6 +18,12 @@ var recoveryGuide = [...]guideStep{
 	{"clock", "3. Follow the approved procedure", "The operator verifies the recovery materials", "for this same terminal before proceeding."},
 }
 
+var kitchenSupportGuide = [...]guideStep{
+	{"display", "Verify terminal status", "Diagnostics shows local connectivity and hardware.", "Use Settings for available device preferences."},
+	{"admin", "Contact the administrator", "Use the existing Core operator process", "for updates and enrollment changes."},
+	{"clock", "Follow the recovery guide", "The administrator verifies recovery materials", "for this terminal before proceeding."},
+}
+
 func guideGeometry(portrait bool) (hero, instructions image.Rectangle) {
 	if portrait {
 		return rect(34, 125, 732, 326), rect(34, 471, 732, 700)
@@ -41,11 +47,7 @@ func (c canvas) guidanceBase(portrait, recovery, kitchen bool) {
 	if kitchen {
 		badge = "Administrator access"
 		first, second = "Contact the Core administrator for", "enrollment, updates and recovery."
-		steps = [...]guideStep{
-			{"display", "Verify terminal status", "Diagnostics shows local connectivity and hardware.", "Use Settings for available device preferences."},
-			{"admin", "Contact the administrator", "Use the existing Core operator process", "for updates and enrollment changes."},
-			{"clock", "Follow the recovery guide", "The administrator verifies recovery materials", "for this terminal before proceeding."},
-		}
+		steps = kitchenSupportGuide
 	}
 	x, y, w := hero.Min.X+36, hero.Min.Y+45, hero.Dx()-72
 	c.symbolAt(symbol{"admin", label, iris}, x+37, y+39, 74)

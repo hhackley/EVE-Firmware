@@ -158,6 +158,11 @@ func (s *softScene) settingsDetails(bounds image.Rectangle, route string) {
 
 	p := m.Portrait
 	pitch, gap := choose(p, 204, 112), choose(p, 24, 16)
+	compact := p && (route == "Terminal" || route == "Assistant" || route == "More preferences")
+	if compact {
+		pitch, gap = 119, 15
+		bounds.Max.Y = 1146
+	}
 	vp := s.vp
 	vp.Bounds, vp.BandHeight, vp.Bands = bounds, pitch, len(rows)
 	vp.MaxOffset = max(0, len(rows)*pitch-gap-bounds.Dy())
@@ -166,7 +171,7 @@ func (s *softScene) settingsDetails(bounds image.Rectangle, route string) {
 	vp.paint = func(v *View, i int) {
 		r := v.Rect
 		r.Max.Y -= gap
-		v.softSettingsRow(r, rows[i], p)
+		v.softSettingsRow(r, rows[i], p && !compact)
 	}
 }
 

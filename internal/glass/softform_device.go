@@ -98,12 +98,12 @@ func (s *softScene) microphone(v *View, now time.Time) {
 		x, y, w := options.Min.X+20, options.Min.Y+19, options.Dx()-45
 		label(v, x, y+18, 29, w, true, false, softInk, "Voice & privacy")
 		for i, row := range rows {
-			yy := y + 56 + i*choose(m.Portrait, 47, 57)
+			yy := y + 56 + i*choose(m.Portrait, 48, 57)
 			if i > 0 {
 				v.line(x, yy-14, x+w, yy-14, 1, 0xa996b9)
 			}
-			label(v, x, yy+4, 20, w*46/100, true, false, softInk, row[0])
-			softParagraph(v, rect(x+w*48/100, yy-8, w*52/100, 43), 18, softNav, false, row[1])
+			label(v, x, yy+4, 22, w*46/100, true, false, softInk, row[0])
+			softParagraph(v, rect(x+w*48/100, yy-10, w*52/100, 50), 22, softNav, false, row[1])
 		}
 		if p.Enabled {
 			softChip(v, rect(x, options.Max.Y-63, min(238, w), 49), "Privacy settings", "Microphone settings", 21, true)

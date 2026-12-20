@@ -120,6 +120,9 @@ func (p *page) updateViewport(f *screen) {
 		if !reset && f.model.KitchenPetsWeather() {
 			reset = !samePetsWeatherPane(p.viewportScreen.model, f.model)
 		}
+		if !reset && f.model.KitchenReminders() {
+			reset = p.viewportScreen.model.Nav != f.model.Nav
+		}
 		if !reset && f.model.KitchenCalendar() {
 			reset = !sameCalendarPane(p.viewportScreen.model, f.model)
 		}

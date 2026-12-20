@@ -518,14 +518,7 @@ func weatherAlertTime(label, value, zone string, hours24 bool) string {
 }
 
 func (s *softScene) weatherAcknowledgment(w, h int) {
-	r := rect(w/2-305, h/2-140, 610, 280)
-	s.layer(r, nil, func(v *View) {
-		softSolidCard(v, r, softRose)
-		label(v, w/2, r.Min.Y+62, 35, r.Dx()-48, true, true, softInk, "Acknowledge warning?")
-		label(v, w/2, r.Min.Y+117, 22, r.Dx()-48, false, true, softInk, "This acknowledges the notification on this terminal.")
-		softChip(v, rect(r.Min.X+22, r.Max.Y-87, 273, 61), "Keep", "Back", 23, false)
-		softChip(v, rect(r.Max.X-301, r.Max.Y-87, 273, 61), "Confirm", "Confirm", 23, true)
-	})
+	s.confirmation(w, h, "Notifications", "Acknowledge warning?", "This acknowledges the notification on this terminal.", "Keep unread", "Back", "Acknowledge", "Confirm", softPeach)
 }
 
 func (s *softScene) weatherRadar(r image.Rectangle, a Conditions) {

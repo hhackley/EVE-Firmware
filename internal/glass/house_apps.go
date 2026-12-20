@@ -209,6 +209,9 @@ func (m Model) SameAnnouncementKey(old Model, action string) bool {
 }
 
 func (m *Model) houseAppAction(a string) string {
+	if m.ReminderKeyboard() && a != "Back" && !m.SameReminderKey(*m, a) {
+		return ""
+	}
 	if m.AnnouncementKeyboard() && (m.HouseApps.Busy || a == "Send" && m.announcementRoom().ID == "") && a != "Back" {
 		return ""
 	}
@@ -431,12 +434,47 @@ func (m *Model) houseAppAction(a string) string {
 	return ""
 }
 
+func (m Model) KitchenReminders() bool {
+	return m.Prefs.Native && (m.Page == "reminders" ||
+		(m.Page == "calendar" || m.Page == "calendar-view") && m.Nav.Depth > 0 && m.Nav.Stack[0] == "Tasks")
+}
+
+func (m Model) reminderListID() string {
+	for _, path := range m.Nav.Stack[:m.Nav.Depth] {
+		if id, ok := strings.CutPrefix(path, "list/"); ok {
+			return id
+		}
+	}
+	return ""
+}
+
+func (m Model) ReminderKeyboard() bool {
+	return m.KitchenReminders() && m.Nav.route() == "New item"
+}
+
+func (m Model) SameReminderKey(old Model, action string) bool {
+	if !m.ReminderKeyboard() || !old.ReminderKeyboard() || m.Page != old.Page || m.Nav != old.Nav ||
+		m.Portrait != old.Portrait || m.alerting() || m.Line.busy() || m.HouseApps.Busy ||
+		m.HouseApps.Detail == nil || m.HouseApps.Detail.Problem != "" {
+		return false
+	}
+	switch action {
+	case "Send":
+		return strings.TrimSpace(m.HouseApps.Draft) != "" && slices.Contains(m.HouseApps.Detail.Controls, "task-add")
+	case "Shift", "Erase":
+		return true
+	default:
+		return strings.HasPrefix(action, "key/")
+	}
+}
+
 func (m Model) HouseAppLoad() string {
+	if m.KitchenReminders() {
+		return "app/tasks"
+	}
 	switch m.Page {
 	case "calendar", "calendar-view":
 		return "app/agenda"
-	case "reminders":
-		return "app/tasks"
 	case "media":
 		return "app/media"
 	case "intercom":
@@ -1010,16 +1048,17 @@ func (l dayLayout) appText(top int, paragraphs []string, page int, back, next st
 
 func (m Model) houseAppCount() int {
 	h, n := m.HouseApps, m.Nav
-	switch m.Page {
-	case "calendar", "calendar-view", "reminders":
-		if n.Depth > 0 && n.Stack[0] == "Tasks" {
-			if n.route() == "Tasks" && h.Lists != nil {
-				return len(h.Lists.Lists)
-			}
-			if h.Detail != nil {
-				return len(h.Detail.Items)
-			}
+	if m.KitchenReminders() {
+		if (n.route() == "Tasks" || n.route() == "") && h.Lists != nil {
+			return len(h.Lists.Lists)
 		}
+		if h.Detail != nil {
+			return len(h.Detail.Items)
+		}
+		return 0
+	}
+	switch m.Page {
+	case "calendar", "calendar-view":
 		if m.calendar() != nil {
 			rows, _ := m.agendaEvents()
 			return len(rows)

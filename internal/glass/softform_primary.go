@@ -13,7 +13,7 @@ import (
 	xd "golang.org/x/image/draw"
 )
 
-var primaryLayers [2][22]softLayerCache // orientation, then Home, Launcher and migrated apps
+var primaryLayers [2][24]softLayerCache // orientation, then Home, Launcher and migrated apps
 
 var softAtlas [2]*image.RGBA
 var launcherLoading [2]*ViewportTile
@@ -486,6 +486,11 @@ func (v *View) softPrimary(m Model, now time.Time) {
 	case "Notifications":
 		page = 21
 	}
+	if m.KitchenReminders() {
+		page = 22
+	} else if m.Page == "admin" || m.Page == "Recovery" || m.Page == "Enrollment" {
+		page = 23
+	}
 	if m.alerting() {
 		page = 17
 	}
@@ -529,7 +534,11 @@ func (v *View) softPrimary(m Model, now time.Time) {
 	case "weather":
 		scene.weatherSoft(now)
 	case "calendar-view", "calendar":
-		scene.calendarSoft(now)
+		if m.KitchenReminders() {
+			scene.reminders()
+		} else {
+			scene.calendarSoft(now)
+		}
 	case "cameras":
 		scene.camerasSoft()
 	case "intercom":
@@ -544,7 +553,15 @@ func (v *View) softPrimary(m Model, now time.Time) {
 	case "diagnostics", "System":
 		scene.diagnostics()
 	case "Notifications":
-		scene.receivedAnnouncement(now)
+		if m.KitchenAnnouncementDetail() {
+			scene.receivedAnnouncement(now)
+		} else {
+			scene.notificationCenter(now)
+		}
+	case "reminders":
+		scene.reminders()
+	case "admin", "Recovery", "Enrollment":
+		scene.guidance()
 	default:
 		scene.home(v, w, h, now)
 	}

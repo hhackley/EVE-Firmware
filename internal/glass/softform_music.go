@@ -378,11 +378,15 @@ func (s *softScene) musicKeyboard(r image.Rectangle) {
 }
 
 func (s *softScene) softKeyboard(r image.Rectangle, submit string, enabled bool) {
+	s.textKeyboard(r, submit, "zxcvbnm'-", true, enabled)
+}
+
+func (s *softScene) textKeyboard(r image.Rectangle, submit, lastRow string, typing, enabled bool) {
 	shift := s.m.HouseApps.Shift
 	s.layer(r, struct {
-		shift, enabled bool
-		submit         string
-	}{shift, enabled, submit}, func(v *View) {
+		shift, typing, enabled bool
+		submit, lastRow        string
+	}{shift, typing, enabled, submit, lastRow}, func(v *View) {
 		x, y, w := r.Min.X, r.Min.Y, r.Dx()
 		step := w / 10
 		pitch := r.Dy() / 5
@@ -394,10 +398,10 @@ func (s *softScene) softKeyboard(r image.Rectangle, submit string, enabled bool)
 			label(v, r.Min.X+r.Dx()/2, r.Min.Y+r.Dy()/2, 25, r.Dx()-10, true, true, choose(selected, white, softInk), text)
 			v.hit(r.Min.X, r.Min.Y, r.Dx(), r.Dy(), action)
 		}
-		for i, row := range []string{"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm'-"} {
+		for i, row := range []string{"1234567890", "qwertyuiop", "asdfghjkl", lastRow} {
 			for j, ch := range row {
 				key := string(ch)
-				keycap(rect(x+w/2-len(row)*step/2+j*step, y+i*pitch, step-5, pitch-5), choose(shift, strings.ToUpper(key), key), "key/"+key, false)
+				keycap(rect(x+w/2-len(row)*step/2+j*step, y+i*pitch, step-5, pitch-5), choose(shift, strings.ToUpper(key), key), choose(typing, "key/"+key, ""), false)
 			}
 		}
 		titles := []string{"Shift", "Space", "Erase"}
@@ -407,7 +411,7 @@ func (s *softScene) softKeyboard(r image.Rectangle, submit string, enabled bool)
 		step = w / len(titles)
 		for i, title := range titles {
 			action := []string{"Shift", "key/ ", "Erase", choose(enabled, "Send", "")}[i]
-			keycap(rect(x+i*step, y+4*pitch, step-5, pitch-5), title, action, i == 3 && enabled || i == 0 && shift)
+			keycap(rect(x+i*step, y+4*pitch, step-5, pitch-5), title, choose(typing, action, ""), i == 3 && enabled || i == 0 && shift)
 		}
 	})
 }

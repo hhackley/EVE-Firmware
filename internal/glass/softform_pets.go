@@ -360,16 +360,9 @@ func (s *softScene) robotSettingConfirmation(w, h int) bool {
 		if c.ID != m.House.CycleID || c.Revision != m.House.CycleRevision {
 			continue
 		}
-		r := rect(w/2-319, h/2-157, 638, 314)
 		name := c.Name + " · " + m.House.Desired
 		note := choose(c.ID == d.ID, "Applies to all days. Check the schedule in Whisker.", "Confirm this change on "+d.Name+"?")
-		s.layer(r, [2]string{name, note}, func(v *View) {
-			softSolidCard(v, r, softPeach)
-			softParagraph(v, rect(r.Min.X+23, r.Min.Y+28, r.Dx()-46, 81), 33, softInk, true, name)
-			softParagraph(v, rect(r.Min.X+23, r.Min.Y+125, r.Dx()-46, 67), 22, softNav, false, note)
-			softChip(v, rect(r.Min.X+22, r.Max.Y-88, 282, 62), "Cancel", "cancel-option", 23, false)
-			softChip(v, rect(r.Max.X-306, r.Max.Y-88, 282, 62), "Confirm", "apply-option", 23, true)
-		})
+		s.confirmation(w, h, "litter", name, note, "Cancel", "cancel-option", "Apply", "apply-option", softPeach)
 		return true
 	}
 	return false

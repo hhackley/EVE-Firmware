@@ -163,9 +163,9 @@ func (s *softScene) cameraSoftControls(r image.Rectangle, cam house.Camera, view
 	s.layer(r, key, func(v *View) {
 		x, y, w := r.Min.X+16, r.Min.Y+12, r.Dx()-37
 		if full {
-			label(v, x, y+16, 22, w-352, true, false, softInk, c.Freshness)
-			softChip(v, rect(r.Max.X-327, r.Min.Y, 156, 51), "Stop viewing", "Stop", 19, false)
-			softChip(v, rect(r.Max.X-160, r.Min.Y, 155, 51), "Exit full screen", "Full", 19, true)
+			label(v, x, y+25, 22, w-367, true, false, softInk, c.Freshness)
+			softChip(v, rect(r.Max.X-351, r.Min.Y, 167, 56), "Stop viewing", "Stop", 21, false)
+			softChip(v, rect(r.Max.X-173, r.Min.Y, 168, 56), "Exit full screen", "Full", 20, true)
 			return
 		}
 		softSolidCard(v, r, 0xfff9f3)
@@ -187,19 +187,16 @@ func (s *softScene) cameraSoftControls(r image.Rectangle, cam house.Camera, view
 		y += 81
 		step := (w + 8) / 2
 		control := func(i int, text, action string, selected bool) {
-			softChip(v, rect(x+i%2*step, y+i/2*54, step-8, 48), text, action, 18, selected)
+			softChip(v, rect(x+i%2*step, y+i/2*66, step-8, 58), text, action, 21, selected)
 		}
 		if !viewing {
 			if cam.CanView() {
-				if c.State == "Opening" || c.State == "Loading" || c.Token != 0 {
-					control(0, "Cancel", "Stop", false)
-				} else {
-					control(0, "Start viewing", "watch", true)
-				}
+				opening := c.State == "Opening" || c.State == "Loading" || c.Token != 0
+				softChip(v, rect(x, y, min(w, 235), 58), choose(opening, "Cancel", "Start viewing"), choose(opening, "Stop", "watch"), 22, !opening)
 			}
 			return
 		}
-		control(0, "Stop viewing", "Stop", false)
+		control(0, choose(s.m.Portrait, "Stop viewing", "Stop"), "Stop", false)
 		control(1, "Full screen", "Full", true)
 		control(2, "Snapshot", "refresh-camera", false)
 		if cam.Event {
@@ -212,15 +209,15 @@ func (s *softScene) cameraSoftControls(r image.Rectangle, cam house.Camera, view
 				i++
 			}
 		}
-		y += (i+1)/2*54 + 5
+		y += (i+1)/2*66 + 5
 		if preset := cam.Presets[c.Preset]; preset != "" {
 			if cam.Presets[1] != "" {
-				softChip(v, rect(x, y, w-66, 48), preset+" ›", "next-preset", 18, false)
+				softChip(v, rect(x, y, w-76, 58), preset+" ›", "next-preset", 21, false)
 			} else {
 				label(v, x, y+24, 20, w-68, true, false, softInk, preset)
 			}
-			softChip(v, rect(x+w-59, y, 59, 48), "Go", "preset", 18, true)
-			y += 60
+			softChip(v, rect(x+w-67, y, 67, 58), "Go", "preset", 21, true)
+			y += 70
 		}
 		softParagraph(v, image.Rect(x, y, x+w, r.Max.Y-15), 18, softNav, false, c.Feedback)
 	})
