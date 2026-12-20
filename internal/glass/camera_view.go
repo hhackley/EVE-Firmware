@@ -361,11 +361,34 @@ func (v *View) cameraControls(r image.Rectangle, c Viewer, portrait bool) {
 	v.aligned(x, y+22, 18, cameraAccent, w, false, c.Feedback, true)
 }
 
+func cameraSoftRects(portrait, detail, full bool) (heading, media, side image.Rectangle) {
+	if portrait {
+		if full {
+			return rect(28, 108, 744, 74), rect(28, 200, 744, 846), rect(28, 1066, 744, 80)
+		}
+		if detail {
+			return rect(28, 108, 744, 74), rect(28, 200, 744, 420), rect(28, 640, 744, 506)
+		}
+		return rect(28, 108, 744, 74), rect(28, 200, 744, 440), rect(28, 660, 744, 486)
+	}
+	if full {
+		return rect(32, 108, 1216, 74), rect(32, 194, 1216, 414), rect(32, 622, 1216, 58)
+	}
+	if detail {
+		return rect(32, 108, 880, 74), rect(32, 196, 880, 484), rect(932, 108, 316, 572)
+	}
+	return rect(32, 108, 1216, 74), rect(32, 200, 800, 480), rect(852, 200, 396, 480)
+}
+
 // CameraViewport is the same logical region reserved by cameraDetail.
 // The hardware surface fits the source aspect ratio inside it.
 func (m *Model) CameraViewport() image.Rectangle {
 	if m.Page != "cameras" || m.Viewer.State != "Viewing" || m.Viewer.Token == 0 || !m.Viewer.List.Get(m.Viewer.Selected).CanView() {
 		return image.Rectangle{}
+	}
+	if pilotBuild && m.Prefs.Native {
+		_, media, _ := cameraSoftRects(m.Portrait, true, m.Viewer.Full)
+		return media.Inset(10)
 	}
 	if m.Viewer.Full {
 		w, h := 1280, 800

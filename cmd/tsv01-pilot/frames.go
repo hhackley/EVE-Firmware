@@ -135,7 +135,7 @@ func (p *page) build(w *gg.Window) gg.View {
 	if r := p.pressed; (p.action != "" || p.flash || !p.navReady) && !r.Empty() {
 		radius := float32(18)
 		highlight := gg.Color{R: 98, G: 70, B: 234, A: 38}
-		if f.model.MusicKeyboard() {
+		if f.model.MusicKeyboard() || f.model.AnnouncementKeyboard() {
 			highlight.A = 83
 		}
 		if f.model.Page == "" || f.model.Page == "Apps" {
@@ -407,7 +407,7 @@ func (p *page) transitionStep() time.Duration {
 // While the requested page is still painting, only allow another primary
 // navigation choice from the visible rail. Never replay a stale control.
 func (p *page) accept(f *screen, action string) bool {
-	if p.acceptMusicControl(f, action) {
+	if p.acceptMusicControl(f, action) || f.view.Soft && p.model.SameAnnouncementKey(f.model, action) {
 		return true
 	}
 	if f.model.KitchenHouse() && p.model.SameHouseTarget(f.model, action) {

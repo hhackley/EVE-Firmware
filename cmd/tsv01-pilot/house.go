@@ -194,6 +194,7 @@ func (h *household) update(m *glass.Model, now time.Time, connected, awake bool)
 		}
 	}
 	m.Viewer.Blocked = false
+	m.Viewer.Disconnected = v.Status == "Disconnected"
 	if previous, ok := m.Viewer.Source.(*snapshots); ok && previous != h.video && awake && m.Viewer.Selected != 0 {
 		selected := int(m.Viewer.Selected)
 		full := m.Viewer.Full

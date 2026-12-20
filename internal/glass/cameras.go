@@ -17,16 +17,16 @@ const cameraDetailRoute = "Camera detail"
 const camerasPerPage = 4
 
 type Viewer struct {
-	LastRing                         uint64
-	Freshness, Feedback              string
-	Preset                           int
-	Source                           house.Video
-	List                             house.Cameras
-	Selected, Ring, EventCamera      uint16
-	Token, Frame                     uint64
-	State                            string
-	Enabled, Full, Portrait, Blocked bool
-	Stars                            [8]uint16
+	LastRing                                       uint64
+	Freshness, Feedback                            string
+	Preset                                         int
+	Source                                         house.Video
+	List                                           house.Cameras
+	Selected, Ring, EventCamera                    uint16
+	Token, Frame                                   uint64
+	State                                          string
+	Enabled, Full, Portrait, Blocked, Disconnected bool
+	Stars                                          [8]uint16
 }
 
 func (m *Model) StopVideo() {

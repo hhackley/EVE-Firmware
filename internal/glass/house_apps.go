@@ -173,7 +173,48 @@ func (m *Model) OpenHouseApp(app string) {
 	}
 }
 
+func (m Model) announcementRoom() AppSource {
+	depth := m.Nav.Depth
+	if m.Nav.route() == "Announcement" {
+		depth--
+	}
+	if depth < 1 || m.HouseApps.Reply == nil {
+		return AppSource{}
+	}
+	id, _ := strings.CutPrefix(m.Nav.Stack[depth-1], "room/")
+	for _, room := range m.HouseApps.Reply.Terminals {
+		if room.ID == id {
+			return room
+		}
+	}
+	return AppSource{}
+}
+
+func (m Model) AnnouncementKeyboard() bool {
+	return m.KitchenCommunication() && m.Page == "intercom" && m.Nav.route() == "Announcement"
+}
+
+func (m Model) SameAnnouncementKey(old Model, action string) bool {
+	if !m.AnnouncementKeyboard() || !old.AnnouncementKeyboard() || m.Nav != old.Nav ||
+		m.Portrait != old.Portrait || m.alerting() || m.HouseApps.Busy {
+		return false
+	}
+	switch action {
+	case "Send":
+		return m.announcementRoom().ID != "" && strings.TrimSpace(m.HouseApps.Draft) != ""
+	case "Erase", "Shift":
+		return true
+	}
+	return strings.HasPrefix(action, "key/")
+}
+
 func (m *Model) houseAppAction(a string) string {
+	if m.AnnouncementKeyboard() && (m.HouseApps.Busy || a == "Send" && m.announcementRoom().ID == "") && a != "Back" {
+		return ""
+	}
+	if a == "Announcement" && m.KitchenCommunication() && (m.HouseApps.Busy || m.announcementRoom().ID == "") {
+		return ""
+	}
 	h, n := &m.HouseApps, &m.Nav
 	switch a {
 	case "Back":

@@ -374,8 +374,15 @@ func (s *softScene) musicSearchScope(r image.Rectangle) {
 }
 
 func (s *softScene) musicKeyboard(r image.Rectangle) {
+	s.softKeyboard(r, "Search", true)
+}
+
+func (s *softScene) softKeyboard(r image.Rectangle, submit string, enabled bool) {
 	shift := s.m.HouseApps.Shift
-	s.layer(r, shift, func(v *View) {
+	s.layer(r, struct {
+		shift, enabled bool
+		submit         string
+	}{shift, enabled, submit}, func(v *View) {
 		x, y, w := r.Min.X, r.Min.Y, r.Dx()
 		step := w / 10
 		pitch := r.Dy() / 5
@@ -393,9 +400,14 @@ func (s *softScene) musicKeyboard(r image.Rectangle) {
 				keycap(rect(x+w/2-len(row)*step/2+j*step, y+i*pitch, step-5, pitch-5), choose(shift, strings.ToUpper(key), key), "key/"+key, false)
 			}
 		}
-		for i, title := range []string{"Shift", "Space", "Erase", "Search"} {
-			step := w / 4
-			keycap(rect(x+i*step, y+4*pitch, step-5, pitch-5), title, []string{"Shift", "key/ ", "Erase", "Send"}[i], i == 3 || i == 0 && shift)
+		titles := []string{"Shift", "Space", "Erase"}
+		if submit != "" {
+			titles = append(titles, submit)
+		}
+		step = w / len(titles)
+		for i, title := range titles {
+			action := []string{"Shift", "key/ ", "Erase", choose(enabled, "Send", "")}[i]
+			keycap(rect(x+i*step, y+4*pitch, step-5, pitch-5), title, action, i == 3 && enabled || i == 0 && shift)
 		}
 	})
 }

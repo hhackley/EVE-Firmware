@@ -52,6 +52,9 @@ func keyFor(m glass.Model, w, h int, t time.Time) frameKey {
 		m.House = glass.Household{}
 		m.Media = glass.Playback{}
 	}
+	if m.KitchenCommunication() && m.Bulletins.Health == "" {
+		minute = 0
+	}
 	apps := m.HouseApps
 	layeredMusic, musicHeading := m.LayeredMusic(), ""
 	var musicHero glass.MusicItem
