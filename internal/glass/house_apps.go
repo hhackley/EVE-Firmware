@@ -79,6 +79,7 @@ type AppReply struct {
 
 type HouseApps struct {
 	Reply, Detail, Agenda, Lists *AppReply
+	AgendaSelection              *AgendaEvent
 	Inbox                        *[]AppContent
 	Preview                      *ContentPreview
 	Art                          *image.RGBA
@@ -164,6 +165,9 @@ func (m *Model) OpenHouseApp(app string) {
 		m.Page, m.Nav = app, Navigation{}
 	}
 	m.HouseApps.Status, m.HouseApps.Draft = "", ""
+	if m.KitchenCalendar() {
+		m.HouseApps.CalendarDay, m.HouseApps.AgendaSelection = 0, nil
+	}
 	if app == "recipes" {
 		m.HouseApps.Scale = 2
 	}
@@ -179,7 +183,10 @@ func (m *Model) houseAppAction(a string) string {
 		}
 		previous := n.route()
 		n.pop()
-		h.Draft, h.Status, h.Shift = "", "", false
+		h.Draft, h.Shift = "", false
+		if !m.KitchenCalendar() {
+			h.Status = ""
+		}
 		if m.Page == "media" {
 			if previous != "" {
 				h.MusicCollections[n.Depth] = MusicItem{}
@@ -200,6 +207,24 @@ func (m *Model) houseAppAction(a string) string {
 		}
 		return ""
 	}
+	if m.KitchenCalendar() {
+		if m.Page == "calendar-view" && n.Depth == 1 {
+			if i, ok := everydayIndex(a, "calendar-date/", 0, agendaDayCount); ok {
+				h.CalendarDay, n.Offset = i, 0
+				return ""
+			}
+		}
+		if strings.HasPrefix(a, "event/") && m.calendar() != nil && !m.calendar().Offline &&
+			!strings.HasPrefix(n.route(), "event/") {
+			rows, _ := m.agendaEvents()
+			if i, ok := everydayIndex(a, "event/", 0, len(rows)); ok {
+				item := rows[i]
+				h.AgendaSelection = &item
+				n.push(a)
+			}
+			return ""
+		}
+	}
 	switch a {
 	case "Remove shared page":
 		if h.Detail != nil && (m.Page == "browser" || m.Page == "recipes") {
@@ -208,7 +233,10 @@ func (m *Model) houseAppAction(a string) string {
 		return ""
 	case "Upcoming", "Tasks", "New item", "Announcement", "Destinations", "Playback device":
 		n.push(a)
-		h.Draft, h.Status, h.Shift = "", "", false
+		h.Draft, h.Shift = "", false
+		if !m.KitchenCalendar() {
+			h.Status = ""
+		}
 		if a == "Tasks" {
 			return "app/tasks"
 		}
@@ -223,7 +251,7 @@ func (m *Model) houseAppAction(a string) string {
 	case "Reload":
 		return m.HouseAppLoad()
 	case "Later date", "Earlier date":
-		h.CalendarDay = min(6, max(0, h.CalendarDay+choose(a == "Later date", 1, -1)))
+		h.CalendarDay = min(agendaDayCount-1, max(0, h.CalendarDay+choose(a == "Later date", 1, -1)))
 		n.Offset = 0
 		return ""
 	case "No destination":
@@ -331,8 +359,12 @@ func (m *Model) houseAppAction(a string) string {
 	for _, prefix := range []string{"calendar/", "event/", "list/", "task/", "content/", "room/"} {
 		if value, ok := strings.CutPrefix(a, prefix); ok && value != "" {
 			n.push(a)
-			h.Status = ""
+			if !m.KitchenCalendar() {
+				h.Status = ""
+			}
 			switch prefix {
+			case "calendar/":
+				h.AgendaSelection = nil
 			case "list/":
 				h.Detail = nil
 				return "app/tasks/" + value
@@ -448,24 +480,46 @@ func agendaDate(value string, zone *time.Location) (time.Time, bool) {
 	return t.In(zone), false
 }
 
-func (m Model) agendaEvents() ([]AgendaEvent, time.Time) {
+const agendaDayCount = 7
+
+func (m Model) agendaWindow() (from, to, now time.Time) {
 	zone := time.Local
 	if m.Day != nil {
 		if loc, err := time.LoadLocation(m.Day.Zone); err == nil {
 			zone = loc
 		}
 	}
-	now, _ := time.Parse(time.RFC3339, m.HouseApps.Agenda.Now)
+	if m.HouseApps.Agenda == nil {
+		return
+	}
+	now, _ = time.Parse(time.RFC3339, m.HouseApps.Agenda.Now)
 	now = now.In(zone)
-	from := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, zone)
-	to := from.AddDate(0, 0, 1)
+	if now.IsZero() {
+		return
+	}
+	from = agendaMidnight(now)
+	to = from.AddDate(0, 0, 1)
 	if m.Page == "calendar-view" {
 		from, to = from.AddDate(0, 0, m.HouseApps.CalendarDay), to.AddDate(0, 0, m.HouseApps.CalendarDay)
 	} else if m.Nav.Depth > 1 && m.Nav.Stack[1] == "Upcoming" {
-		from, to = to, to.AddDate(0, 0, 6)
+		from, to = to, to.AddDate(0, 0, agendaDayCount-1)
 	}
+	return
+}
+
+func agendaMidnight(at time.Time) time.Time {
+	return time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, at.Location())
+}
+
+func (m Model) agendaEvents() ([]AgendaEvent, time.Time) {
+	from, to, now := m.agendaWindow()
+	calendar := m.calendar()
+	if now.IsZero() || calendar == nil || calendar.Offline {
+		return nil, now
+	}
+	zone := now.Location()
 	var rows []AgendaEvent
-	for _, row := range m.calendar().Events {
+	for _, row := range calendar.Events {
 		start, _ := agendaDate(row.Start, zone)
 		end, _ := agendaDate(row.End, zone)
 		if !start.IsZero() && start.Before(to) && (end.After(from) || !start.Before(from)) {
@@ -481,6 +535,37 @@ func (m Model) agendaEvents() ([]AgendaEvent, time.Time) {
 		now = from
 	}
 	return rows, now
+}
+
+// Source and date controls still apply during a refresh. An event row from
+// a replaced projection stays actionable only if its ordered source is intact.
+func (m Model) SameCalendarTarget(old Model, action string) bool {
+	if !m.KitchenCalendar() || old.Page != m.Page || old.Portrait != m.Portrait || old.Nav != m.Nav ||
+		old.HouseApps.CalendarDay != m.HouseApps.CalendarDay || m.Line.busy() || old.Line.busy() || m.alerting() || old.alerting() {
+		return false
+	}
+	if id, ok := strings.CutPrefix(action, "calendar/"); ok {
+		return m.HouseApps.Agenda != nil && m.HouseApps.Agenda.Problem == "" &&
+			slices.ContainsFunc(m.HouseApps.Agenda.Calendars, func(c AgendaCalendar) bool { return c.ID == id })
+	}
+	switch action {
+	case "Upcoming", "Today", "Calendars", "Reload", "soft/open/reminders":
+		return true
+	}
+	current, prior := m.calendar(), old.calendar()
+	if current == nil || prior == nil || current.Offline || prior.Offline || current.ID != prior.ID {
+		return false
+	}
+	if strings.HasPrefix(action, "calendar-date/") {
+		from, _, _ := m.agendaWindow()
+		before, _, _ := old.agendaWindow()
+		return !from.IsZero() && from.Equal(before)
+	}
+	if strings.HasPrefix(action, "event/") {
+		return m.HouseApps.Agenda.Now == old.HouseApps.Agenda.Now && slices.Equal(current.Events, prior.Events) &&
+			(m.Day == nil && old.Day == nil || m.Day != nil && old.Day != nil && m.Day.Zone == old.Day.Zone)
+	}
+	return false
 }
 
 func (l dayLayout) houseAgenda(m Model) {

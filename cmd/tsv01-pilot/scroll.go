@@ -120,11 +120,21 @@ func (p *page) updateViewport(f *screen) {
 		if !reset && f.model.KitchenPetsWeather() {
 			reset = !samePetsWeatherPane(p.viewportScreen.model, f.model)
 		}
+		if !reset && f.model.KitchenCalendar() {
+			reset = !sameCalendarPane(p.viewportScreen.model, f.model)
+		}
 		offset := p.viewport.offset
 		if reset {
 			offset = 0
 			if f.model.KitchenContent() {
 				offset = p.contentViewportOffset(f)
+			}
+			if f.model.KitchenCalendar() {
+				if p.viewportScreen != nil && p.viewportScreen.model.HouseApps.CalendarDay != f.model.HouseApps.CalendarDay {
+					clear(p.contentOffsets[:])
+				} else {
+					offset = p.contentViewportOffset(f)
+				}
 			}
 			if f.model.Page == "weather" && f.model.HouseAppRoute() == "Hourly" {
 				offset = f.model.Nav.Offset * glass.WeatherForecastRowHeight
@@ -177,6 +187,8 @@ func (p *page) canScrollViewport() bool {
 			return shown.Nav == live.Nav && live.Nav.Sheet == ""
 		case "litter", "weather":
 			return samePetsWeatherPane(shown, live) && live.Nav.Sheet == ""
+		case "calendar", "calendar-view":
+			return sameCalendarPane(shown, live)
 		}
 		return false
 	}
@@ -184,6 +196,10 @@ func (p *page) canScrollViewport() bool {
 	return !p.returning.Load() && p.current != nil && p.viewport.source != nil &&
 		p.model.LayeredMusic() && p.model.Portrait == p.current.model.Portrait &&
 		p.model.MusicLoad() == p.current.model.MusicLoad()
+}
+
+func sameCalendarPane(a, b glass.Model) bool {
+	return a.Nav == b.Nav && a.HouseApps.CalendarDay == b.HouseApps.CalendarDay
 }
 
 func samePetsWeatherPane(a, b glass.Model) bool {
@@ -223,6 +239,7 @@ func (p *page) moveViewport(w *gg.Window, delta int, touch time.Time) bool {
 func (p *page) coastViewport(w *gg.Window) {
 	motion := p.scrollGesture.motion
 	route, contentPane := p.model.MusicLoad(), p.model.Nav
+	calendarDay := p.model.HouseApps.CalendarDay
 	page, category := p.model.Page, p.model.AppCategory
 	var tick func(int)
 	tick = func(speed int) {
@@ -232,7 +249,8 @@ func (p *page) coastViewport(w *gg.Window) {
 		time.AfterFunc(coastStep, func() {
 			w.QueueCommand(func(w *gg.Window) {
 				if p.scrollGesture.motion == motion && !p.model.Reduced && p.model.Page == page && p.model.AppCategory == category && p.model.MusicLoad() == route &&
-					(!(p.model.KitchenContent() || p.model.KitchenPetsWeather()) || p.model.Nav == contentPane) &&
+					(!(p.model.KitchenContent() || p.model.KitchenPetsWeather() || p.model.KitchenCalendar()) || p.model.Nav == contentPane) &&
+					(!p.model.KitchenCalendar() || p.model.HouseApps.CalendarDay == calendarDay) &&
 					p.moveViewport(w, speed, time.Time{}) {
 					tick(speed * 4 / 5)
 				}

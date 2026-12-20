@@ -265,6 +265,7 @@ func (n *nativePanel) apply(p *page, action string) {
 		return
 	}
 	before, route, player := m.Page, m.HouseAppRoute(), m.HouseApps.Player
+	wasCalendar := m.KitchenCalendar()
 	effect := m.Apply(action)
 	if player != m.HouseApps.Player {
 		n.apps.artKey = ""
@@ -277,7 +278,8 @@ func (n *nativePanel) apply(p *page, action string) {
 	}
 	if before != m.Page {
 		n.apps.open(n.home.ctx, m)
-	} else if (action == "Back" || before == "media") && route != m.HouseAppRoute() && n.apps.pending != nil && !n.apps.mutating {
+	} else if (action == "Back" || before == "media") && route != m.HouseAppRoute() && n.apps.pending != nil && !n.apps.mutating &&
+		!(wasCalendar && m.KitchenCalendar()) {
 		n.apps.cancel()
 		n.apps.pending = nil
 		m.HouseApps.Busy = false

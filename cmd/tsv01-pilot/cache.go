@@ -73,7 +73,11 @@ func keyFor(m glass.Model, w, h int, t time.Time) frameKey {
 			case "litter":
 				m.HouseApps = glass.HouseApps{Art: apps.Art, Photo: apps.Photo, Status: apps.Status}
 			case "calendar", "calendar-view":
-				m.HouseApps = glass.HouseApps{Agenda: apps.Agenda, CalendarDay: apps.CalendarDay, Status: apps.Status, Busy: apps.Busy}
+				if m.KitchenCalendar() {
+					m.HouseApps = glass.HouseApps{Agenda: apps.Agenda, CalendarDay: apps.CalendarDay, AgendaSelection: apps.AgendaSelection, Status: apps.Status}
+				} else {
+					m.HouseApps = glass.HouseApps{Lists: apps.Lists, Detail: apps.Detail, Status: apps.Status, Draft: apps.Draft, Busy: apps.Busy, Shift: apps.Shift}
+				}
 			case "reminders":
 				m.HouseApps = glass.HouseApps{Lists: apps.Lists, Detail: apps.Detail, Draft: apps.Draft, Shift: apps.Shift, Status: apps.Status, Busy: apps.Busy}
 			case "media":

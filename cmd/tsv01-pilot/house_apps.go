@@ -216,6 +216,12 @@ func (a *kitchenApps) request(ctx context.Context, m *glass.Model, effect string
 			h.Status = "Refreshing..."
 		}
 	}
+	if action == "agenda" {
+		h.Status = "Loading calendars"
+		if h.Agenda != nil && h.Agenda.Problem == "" {
+			h.Status = "Showing last update while refreshing"
+		}
+	}
 	page, route, key := m.Page, m.HouseAppRoute(), a.artKey
 	client, native := a.client, a.nativeMusic
 	selected := h.Player
@@ -292,7 +298,7 @@ func (a *kitchenApps) open(ctx context.Context, m *glass.Model) {
 		a.artwork = nil
 	}
 	h.Status, h.Draft, h.Reply, h.Detail, h.Art, h.Photo = "", "", nil, nil, nil, ""
-	h.Busy, h.CalendarDay, h.MusicList = a.pending != nil && a.mutating, 0, nil
+	h.Busy, h.CalendarDay, h.MusicList, h.AgendaSelection = a.pending != nil && a.mutating, 0, nil, nil
 	a.artKey = ""
 	a.lastMedia = time.Now()
 	switch m.Page {
@@ -307,7 +313,7 @@ func (a *kitchenApps) open(ctx context.Context, m *glass.Model) {
 		m.Apply("Tasks")
 	}
 	if effect := m.HouseAppLoad(); effect != "" {
-		if h.Reply != nil || m.Page == "reminders" && h.Lists != nil || (m.Page == "calendar" || m.Page == "calendar-view") && h.Agenda != nil {
+		if h.Reply != nil || m.Page == "reminders" && h.Lists != nil {
 			h.Status = "Showing last update while refreshing"
 		}
 		a.request(ctx, m, effect)
@@ -367,6 +373,7 @@ func (a *kitchenApps) update(ctx context.Context, m *glass.Model, now time.Time,
 			a.artwork = nil
 		}
 		h.Reply, h.Detail, h.Agenda, h.Lists, h.Art = nil, nil, nil, nil, nil
+		h.AgendaSelection = nil
 		a.music, a.directory, h.MusicList = nil, nil, nil
 		a.artKey = ""
 		a.musicArt, a.petArt = nil, nil
@@ -620,6 +627,12 @@ func (a *kitchenApps) apply(m *glass.Model, r appResult) {
 		}
 		if r.request == "media" && h.Reply != nil {
 			h.Status = "Update failed. Showing last reported state"
+		}
+		if r.request == "agenda" {
+			h.Status = "Could not retrieve calendars"
+			if h.Agenda != nil && h.Agenda.Problem == "" {
+				h.Status = "Update failed. Showing last retrieved events."
+			}
 		}
 		return
 	}

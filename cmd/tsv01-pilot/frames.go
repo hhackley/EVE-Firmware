@@ -283,7 +283,7 @@ func resolveRelease(f *screen, pressed string, start, end image.Point, hit func(
 		if f.view.Soft && f.model.KitchenContent() {
 			return f.view.ContentSwipe(delta.Y)
 		}
-		if f.view.Soft && f.model.KitchenPetsWeather() {
+		if f.view.Soft && (f.model.KitchenPetsWeather() || f.model.KitchenCalendar()) {
 			return ""
 		}
 		return f.model.HouseSwipe(delta.Y)
@@ -417,6 +417,9 @@ func (p *page) accept(f *screen, action string) bool {
 		return true
 	}
 	if f.view.Soft && f.model.Page == "litter" && p.model.SamePetTarget(f.model, action) {
+		return true
+	}
+	if f.view.Soft && p.model.SameCalendarTarget(f.model, action) {
 		return true
 	}
 	k := keyFor(p.model, f.width, f.height, time.Now())
