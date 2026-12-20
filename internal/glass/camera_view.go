@@ -382,11 +382,11 @@ func cameraSoftRects(portrait, detail, full bool) (heading, media, side image.Re
 
 // CameraViewport is the same logical region reserved by cameraDetail.
 // The hardware surface fits the source aspect ratio inside it.
-func (m *Model) CameraViewport() image.Rectangle {
+func (m *Model) CameraViewport(layered bool) image.Rectangle {
 	if m.Page != "cameras" || m.Viewer.State != "Viewing" || m.Viewer.Token == 0 || !m.Viewer.List.Get(m.Viewer.Selected).CanView() {
 		return image.Rectangle{}
 	}
-	if pilotBuild && m.Prefs.Native {
+	if layered {
 		_, media, _ := cameraSoftRects(m.Portrait, true, m.Viewer.Full)
 		return media.Inset(10)
 	}

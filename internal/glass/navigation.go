@@ -84,6 +84,23 @@ func (m Model) KitchenContent() bool {
 	return m.Prefs.Native && (m.Page == "browser" || m.Page == "recipes")
 }
 
+func (m Model) KitchenDevice() bool {
+	return m.Prefs.Native && (m.Page == "Microphone" || m.Page == "System" || m.Page == "diagnostics" && m.Admin.Enabled)
+}
+
+func (m Model) SameDeviceNavigation(old Model, action string) bool {
+	if !old.KitchenDevice() || !m.KitchenDevice() || m.Page != old.Page || m.Portrait != old.Portrait ||
+		m.Nav.Result != "" || m.Line.busy() || m.alerting() {
+		return false
+	}
+	switch action {
+	case "System", "Conversation", "Notifications", "Microphone", "Settings", "Home", "Apps", "Back",
+		"Microphone settings", "Diagnostics summary":
+		return true
+	}
+	return strings.HasPrefix(action, "soft/open/")
+}
+
 func (m Model) KitchenTime() bool {
 	return m.Prefs.Native && m.Day != nil && timePage(m.Page)
 }
@@ -114,12 +131,12 @@ func (m *Model) applicationAction(a string) (string, bool) {
 			m.showDay(a)
 			return "", true
 		}
-		if dailyPage(m.Page) && !((m.KitchenPetsWeather() || m.KitchenTime()) && m.Nav.Sheet == "" &&
+		if dailyPage(m.Page) && !((m.KitchenPetsWeather() || m.KitchenTime() || m.KitchenAnnouncementDetail()) && m.Nav.Sheet == "" &&
 			(strings.HasPrefix(a, "soft/open/") || a == "System" || a == "Settings" || a == "Conversation" || a == "Microphone")) {
 			return m.dailyAction(a), true
 		}
 	}
-	if m.Prefs.Native && (m.Page == "" || m.Page == "Apps" || m.SoftformApp() || m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent() || m.KitchenPetsWeather() || m.KitchenCalendar() || m.KitchenCommunication() || m.KitchenTime()) {
+	if m.Prefs.Native && (m.Page == "" || m.Page == "Apps" || m.SoftformApp() || m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent() || m.KitchenPetsWeather() || m.KitchenCalendar() || m.KitchenCommunication() || m.KitchenTime() || m.KitchenDevice() || m.KitchenAnnouncementDetail()) {
 		if id, ok := strings.CutPrefix(a, "soft/open/"); ok {
 			for _, t := range m.tiles() {
 				if t.id == id && t.enabled {
@@ -129,7 +146,7 @@ func (m *Model) applicationAction(a string) (string, bool) {
 					if m.KitchenHouse() && id == "house" {
 						return m.houseAction("Overview"), true
 					}
-					if m.SoftformApp() || m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent() || m.KitchenPetsWeather() || m.KitchenCalendar() || m.KitchenCommunication() || m.KitchenTime() {
+					if m.SoftformApp() || m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent() || m.KitchenPetsWeather() || m.KitchenCalendar() || m.KitchenCommunication() || m.KitchenTime() || m.KitchenDevice() || m.KitchenAnnouncementDetail() {
 						m.Nav, m.UI = Navigation{}, SettingsUI{}
 					}
 					m.Page = "Apps"
@@ -147,7 +164,7 @@ func (m *Model) applicationAction(a string) (string, bool) {
 			return "", true
 		}
 	}
-	if m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent() || m.KitchenPetsWeather() || m.KitchenCalendar() || m.KitchenCommunication() || m.KitchenTime() {
+	if m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent() || m.KitchenPetsWeather() || m.KitchenCalendar() || m.KitchenCommunication() || m.KitchenTime() || m.KitchenDevice() || m.KitchenAnnouncementDetail() {
 		switch a {
 		case "Conversation", "System", "Microphone":
 			m.Page, m.Nav = a, Navigation{}
@@ -155,7 +172,18 @@ func (m *Model) applicationAction(a string) (string, bool) {
 		}
 	}
 
+	if m.KitchenDevice() && a == "Diagnostics summary" && m.Page == "System" && m.Admin.Enabled {
+		m.Page, m.OperationsReturn = "diagnostics", "System"
+		m.Nav = Navigation{}
+		return "", true
+	}
 	if m.Prefs.Enabled {
+		if a == "Microphone settings" && m.Prefs.Native && m.Page == "Microphone" {
+			m.Page, m.SettingsReturn = "Settings", "Microphone"
+			m.Nav, m.UI = Navigation{}, SettingsUI{}
+			m.Nav.push("Privacy")
+			return "", true
+		}
 		if m.Page == "Settings" {
 			if m.SoftformApp() {
 				switch a {
@@ -166,7 +194,7 @@ func (m *Model) applicationAction(a string) (string, bool) {
 			}
 			return m.prefAction(a), true
 		}
-		if a == "Settings" && (m.Page == "" || m.Page == "Apps" || m.Page == "System" || m.Page == "Conversation" || m.Page == "Enrollment" || m.Page == "Recovery" || m.Page == "Microphone" || m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent() || m.KitchenPetsWeather() || m.KitchenCalendar() || m.KitchenCommunication() || m.KitchenTime()) {
+		if a == "Settings" && (m.Page == "" || m.Page == "Apps" || m.Page == "System" || m.Page == "Conversation" || m.Page == "Enrollment" || m.Page == "Recovery" || m.Page == "Microphone" || m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent() || m.KitchenPetsWeather() || m.KitchenCalendar() || m.KitchenCommunication() || m.KitchenTime() || m.KitchenDevice() || m.KitchenAnnouncementDetail()) {
 			m.SettingsReturn = m.Page
 			m.Page = "Settings"
 			m.Nav = Navigation{}

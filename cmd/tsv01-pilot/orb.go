@@ -74,7 +74,7 @@ func (p *page) orbActive(now time.Time) bool {
 			return false
 		}
 		return !p.returning.Load() && !p.model.Reduced && p.outgoing == nil &&
-			(shown.Page == "" || shown.Page == "Conversation") && shown.Page == p.model.Page &&
+			(shown.Page == "" || shown.Page == "Conversation" || shown.Page == "Microphone") && shown.Page == p.model.Page &&
 			shown.Portrait == p.model.Portrait && shown.Muted == p.model.Muted && shown.Voice == p.model.Voice && shown.Known == p.model.Known &&
 			(shown.Day == nil || !shown.Day.TimerRinging && !shown.Day.AlarmRinging) &&
 			p.displayAtlas() != nil
@@ -187,11 +187,11 @@ func (s *submission) compose(p *page, now time.Time, q []float32, r []uint32) ([
 	phase := float32((b.animation % (120 * time.Second)).Seconds() * math.Pi / 60)
 	lift := float32(3 * math.Sin(float64(phase)*19))
 	run := [40]uint32{orbSlot, orbTexture, 0, 0, 0, 0, uint32(len(q) / 36), 1, math.Float32bits(phase), math.Float32bits(lift)}
-	if !p.model.Muted {
+	if !p.model.Muted && (p.model.Known || p.model.Page != "Microphone") {
 		run[10] = math.Float32bits(1)
 	}
 	var energy float32
-	if p.model.Voice && !p.model.Muted {
+	if p.model.Voice && !p.model.Muted && (p.model.Known || p.model.Page != "Microphone") {
 		run[10] = math.Float32bits(2)
 		if meter, ok := panel.(interface{ audioLevel() float32 }); ok {
 			energy = meter.audioLevel()

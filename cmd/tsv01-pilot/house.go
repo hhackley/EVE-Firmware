@@ -223,7 +223,7 @@ func (h *household) update(m *glass.Model, now time.Time, connected, awake bool)
 	oldFrame := m.Viewer.Frame
 	m.UpdateVideo(h.video, awake, m.Viewer.State != "Viewing" || h.video.expired())
 	if m.Viewer.Token != 0 {
-		h.video.position(m.Viewer.Token, m.CameraViewport())
+		h.video.position(m.Viewer.Token, m.CameraViewport(m.LayeredCamera(now)))
 	}
 	if m.Viewer.Feedback == "Refreshing..." {
 		switch {

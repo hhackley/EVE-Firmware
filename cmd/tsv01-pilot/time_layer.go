@@ -39,7 +39,7 @@ func (s *submission) composeTime(p *page, q []float32, r []uint32) ([]float32, [
 		value, progress := widget.Read(p.model, now)
 		dst := widget.Digits
 		if value != "" {
-			unit := min(dst.Dx()*2/len(value)/3, dst.Dy()*glass.TimeGlyphWidth/glass.TimeGlyphHeight)
+			unit := min(dst.Dx()*4/(3*len(value)+1), dst.Dy()*glass.TimeGlyphWidth/glass.TimeGlyphHeight)
 			step := 3 * unit / 4
 			w := step*(len(value)-1) + unit
 			h := unit * glass.TimeGlyphHeight / glass.TimeGlyphWidth

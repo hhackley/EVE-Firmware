@@ -38,6 +38,9 @@ type frameKey struct {
 
 func keyFor(m glass.Model, w, h int, t time.Time) frameKey {
 	field, minute := m.PilotTime(t)
+	if m.LayeredDevice(t) {
+		m, field, minute = m.DeviceFrame(), 0, 0
+	}
 	// Generation fences events but is never painted. Launcher offset
 	// matters only on Apps. Keep the actual model untouched for actions.
 	m.Generation = 0
@@ -411,6 +414,18 @@ func (p *page) warm(w *gg.Window, t time.Time) {
 
 func (p *page) resolve(w *gg.Window, width, height int, now time.Time) (*screen, bool) {
 	k := keyFor(p.model, width, height, now)
+	if shown := p.current; shown != nil && shown.model.Viewer.Token != 0 &&
+		(shown.model.Viewer.Source != p.model.Viewer.Source || shown.model.Viewer.Token != p.model.Viewer.Token ||
+			shown.model.Viewer.State == "Viewing" && p.model.Viewer.State != "Viewing") {
+		p.cancelFade()
+		p.current = nil
+		for i, f := range p.frames {
+			if f == shown {
+				p.drop(i, "camera session changed")
+				break
+			}
+		}
+	}
 	if p.current != nil && (p.current.width != width || p.current.height != height) {
 		p.cancelFade()
 		p.resetScroll()

@@ -13,7 +13,7 @@ import (
 	xd "golang.org/x/image/draw"
 )
 
-var primaryLayers [2][18]softLayerCache // orientation, then Home, Launcher and migrated apps
+var primaryLayers [2][22]softLayerCache // orientation, then Home, Launcher and migrated apps
 
 var softAtlas [2]*image.RGBA
 var launcherLoading [2]*ViewportTile
@@ -235,7 +235,7 @@ func (s *softScene) livingOrb(v *View, orb image.Rectangle, now time.Time) {
 	m := s.m
 	index := choose(m.Portrait, 1, 0)
 	v.SoftOrbBounds = orb
-	if m.Page == "Conversation" {
+	if m.Page == "Conversation" || m.Page == "Microphone" {
 		// The exchange panel owns phase feedback, including in reduced motion.
 		m.Phase = ""
 	}
@@ -256,7 +256,7 @@ func (s *softScene) livingOrb(v *View, orb image.Rectangle, now time.Time) {
 			a.drawAssistant(m, m.Status(), now, 0)
 		})
 		xd.ApproxBiLinear.Scale(dst.RGBA, orb, tmp, r, draw.Src, nil)
-		if m.Known && m.Voice && !m.Muted {
+		if m.Page != "Microphone" && m.Known && m.Voice && !m.Muted {
 			dst.hit(orb.Min.X, orb.Min.Y, orb.Dx(), orb.Dy(), "Talk")
 		}
 	})
@@ -477,6 +477,14 @@ func (v *View) softPrimary(m Model, now time.Time) {
 		page = 15
 	case "alarms":
 		page = 16
+	case "Microphone":
+		page = 18
+	case "diagnostics":
+		page = 19
+	case "System":
+		page = 20
+	case "Notifications":
+		page = 21
 	}
 	if m.alerting() {
 		page = 17
@@ -531,6 +539,12 @@ func (v *View) softPrimary(m Model, now time.Time) {
 		if len(v.timeWidgets) != 0 {
 			TimeAtlas()
 		}
+	case "Microphone":
+		scene.microphone(v, now)
+	case "diagnostics", "System":
+		scene.diagnostics()
+	case "Notifications":
+		scene.receivedAnnouncement(now)
 	default:
 		scene.home(v, w, h, now)
 	}

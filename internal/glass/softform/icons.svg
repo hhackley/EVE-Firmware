@@ -44,16 +44,12 @@
     <path d="M8 19L9.3 15L11 19L15 20.5L11 22L9.5 26L8 22L4 20.5Z" fill="#ffcc66" stroke-width="1.3" />
   </g>
   <g id="recipes" transform="translate(128,0) scale(2)" stroke="#211639" stroke-width="3.1" stroke-linejoin="round" stroke-linecap="round" clip-path="url(#spriteBounds)">
-    <ellipse cx="33" cy="56" rx="23" ry="4" fill="#846695" opacity=".22" stroke="none" />
-    <path d="M18 39C4 38 5 20 17 19Q23 19 25 22C30 6 48 12 48 21C62 16 66 38 51 40L50 54Q35 59 19 54Z" fill="url(#tone0)" stroke-width="3" />
-    <rect x="19" y="46" width="32" height="10" rx="3" fill="url(#tone2)" />
-    <path d="M26 31L27 40 M36 29V40 M44 31L43 40" fill="none" stroke-width="3" />
-    <path d="M17 22Q12 23 13 29Q12 32 11 31Q8 23 17 22Z" fill="#d8c7f4" stroke="none" />
-    <path d="M36 15Q31 15 29 20Q31 17 36 17Z" fill="#fff9ee" stroke="none" />
-    <path d="M21 42Q35 45 49 41L49 44L20 45Z" fill="#deccec" stroke="none" />
-    <path d="M22 49H40" fill="none" stroke="#fff9ee" stroke-width="1.8" />
-    <path d="M35 53Q43 54 48 51V54H35Z" fill="#d58838" stroke="none" />
-    <path d="M51 43L56 46L51 48L49 46Z" fill="#8fc795" stroke-width="1.3" />
+    <ellipse cx="34" cy="58" rx="21" ry="3.5" fill="#846695" opacity=".22" stroke="none" />
+    <path d="M47 35C54 34 58 30 58 24C58 17 52 12 46 12C44 12 43 12 42 13C39 8 36 6 32 6C27 6 23 9 21 13C20 12 19 12 17 12C11 12 6 17 6 24C6 30 10 34 17 35L18 52H46Z" fill="url(#tone0)" />
+    <path d="M12 24C12 19 16 17 19 17M24 16C26 12 28 11 32 11" fill="none" stroke="#fff9ee" stroke-width="2" />
+    <path d="M25 32L26 42M32 30V42M39 32L38 42" fill="none" stroke="#8b70a6" stroke-width="2.2" />
+    <rect x="17" y="46" width="30" height="10" rx="2.5" fill="url(#tone2)" />
+    <path d="M22 49H39" fill="none" stroke="#fff1cf" stroke-width="1.5" />
   </g>
   <g id="browser" transform="translate(256,0) scale(2)" stroke="#211639" stroke-width="3.1" stroke-linejoin="round" stroke-linecap="round" clip-path="url(#spriteBounds)">
     <ellipse cx="33" cy="56" rx="23" ry="4" fill="#846695" opacity=".22" stroke="none" />

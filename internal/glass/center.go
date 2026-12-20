@@ -22,6 +22,21 @@ func (m *Model) dropSource(source string, keep func(string) bool) {
 	q.count = dst
 }
 
+func (m Model) intercomNotice() notice {
+	if m.Page == "Notifications" && m.Nav.route() == "Details" {
+		for _, item := range m.Tools.Inbox.items[:m.Tools.Inbox.count] {
+			if item.source == "Intercom" && item.id() == m.Tools.SelectedNotice {
+				return item
+			}
+		}
+	}
+	return notice{}
+}
+
+func (m Model) KitchenAnnouncementDetail() bool {
+	return m.Prefs.Native && m.Day != nil && m.intercomNotice().key != 0
+}
+
 func (m *Model) centerOpen() bool {
 	return m.Page == "Notifications" && (m.Nav.route() == "" || m.Nav.route() == "Details")
 }

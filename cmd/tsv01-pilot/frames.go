@@ -433,7 +433,7 @@ func (p *page) accept(f *screen, action string) bool {
 	if soft && f.model.Page == "litter" && p.model.SamePetTarget(f.model, action) {
 		return true
 	}
-	if soft && p.model.SameCalendarTarget(f.model, action) {
+	if soft && (p.model.SameCalendarTarget(f.model, action) || p.model.SameDeviceNavigation(f.model, action)) {
 		return true
 	}
 	k := keyFor(p.model, f.width, f.height, time.Now())

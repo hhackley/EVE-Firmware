@@ -69,12 +69,12 @@ func pilotDraw(m Model, now time.Time, previous *View, cancel *atomic.Bool, time
 	v := View{layered: layered}
 	// The GPU already animates all three shells over this fallback layer.
 	// A second, unsynchronized software animation can flash between submits.
-	if m.Prefs.Native && (m.Page == "" || m.Page == "Conversation") {
+	if m.Prefs.Native && (m.Page == "" || m.Page == "Conversation" || m.Page == "Microphone") {
 		m.Management.Config.Indicator = "static"
 	}
 	if layered && m.Prefs.Native && m.alerting() && m.Nav.Result == "" {
 		v.softPrimary(m, now)
-	} else if layered && m.Prefs.Native && (m.Page == "" || m.Page == "Apps" || m.SoftformApp() || m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent() || m.KitchenPetsWeather() || m.KitchenCalendar() || m.KitchenCommunication() || m.LayeredTime(now)) && !m.Line.busy() && !m.alerting() && m.Nav.Result == "" && m.bannerAt(now).key == 0 && m.bulletinTitle(now) == "" && !softUrgent(m) {
+	} else if layered && m.Prefs.Native && (m.Page == "" || m.Page == "Apps" || m.SoftformApp() || m.KitchenMusic() || m.KitchenHouse() || m.KitchenContent() || m.KitchenPetsWeather() || m.KitchenCalendar() || m.KitchenCommunication() || m.KitchenAnnouncementDetail() || m.LayeredTime(now) || m.LayeredDevice(now)) && !m.Line.busy() && !m.alerting() && m.Nav.Result == "" && m.bannerAt(now).key == 0 && m.bulletinTitle(now) == "" && !softUrgent(m) {
 		v.softPrimary(m, now)
 	} else if previous != nil && previous.clockBase != nil {
 		v = *previous
@@ -104,6 +104,11 @@ func (v *View) captureClock(x, y int) {
 	r := rect(x-208, y-48, 416, 130)
 	v.clockBase = image.NewRGBA(r)
 	draw.Draw(v.clockBase, r, v.RGBA, r.Min, draw.Src)
+}
+
+func (m Model) LayeredCamera(now time.Time) bool {
+	return m.Prefs.Native && !m.alerting() && !m.Line.busy() && m.Nav.Result == "" &&
+		m.bannerAt(now).key == 0 && m.bulletinTitle(now) == ""
 }
 
 func (m Model) LayeredTime(now time.Time) bool {
@@ -306,5 +311,5 @@ func (c canvas) pilotCrest(k layerKey, x, y, r int) bool {
 // PilotOrbVisible applies the same presentation and alert boundaries to both palettes.
 func (m Model) PilotOrbVisible(now time.Time) bool {
 	return !((!m.Prefs.Native && (!m.Muted || m.Voice)) || m.Reduced || m.alerting() || m.Line.busy() || m.Nav.Result != "" ||
-		(m.Page != "" && m.Page != "Conversation") || m.bannerAt(now).key != 0 || m.bulletinTitle(now) != "")
+		(m.Page != "" && m.Page != "Conversation" && !(m.Prefs.Native && m.Page == "Microphone")) || m.bannerAt(now).key != 0 || m.bulletinTitle(now) != "")
 }

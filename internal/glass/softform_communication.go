@@ -6,6 +6,7 @@ import (
 	"image"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ygelfand/LANovo/internal/house"
 )
@@ -172,7 +173,7 @@ func (s *softScene) cameraSoftControls(r image.Rectangle, cam house.Camera, view
 		if !cam.CanView() {
 			status, _ = cameraStatus(cam)
 		}
-		label(v, x, y+15, 23, w, true, false, softInk, fallback(status, "Camera controls"))
+		softParagraph(v, rect(x, y+2, w, 53), 23, softInk, true, fallback(status, "Camera controls"))
 		if cam.ID == 0 {
 			return
 		}
@@ -182,8 +183,8 @@ func (s *softScene) cameraSoftControls(r image.Rectangle, cam house.Camera, view
 			}
 			return "—"
 		}
-		label(v, x, y+43, 18, w, false, false, softNav, "Motion "+sensor(cam.Motion)+"   ·   Person "+sensor(cam.Person))
-		y += 63
+		label(v, x, y+62, 18, w, false, false, softNav, "Motion "+sensor(cam.Motion)+"   ·   Person "+sensor(cam.Person))
+		y += 81
 		step := (w + 8) / 2
 		control := func(i int, text, action string, selected bool) {
 			softChip(v, rect(x+i%2*step, y+i/2*54, step-8, 48), text, action, 18, selected)
@@ -298,7 +299,7 @@ func (s *softScene) intercomSoft() {
 	if len(rows) == 0 {
 		title, detail := "No other enrolled terminals", "Other enrolled EVE terminals will appear here."
 		if h.Reply == nil {
-			title, detail = "Directory unavailable", fallback(h.Status, "Retrieving enrolled rooms…")
+			title, detail = choose(h.Status == "", "Loading rooms", "Directory unavailable"), fallback(h.Status, "Retrieving enrolled rooms…")
 		} else if h.Reply.Problem != "" {
 			title, detail = "Directory unavailable", h.Reply.Problem
 		}
@@ -324,5 +325,30 @@ func (s *softScene) intercomSoft() {
 	}
 	s.layer(right, nil, func(v *View) {
 		softStatusCard(v, right, "intercom", "Room announcements", "Choose an enrolled room to write an announcement.", softPeach)
+	})
+}
+
+func (s *softScene) receivedAnnouncement(now time.Time) {
+	n := s.m.intercomNotice()
+	_, stamp := n.stamp(now, s.m.Day)
+	heading, message, actions := appRegions(s.m.Portrait)
+	s.appHeading(heading, "Received announcement", stamp, "", "")
+	s.layer(message, [2]string{n.title, n.body}, func(v *View) {
+		softSolidCard(v, message, softSkyBlue)
+		x, y, w := message.Min.X+24, message.Min.Y+25, message.Dx()-53
+		softArt(v, "intercom", x+48, y+45, 93)
+		softParagraph(v, rect(x+110, y+11, w-110, 80), 36, softInk, true, n.title)
+		softParagraph(v, rect(x, y+113, w, message.Dy()-165), 26, softNav, false, n.body)
+	})
+	s.layer(actions, n, func(v *View) {
+		softSolidCard(v, actions, softLavender)
+		x, y, w := actions.Min.X+22, actions.Min.Y+21, actions.Dx()-49
+		label(v, x, y+22, 31, w, true, false, softInk, n.state())
+		if n.pending() {
+			if !n.acknowledged {
+				softChip(v, rect(x, y+69, w, 58), "Acknowledge", "Ack/"+n.id(), 23, true)
+			}
+			softChip(v, rect(x, y+140, w, 58), "Dismiss", "Dismiss/"+n.id(), 23, false)
+		}
 	})
 }

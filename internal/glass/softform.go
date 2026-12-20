@@ -409,7 +409,7 @@ func (s *softScene) navigation(w, h int) {
 func (s *softScene) header(w int) {
 	m := s.m
 	_, count := m.Tools.Inbox.pending("")
-	voiceStop := !m.SoftformApp() && !m.KitchenMusic() && !m.KitchenHouse() && !m.KitchenContent() && !m.KitchenPetsWeather() && !m.KitchenCalendar() && !m.KitchenCommunication() && !m.KitchenTime() && m.Phase != "" && m.Voice && !m.Muted && m.Known
+	voiceStop := !m.SoftformApp() && !m.KitchenMusic() && !m.KitchenHouse() && !m.KitchenContent() && !m.KitchenPetsWeather() && !m.KitchenCalendar() && !m.KitchenCommunication() && !m.KitchenTime() && !m.KitchenDevice() && !m.KitchenAnnouncementDetail() && m.Phase != "" && m.Voice && !m.Muted && m.Known
 	page := ""
 	if m.SoftformApp() {
 		page = m.Page
@@ -427,6 +427,10 @@ func (s *softScene) header(w int) {
 		page = choose(m.Page == "cameras", "Cameras", "Intercom")
 	} else if m.KitchenTime() {
 		page = appTimeTitle(m.Page)
+	} else if m.KitchenDevice() {
+		page = choose(m.Page == "diagnostics", "Diagnostics", m.Page)
+	} else if m.KitchenAnnouncementDetail() {
+		page = "Intercom"
 	}
 	key := struct {
 		count       int
