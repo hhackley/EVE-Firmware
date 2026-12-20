@@ -50,6 +50,7 @@ type application struct {
 }
 
 var applications = []application{
+	{"memory", "Memory", nativeAvailable, (*View).everydayApp, (*Model).memoryAction},
 	{"browser", "Reader", func(m Model) bool { return m.Prefs.Native }, (*View).everydayApp, (*Model).everydayAction},
 	{"litter", "Litter-Robot", alwaysAvailable, (*View).litterApp, (*Model).litterAction},
 	{"calendar", "Agenda", alwaysAvailable, (*View).everydayApp, (*Model).everydayAction},
@@ -102,7 +103,7 @@ func (m Model) SameDeviceNavigation(old Model, action string) bool {
 }
 
 func (m Model) KitchenSecondary() bool {
-	return m.Prefs.Native && (m.KitchenReminders() || m.Page == "Recovery" || m.Page == "Enrollment" ||
+	return m.Prefs.Native && (m.KitchenReminders() || m.KitchenMemory() || m.Page == "Recovery" || m.Page == "Enrollment" ||
 		m.Page == "admin" && m.Admin.Enabled || m.Day != nil && m.Page == "Notifications" &&
 		(m.Nav.route() == "" || m.Nav.route() == "Details"))
 }

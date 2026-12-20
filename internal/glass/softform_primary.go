@@ -13,7 +13,7 @@ import (
 	xd "golang.org/x/image/draw"
 )
 
-var primaryLayers [2][24]softLayerCache // orientation, then Home, Launcher and migrated apps
+var primaryLayers [2][25]softLayerCache // orientation, then Home, Launcher and migrated apps
 
 var softAtlas [2]*image.RGBA
 var launcherLoading [2]*ViewportTile
@@ -485,6 +485,8 @@ func (v *View) softPrimary(m Model, now time.Time) {
 		page = 20
 	case "Notifications":
 		page = 21
+	case "memory":
+		page = 24
 	}
 	if m.KitchenReminders() {
 		page = 22
@@ -497,6 +499,10 @@ func (v *View) softPrimary(m Model, now time.Time) {
 	scene := softScene{m: m, vp: vp, cache: &primaryLayers[choose(m.Portrait, 1, 0)][page]}
 	if m.alerting() {
 		scene.timeAlert()
+		return
+	}
+	if m.KitchenMemory() && m.Nav.Sheet == "Forget saved memory" {
+		scene.confirmation(w, h, "memory", "Forget this memory?", "The saved detail will be removed from shared memory.", "Keep memory", "Back", "Forget memory", "Forget memory", softRose)
 		return
 	}
 	if m.KitchenTime() && m.Nav.Sheet != "" {
@@ -560,6 +566,8 @@ func (v *View) softPrimary(m Model, now time.Time) {
 		}
 	case "reminders":
 		scene.reminders()
+	case "memory":
+		scene.memory()
 	case "admin", "Recovery", "Enrollment":
 		scene.guidance()
 	default:

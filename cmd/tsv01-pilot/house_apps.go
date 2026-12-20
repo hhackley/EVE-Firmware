@@ -139,6 +139,12 @@ func (a *kitchenApps) request(ctx context.Context, m *glass.Model, effect string
 		action = "music-browse"
 	}
 	switch action {
+	case "memory-list", "memory-edit", "memory-forget":
+		var ok bool
+		item, ok = m.MemoryRequest(action)
+		if !ok {
+			return
+		}
 	case "task-add", "announce":
 		item = strings.TrimSpace(m.HouseApps.Draft)
 	case "media-control", "music-control":
@@ -187,7 +193,7 @@ func (a *kitchenApps) request(ctx context.Context, m *glass.Model, effect string
 	} else {
 		a.pending, a.cancel = result, cancel
 		switch action {
-		case "media-control", "music-control", "music-enqueue", "music-jump", "music-remove", "task-add", "task-done", "task-remove", "save-content", "remove-content", "announce":
+		case "media-control", "music-control", "music-enqueue", "music-jump", "music-remove", "task-add", "task-done", "task-remove", "save-content", "remove-content", "announce", "memory-edit", "memory-forget":
 			a.mutating = true
 		default:
 			a.mutating = false
@@ -227,6 +233,9 @@ func (a *kitchenApps) request(ctx context.Context, m *glass.Model, effect string
 	selected := h.Player
 	go func() {
 		r := appResult{extend: extend, request: action, id: id, page: page, route: route, artKey: key, option: value, catalog: catalog}
+		if action == "memory-list" {
+			r.id = item
+		}
 		if action == "music-art" && strings.Contains(item, ".") {
 			r.thumb = item
 		}
@@ -297,6 +306,7 @@ func (a *kitchenApps) open(ctx context.Context, m *glass.Model) {
 		a.cancelArt()
 		a.artwork = nil
 	}
+	h.MemoryQuery = ""
 	h.Status, h.Draft, h.Reply, h.Detail, h.Art, h.Photo = "", "", nil, nil, nil, ""
 	h.Busy, h.CalendarDay, h.MusicList, h.AgendaSelection = a.pending != nil && a.mutating, 0, nil, nil
 	a.artKey = ""
@@ -672,6 +682,8 @@ func (a *kitchenApps) apply(m *glass.Model, r appResult) {
 			h.Detail.List.ID = r.id
 		}
 		m.PopHouseApp()
+	case "memory-list", "memory-edit", "memory-forget":
+		m.FinishMemory(r.request, r.id, r.reply)
 	case "announce":
 		h.Status, h.Draft = "Announcement queued", ""
 		m.PopHouseApp()

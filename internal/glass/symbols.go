@@ -31,6 +31,7 @@ var symbols = [...]symbol{
 	{"climate", "Climate", aqua}, {"laundry", "Laundry", blue}, {"delivery", "Deliveries", orange}, {"reminders", "Reminders", pink},
 	{"calendar", "Agenda", blue}, {"calendar-view", "Calendar", mint}, {"browser", "Reader", steel}, {"recipes", "Recipes", pink}, {"research", "Research", steel}, {"Notifications", "Notifications", iris}, {"YouTube", "YouTube", pink},
 	{"YouTube TV", "YouTube TV", blue}, {"Plex", "Plex", orange}, {"Jellyfin", "Jellyfin", iris}, {"Twitch", "Twitch", aqua},
+	{"memory", "Memory", iris},
 }
 
 func (c canvas) ring(x, y, r, weight, color int) {
@@ -197,6 +198,11 @@ func (c canvas) symbolAt(s symbol, x, y, size int) {
 		path(21, 3, 21, 9, 27, 9)
 		path(11, 15, 22, 15)
 		path(11, 21, 22, 21)
+	case "memory":
+		path(7, 4, 25, 4, 25, 28, 7, 28, 7, 4)
+		path(12, 4, 12, 28)
+		path(17, 11, 21, 11)
+		path(17, 18, 21, 18)
 	case "calendar", "calendar-view":
 		path(4, 7, 28, 7, 28, 28, 4, 28, 4, 7)
 		path(4, 13, 28, 13)

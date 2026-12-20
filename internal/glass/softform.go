@@ -58,6 +58,9 @@ var sprite = sync.OnceValue(func() image.Image {
 var spriteIDs = strings.Fields(artNames)
 
 func softArt(dst *View, id string, x, y, size int) {
+	if id == "memory" {
+		id = "research"
+	}
 	i := slices.Index(spriteIDs, id)
 	if i < 0 {
 		i = slices.Index(spriteIDs, "video")
@@ -433,6 +436,9 @@ func (s *softScene) header(w int) {
 		page = "Intercom"
 	} else if m.KitchenSecondary() {
 		page = m.Page
+		if m.KitchenMemory() {
+			page = "Memory"
+		}
 		if m.KitchenReminders() {
 			page = "Reminders"
 		} else if m.Page == "admin" {

@@ -75,7 +75,7 @@ func keyFor(m glass.Model, w, h int, t time.Time) frameKey {
 		}
 	}
 	switch m.Page {
-	case "calendar", "calendar-view", "reminders", "media", "intercom", "recipes", "browser", "litter":
+	case "calendar", "calendar-view", "reminders", "memory", "media", "intercom", "recipes", "browser", "litter":
 		if m.Prefs.Native && !m.Line.Enabled && !m.Media.Enabled {
 			switch m.Page {
 			case "litter":
@@ -86,6 +86,8 @@ func keyFor(m glass.Model, w, h int, t time.Time) frameKey {
 				} else {
 					m.HouseApps = glass.HouseApps{Lists: apps.Lists, Detail: apps.Detail, Status: apps.Status, Draft: apps.Draft, Busy: apps.Busy, Shift: apps.Shift}
 				}
+			case "memory":
+				m.HouseApps = glass.HouseApps{Reply: apps.Reply, Draft: apps.Draft, Shift: apps.Shift, Status: apps.Status, Busy: apps.Busy, MemoryQuery: apps.MemoryQuery}
 			case "reminders":
 				m.HouseApps = glass.HouseApps{Lists: apps.Lists, Detail: apps.Detail, Draft: apps.Draft, Shift: apps.Shift, Status: apps.Status, Busy: apps.Busy}
 			case "media":
@@ -110,7 +112,7 @@ func keyFor(m glass.Model, w, h int, t time.Time) frameKey {
 				// The agenda consumes the zone and clock format. The other
 				// household apps only need a stable non-ringing daily model.
 				if m.Day != nil && !m.Day.AlarmRinging && !m.Day.TimerRinging && m.Bulletins.Health == "" &&
-					m.Page != "calendar" && m.Page != "calendar-view" && !m.KitchenReminders() {
+					m.Page != "calendar" && m.Page != "calendar-view" && !m.KitchenReminders() && !m.KitchenMemory() {
 					m.Day = nil
 				}
 			}

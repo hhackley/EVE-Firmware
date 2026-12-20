@@ -135,7 +135,7 @@ func (p *page) build(w *gg.Window) gg.View {
 	if r := p.pressed; (p.action != "" || p.flash || !p.navReady) && !r.Empty() {
 		radius := float32(18)
 		highlight := gg.Color{R: 98, G: 70, B: 234, A: 38}
-		if f.model.MusicKeyboard() || f.model.AnnouncementKeyboard() || f.model.ReminderKeyboard() {
+		if f.model.MusicKeyboard() || f.model.AnnouncementKeyboard() || f.model.ReminderKeyboard() || f.model.MemoryKeyboard() {
 			highlight.A = 83
 		}
 		if f.model.Page == "" || f.model.Page == "Apps" {
@@ -421,7 +421,7 @@ func (p *page) transitionStep() time.Duration {
 // navigation choice from the visible rail. Never replay a stale control.
 func (p *page) accept(f *screen, action string) bool {
 	soft := f.view != nil && f.view.Soft
-	if p.acceptMusicControl(f, action) || soft && (p.model.SameAnnouncementKey(f.model, action) || p.model.SameReminderKey(f.model, action)) {
+	if p.acceptMusicControl(f, action) || soft && (p.model.SameAnnouncementKey(f.model, action) || p.model.SameReminderKey(f.model, action) || p.model.SameMemoryKey(f.model, action)) {
 		return true
 	}
 	if f.model.KitchenHouse() && p.model.SameHouseTarget(f.model, action) {

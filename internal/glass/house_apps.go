@@ -60,6 +60,7 @@ type MusicItem struct {
 }
 
 type AppReply struct {
+	MemoryItems                []AppMemory
 	Now, Problem, MusicProblem string
 	MusicItems                 []MusicItem
 	Heading                    string
@@ -78,6 +79,7 @@ type AppReply struct {
 }
 
 type HouseApps struct {
+	MemoryQuery                  string
 	Reply, Detail, Agenda, Lists *AppReply
 	AgendaSelection              *AgendaEvent
 	Inbox                        *[]AppContent
@@ -469,6 +471,9 @@ func (m Model) SameReminderKey(old Model, action string) bool {
 }
 
 func (m Model) HouseAppLoad() string {
+	if m.KitchenMemory() {
+		return "app/memory-list"
+	}
 	if m.KitchenReminders() {
 		return "app/tasks"
 	}
